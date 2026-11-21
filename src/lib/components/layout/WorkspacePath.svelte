@@ -11,7 +11,7 @@
 import { longFrenchDate } from '$lib/workspace/calendar';
   import { addBookmark, bookmarks, removeBookmark } from '$lib/stores/bookmarks';
   import { Select } from 'flowbite-svelte';
-  import { HeartOutline, HeartSolid, TrashBinOutline } from 'flowbite-svelte-icons';
+  import { HeartOutline, HeartSolid } from 'flowbite-svelte-icons';
   import LoadingIcon from './LoadingIcon.svelte';
 
   type Choice = { value: string; label: string };
@@ -270,7 +270,7 @@ import { longFrenchDate } from '$lib/workspace/calendar';
           aria-label={`Retirer ${bookmark.label} des favoris`}
           title="Retirer des favoris"
           onclick={() => removeBookmark(bookmark.path)}
-        ><TrashBinOutline class="size-4" /></button>
+        ><HeartSolid class="size-4" /></button>
       </li>
     {/each}
   </ul>

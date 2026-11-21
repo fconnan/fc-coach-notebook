@@ -13,6 +13,7 @@
     deleteSelected, undo, redo, copySelection, cutSelection, pasteClipboard,
     duplicateSelection, showExportDialog, showSaveDialog, showConnections
   } from '$lib/stores/workspace';
+  import { saveDirtyEditors } from '$lib/workspace/editorLeave';
   import { quickSave } from '$lib/storage';
 
   function inField(target: HTMLElement): boolean {
@@ -28,7 +29,12 @@
 
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault();
-      quickSave();
+      e.stopPropagation();
+      if (e.repeat) return;
+      void (async () => {
+        if (await saveDirtyEditors()) return;
+        await quickSave();
+      })();
       return;
     }
     if (isInput) return;

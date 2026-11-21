@@ -1,4 +1,5 @@
 import { isMap, isScalar, isSeq, parseDocument, type Document, type YAMLMap, type YAMLSeq } from 'yaml';
+import { mapPath } from './svgGeometry';
 import { isWrapperKey } from './items';
 import { isSvgTag, svgAttrsFromYaml, yamlAttrsFromSvg } from './svgShape';
 
@@ -454,8 +455,13 @@ export function retagShape(source: string, ref: string, tag: string, attrs: Reco
     text = renamed;
     nextRef = ref.slice(0, ref.length - current.length) + tag;
   }
-  const stored = yamlAttrsFromSvg(tag, attrs);
-  return { source: dropMissingKeys(writeShape(text, nextRef, attrs), nextRef, stored), ref: nextRef };
+  const kept = { ...attrs };
+  if (tag === 'text' && kept.value === undefined) {
+    const previous = readShapeMap(text, nextRef);
+    if (previous?.attrs.value) kept.value = previous.attrs.value;
+  }
+  const stored = yamlAttrsFromSvg(tag, kept);
+  return { source: dropMissingKeys(writeShape(text, nextRef, kept), nextRef, stored), ref: nextRef };
 }
 
 /** Écrit les attributs d’un tracé, sans reformater le reste du document. */
@@ -486,6 +492,56 @@ export function paintShape(source: string, ref: string, name: 'fill' | 'stroke',
 
 function refIndex(ref: string): number {
   return listAddress(pathOf(ref))?.index ?? -1;
+}
+
+const CLONE_NUDGE = 2;
+
+/** Copie l’item juste après lui-même, décalé pour qu’on le voie. */
+export function cloneItem(source: string, ref: string): { source: string; ref: string } | null {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return null;
+  const address = listAddress(pathOf(ref));
+  if (!address) return null;
+  const seq = doc.getIn(address.seq, true);
+  if (!isSeq(seq) || address.index < 0 || address.index >= seq.items.length) return null;
+  const span = nodeSpan(seq.items[address.index]);
+  if (!span) return null;
+  const line = source.lastIndexOf('\n', span[0] - 1);
+  const start = line < 0 ? 0 : line + 1;
+  const body = source.slice(start, span[1]).replace(/[ \t]+$/, '');
+  if (!body.trim()) return null;
+  const parts = ref.split('/');
+  const index = Number(parts[parts.length - 2]);
+  if (!Number.isInteger(index)) return null;
+  parts[parts.length - 2] = String(index + 1);
+  const cloned = parts.join('/');
+  const inserted = source.slice(0, span[1]) + '\n' + body + source.slice(span[1]);
+  return { source: nudgeClone(inserted, cloned), ref: cloned };
+}
+
+/** Décale la copie : le tracé `d`, les sommets, puis la position. */
+function nudgeClone(source: string, ref: string): string {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return source;
+  const node = argsOf(nodeAt(doc, ref));
+  let next = source;
+  if (isMap(node)) {
+    const d = node.get('d');
+    if (typeof d === 'string' && d) {
+      next = writeToken(next, ref, 'd', JSON.stringify(mapPath(d, (value) => value + CLONE_NUDGE, (value) => value + CLONE_NUDGE)));
+    }
+    const points = node.get('points');
+    if (typeof points === 'string' && points.trim()) {
+      const values = points.trim().split(/[\s,]+/).map(Number);
+      const pairs: string[] = [];
+      for (let i = 0; i + 1 < values.length; i += 2) {
+        if (!Number.isFinite(values[i]) || !Number.isFinite(values[i + 1])) continue;
+        pairs.push(`${round(values[i] + CLONE_NUDGE)},${round(values[i + 1] + CLONE_NUDGE)}`);
+      }
+      if (pairs.length) next = writeToken(next, ref, 'points', JSON.stringify(pairs.join(' ')));
+    }
+  }
+  return relocate(next, [], [{ ref, dx: CLONE_NUDGE, dy: CLONE_NUDGE }]);
 }
 
 /** Retire plusieurs items. Les plus loin dans la liste partent d’abord, pour ne pas décaler les suivants. */

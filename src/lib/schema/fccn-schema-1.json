@@ -9,6 +9,7 @@
       "const": "fccn-schema:1",
       "description": "Version du document."
     },
+    "name": { "type": "string", "description": "Nom de l'élément, ou titre de l'exercice." },
     "settings": {
       "type": "array",
       "description": "Réglages traités par l'application. Une entrée, une clé.",
@@ -20,7 +21,6 @@
         "properties": {
           "name": { "type": "string", "description": "Titre de l'exercice, ou nom d'une zone." },
           "units": { "enum": ["meters", "relative"], "description": "Unité des positions quand l'appel n'en donne pas." },
-          "outline": { "type": "boolean", "description": "Relie les objets de la forme par un trait." },
           "width": { "type": "number", "description": "Largeur, en mètres." },
           "length": { "type": "number", "description": "Longueur, en mètres." },
           "margin": { "type": "number", "description": "Marge autour du terrain, en mètres." },
@@ -32,7 +32,14 @@
           "boundary": { "type": "string", "description": "Élément posé aux quatre coins." },
           "fixed": { "type": "boolean", "description": "Le dessin se voit. Il ne se sélectionne pas et ne se déplace pas." },
           "fit": { "type": "string", "enum": ["none", "ratio", "free"], "description": "Étirement." },
-          "listed": { "type": "boolean", "description": "Proposé dans le sélecteur d'ajout. Absent, il l'est." },
+          "unique": { "type": "boolean", "description": "Un seul sur le schéma. Un nouvel ajout remplace le précédent." },
+          "frame": { "type": "boolean", "description": "Cet élément fournit le rectangle du document." },
+          "fill": { "enum": ["parent"], "description": "Sans largeur ni hauteur, l'élément prend le rectangle du parent." },
+          "box": { "enum": ["full", "content"], "description": "full pose les enfants sur le rectangle entier. Absent : après la marge." },
+          "inherit-origin": { "type": "boolean", "description": "Le document reprend l'origine du terrain qu'il cite." },
+          "wash": { "type": "boolean", "description": "Peint le rectangle. Une zone qui en contient d'autres ne se peint que posée sur un schéma." },
+          "actor": { "enum": ["player", "ball", "arrow"], "description": "Jeton, ballon tenu, ou trait." },
+          "insert": { "enum": ["field", "group", "number", "path", "point"], "description": "Forme écrite quand on ajoute l'élément." },
           "real-w": { "type": "number", "description": "Largeur réelle du viewBox, en mètres." },
           "real-h": { "type": "number", "description": "Hauteur réelle du viewBox, en mètres." },
           "min-size": { "description": "Minimum lisible, en part du grand côté. 1.6% ou 0." },
@@ -47,6 +54,9 @@
           },
           "viewBox": { "type": "string", "description": "ViewBox du dessin." },
           "trajectory": { "$ref": "#/definitions/trajectory" }
+        },
+        "patternProperties": {
+          "^[\\w-]+=[\\w.-]+$": { "$ref": "#/definitions/poseSettings" }
         }
       }
     },
@@ -101,6 +111,21 @@
     }
   },
   "definitions": {
+    "poseSettings": {
+      "type": "object",
+      "description": "Réglages de pose. Seules les clés écrites recouvrent les settings communs.",
+      "additionalProperties": false,
+      "properties": {
+        "fixed": { "type": "boolean", "description": "Le dessin se voit. Il ne se sélectionne pas et ne se déplace pas." },
+        "fit": { "type": "string", "enum": ["none", "ratio", "free"], "description": "Étirement." },
+        "real-w": { "type": "number", "description": "Largeur réelle du viewBox, en mètres." },
+        "real-h": { "type": "number", "description": "Hauteur réelle du viewBox, en mètres." },
+        "min-size": { "description": "Minimum lisible, en part du grand côté. 1.6% ou 0." },
+        "stretch-x": { "type": "string", "description": "Bandes horizontales." },
+        "stretch-y": { "type": "string", "description": "Bandes verticales." },
+        "upright": { "type": "array", "items": { "type": "string" }, "description": "Parties qui gardent l'horizontale." }
+      }
+    },
     "markPart": {
       "type": "object",
       "additionalProperties": false,

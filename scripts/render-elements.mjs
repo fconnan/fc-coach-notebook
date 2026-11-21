@@ -46,6 +46,7 @@ function near(value, expected, label) {
 async function main() {
   const vite = await createServer({
     configFile: false,
+    resolve: { alias: { $lib: path.resolve('src/lib') } },
     server: { middlewareMode: true },
     appType: 'custom',
     logLevel: 'error'

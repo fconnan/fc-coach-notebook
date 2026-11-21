@@ -1,8 +1,9 @@
 import { curvePath } from '$lib/trajectory';
-import { parseDocument } from 'yaml';
+import { isMap, isSeq, parseDocument } from 'yaml';
+import { behaviorOf, frameCall } from './behavior';
 import { genreHits, plainItems } from './items';
 import { readSchema } from './layout';
-import { callOf, isArrowId, isBallId, isPlayerId } from './scene';
+import { callOf } from './scene';
 import { isSvgTag } from './svgShape';
 import { formatSchema } from './format';
 import type { LibraryEntry, SchemaDoc } from './types';
@@ -19,7 +20,7 @@ export function inFolder(entries: LibraryEntry[], dir: string): LibraryEntry[] {
 export function folderEntries(entries: LibraryEntry[], dir: string): LibraryEntry[] {
   const prefix = dir.replace(/\/$/, '');
   return entries
-    .filter(entry => entry.dir === prefix && /\.ya?ml$/i.test(entry.file) && entry.doc.listed !== false)
+    .filter(entry => entry.dir === prefix && /\.ya?ml$/i.test(entry.file))
     .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
 }
 
@@ -72,21 +73,39 @@ function ensureList(doc: ReturnType<typeof parseDocument>, key: string) {
   if (!doc.has(key)) doc.set(key, doc.createNode([]));
 }
 
-function composition(entry: LibraryEntry): boolean {
-  const doc = entry.doc;
-  if (entry.type === 'pitch' || isPlayerId(entry.id) || isBallId(entry.id) || isArrowId(entry.id)) return false;
-  if (entry.type === 'formation' || entry.type === 'zone' || entry.type === 'shape') return true;
-  return Boolean(genreHits(doc).length || doc.outline);
+/** `unique` : le nouvel appel prend la place du précédent de même type. */
+function placeUnique(doc: ReturnType<typeof parseDocument>, key: string, call: string, item: Record<string, unknown>) {
+  const seq = doc.get(key);
+  if (!isSeq(seq)) {
+    doc.addIn([key], item);
+    return;
+  }
+  const found: number[] = [];
+  seq.items.forEach((node, index) => {
+    if (isMap(node) && node.has(call)) found.push(index);
+  });
+  if (!found.length) {
+    doc.addIn([key], item);
+    return;
+  }
+  for (let i = found.length - 1; i >= 1; i -= 1) doc.deleteIn([key, found[i]]);
+  doc.setIn([key, found[0]], item);
+}
+
+function libraryMap(library: LibraryEntry[]): Map<string, LibraryEntry> {
+  return new Map(library.map(entry => [entry.id, entry]));
 }
 
 function pitchCenter(source: string, library: LibraryEntry[]): { x: number; y: number } {
   let doc: SchemaDoc = {};
   try { doc = readSchema(source); } catch { /* centre par défaut */ }
-  const placed = placedPitch(doc);
-  const id = placed.name.includes('.') || !placed.name ? placed.name : `pitch.${placed.name}`;
-  const known = id ? library.find(entry => entry.id === id)?.doc : undefined;
-  const width = known?.width || placed.width;
-  const length = known?.length || placed.length;
+  const map = libraryMap(library);
+  const frame = frameCall(doc, map);
+  const known = frame ? map.get(frame.id)?.doc : undefined;
+  const cited = known ? frameCall(known, map) : null;
+  const base = cited ? map.get(cited.id)?.doc : undefined;
+  const width = Number(known?.width) || Number(frame?.args.width) || Number(base?.width) || 0;
+  const length = Number(known?.length) || Number(frame?.args.length) || Number(base?.length) || 0;
   const count = doc.items?.length || 0;
   const shift = ((count % 4) - 1.5) * 3;
   if (!width || !length) {
@@ -200,55 +219,71 @@ function inheritedCall(entry: LibraryEntry): { type: string; args: Record<string
   return { type: keys[0], args };
 }
 
+/** Arguments de la vignette. `name` est le libellé, pas une valeur du schéma. */
+function givenArgs(args?: Record<string, string | number>): Record<string, string | number> {
+  const out: Record<string, string | number> = {};
+  for (const [key, value] of Object.entries(args || {})) {
+    if (key === 'name') continue;
+    if (typeof value === 'string' || typeof value === 'number') out[key] = value;
+  }
+  return out;
+}
+
 /** Insère l’élément choisi. Un objet se pose au centre de la zone affichée. */
 export function insertElement(
   source: string,
   entry: LibraryEntry,
   library: LibraryEntry[],
-  view?: { x: number; y: number } | null
+  view?: { x: number; y: number } | null,
+  args?: Record<string, string | number>
 ): string {
-  if (entry.type === 'pitch') {
+  const behavior = behaviorOf(entry.doc, libraryMap([entry, ...library]));
+  if (behavior.insert === 'field') {
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      doc.addIn([key], { pitch: entry.name });
+      const item = { [entry.type]: entry.name };
+      if (entry.doc.unique) placeUnique(doc, key, entry.type, item);
+      else doc.addIn([key], item);
     });
   }
-  const genre = entry.type === 'formation' || entry.type === 'zone' || entry.type === 'shape' ? entry.type : 'object';
-  if (composition(entry)) {
+  if (behavior.insert === 'group') {
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      const body = genre === 'object' ? { [entry.name]: {} } : { [genre]: { [entry.name]: {} } };
+      const wrapped = entry.type === 'zone' || entry.type === 'formation' || entry.type === 'shape';
+      const body = wrapped ? { [entry.type]: { [entry.name]: {} } } : { [entry.name]: {} };
       doc.addIn([key], body);
     });
   }
   const at = dropAt(source, library, view);
-  if (isPlayerId(entry.id)) {
+  if (behavior.insert === 'number') {
     const name = nextPlayer(source);
     const link = inheritedCall(entry);
     const body: Record<string, unknown> = { name, x: at.x, y: at.y };
     for (const [key, value] of Object.entries(link?.args || {})) {
       if (typeof value === 'string' || typeof value === 'number') body[key] = value;
     }
+    Object.assign(body, givenArgs(args));
+    body.name = name;
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      doc.addIn([key], { [link?.type || 'player']: body });
+      doc.addIn([key], { [link?.type || entry.type]: body });
     });
   }
-  if (isArrowId(entry.id)) {
+  if (behavior.insert === 'path') {
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      doc.addIn([key], { [entry.name]: { p: { x: at.x, y: at.y }, to: { x: at.x + 3, y: at.y } } });
+      doc.addIn([key], { [entry.name]: { p: { x: at.x, y: at.y }, to: { x: at.x + 3, y: at.y }, ...givenArgs(args) } });
     });
   }
-  const args: Record<string, unknown> = { x: at.x, y: at.y };
+  const placed: Record<string, unknown> = { x: at.x, y: at.y, ...givenArgs(args) };
   return rewrite(source, doc => {
     const key = placedKey();
     ensureList(doc, key);
-    doc.addIn([key], { [entry.name]: args });
+    doc.addIn([key], { [entry.name]: placed });
   });
 }
 

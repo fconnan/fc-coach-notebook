@@ -1,4 +1,5 @@
 import { parseDocument } from 'yaml';
+import { behaviorOf } from './behavior';
 import { formatSchema } from './format';
 import { GENRES, genreHits, plainItems } from './items';
 import type { CallArgs, ItemSpec, LibraryEntry, SchemaDoc, SvgAsset } from './types';
@@ -318,9 +319,10 @@ export function pickAsset(assets: SvgAsset[] | undefined, params: Record<string,
 }
 
 function placedEntry(call: ReadCall, library: Map<string, LibraryEntry>, genre: string): LibraryEntry | undefined {
-  if (call.type === 'pitch') {
-    const name = call.args.name;
-    return typeof name === 'string' || typeof name === 'number' ? findEntry(String(name), library, 'pitch') : undefined;
+  const name = call.args.name;
+  if (typeof name === 'string' || typeof name === 'number') {
+    const named = findEntry(String(name), library, call.type);
+    if (named && behaviorOf(named.doc, library).insert === 'field') return named;
   }
   return findEntry(call.type, library, genre);
 }

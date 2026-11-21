@@ -4,15 +4,24 @@
   let {
     class: className = '',
     top,
+    draw,
+    context,
+    page,
     tools,
     extra,
     bottom,
     children
   }: {
     class?: string;
-    /** Barre haute. Dans le schéma, les dossiers d’éléments. */
+    /** Gauche de la première barre. Dans le schéma, les dossiers d’éléments. */
     top?: Snippet;
-    /** Outils de tracé. */
+    /** Droite de la première barre. Dans le schéma, les boutons de tracé. */
+    draw?: Snippet;
+    /** Gauche de la deuxième barre. Actions de l’objet sélectionné. */
+    context?: Snippet;
+    /** Droite de la deuxième barre. Styles et Fit Zoom. */
+    page?: Snippet;
+    /** Barre unique. L’éditeur de fichier SVG s’en sert. */
     tools?: Snippet;
     /** Réglages sous les outils : paramètres SVG, étirement. */
     extra?: Snippet;
@@ -23,8 +32,17 @@
 </script>
 
 <div class="stage {className}">
-  {#if top}
-    <div class="top">{@render top()}</div>
+  {#if top || draw}
+    <div class="bar">
+      <div class="zone lead">{#if top}{@render top()}{/if}</div>
+      <div class="zone end">{#if draw}{@render draw()}{/if}</div>
+    </div>
+  {/if}
+  {#if context || page}
+    <div class="bar">
+      <div class="zone scroll">{#if context}{@render context()}{/if}</div>
+      <div class="zone end">{#if page}{@render page()}{/if}</div>
+    </div>
   {/if}
   {#if tools}{@render tools()}{/if}
   {#if extra}{@render extra()}{/if}
@@ -46,16 +64,34 @@
     border-radius: var(--radius-base);
     background: #166534;
   }
-  .top {
+  .bar {
     display: flex;
     flex-shrink: 0;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 0.12rem 0.28rem;
+    gap: 0.4rem;
     min-width: 0;
     border-bottom: 1px solid var(--color-default-medium);
     background: var(--color-neutral-primary);
     padding: 0.12rem 0.3rem;
+  }
+  .zone {
+    display: flex;
+    align-items: center;
+    gap: 0.12rem 0.28rem;
+    min-width: 0;
+  }
+  .lead {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+  }
+  .scroll {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-content: flex-start;
+  }
+  .end {
+    flex: 0 0 auto;
+    margin-left: auto;
   }
   .canvas {
     display: flex;

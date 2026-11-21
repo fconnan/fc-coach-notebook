@@ -17,7 +17,7 @@ function withOverlay(doc: SchemaDoc, overlay?: TrajectoryOverlay): SchemaDoc {
   };
 }
 
-const DEFAULT_SOURCE = 'version: fccn-schema:1\nsettings:\n  - name: exercise\nitems:\n  - pitch: half-attack\n';
+const DEFAULT_SOURCE = 'version: fccn-schema:1\nname: exercise\nitems:\n  - pitch: half-attack\n';
 
 let libraryTask: Promise<LibraryEntry[]> | null = null;
 

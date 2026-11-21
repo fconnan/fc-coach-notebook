@@ -23,6 +23,8 @@ const player: LibraryEntry = {
   doc: {
     id: 'player',
     type: 'player',
+    actor: 'player',
+    insert: 'number',
     parameters: [{ shape: 'token' }, { team: 'blue' }],
     items: [
       { 'shape=token': [{ 'team=red': [{ svg: { path: 'red.svg' } }] }, { svg: { path: 'token.svg' } }] }
@@ -55,6 +57,8 @@ const block: LibraryEntry = {
   doc: {
     id: 'formation.block',
     type: 'formation',
+    fill: 'parent',
+    insert: 'group',
     items: [
       { player: { name: 1, x: 0, y: 0 } },
       { player: { name: 2, team: 'white', x: 1, y: 0 } }
@@ -140,13 +144,14 @@ assert.match(cleared, /team=red:/);
 assert.equal(callDefaults({ defaults: [{ player: { shape: 'arms' } }, { 'team=red': { fill: '#dc2626' } }] }).player.shape, 'arms');
 
 const library = await loadLibrary(path.resolve('data'));
-const blue = library.find(entry => entry.id === 'player.blue');
 const base = library.find(entry => entry.id === 'player');
 const ball = library.find(entry => entry.id === 'object.ball');
 const rect = library.find(entry => entry.id === 'pitch.rect');
-assert.ok(blue && base && ball && rect);
+assert.ok(base && ball && rect);
+assert.equal(library.some(entry => entry.id === 'player.blue'), false);
 const loaded = new Map(library.map(entry => [entry.id, entry]));
-assert.equal(paramValues(blue, { team: 'blue' }, loaded).fill, '#2563eb');
+assert.equal(paramValues(base, { team: 'blue' }, loaded).fill, '#2563eb');
+assert.equal(paramValues(base, { team: 'blue' }, loaded).name, 'Joueur bleu');
 assert.equal(paramValues(base, { team: 'white', shape: 'token' }, loaded).line, '#111827');
 assert.equal(base.svgs.find(item => item.when.shape === 'token')?.when.shape, 'token');
 assert.equal(base.svgs.find(item => item.when.shape === 'arms')?.viewBox, '-37 -34 74 54');
@@ -160,6 +165,11 @@ const painted = elementScene({
   items: [{ player: { name: 4, team: 'blue', x: 2, y: 3 } }]
 } as SchemaDoc, loaded);
 assert.match(painted, /fill="#2563eb"/);
+assert.match(painted, />4</);
+assert.equal(painted.includes('Joueur bleu'), false);
+const face = elementScene(base.doc, loaded);
+assert.match(face, />8</);
+assert.equal(face.includes('Joueur bleu'), false);
 const cross = elementScene({
   id: 'sample.temp',
   type: 'sample',

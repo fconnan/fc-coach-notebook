@@ -71,4 +71,15 @@ const wave = stretchSvg({
 assert.equal(wave.markup.match(/<path\b/g)?.length, 9);
 assert.match(wave.markup, /points="9,-0.32 10,0 9,0.32"/);
 
+const goalFile = readSvg(readFileSync(new URL('../../../data/elements/objects/goal.svg', import.meta.url), 'utf8'));
+const goalDoc = readSchema(readFileSync(new URL('../../../data/elements/objects/object.goal.yaml', import.meta.url), 'utf8'));
+const goal = stretchSvg(
+  { markup: goalFile.markup, viewBox: goalFile.viewBox, stretch: { x: goalDoc['stretch-x'], y: goalDoc['stretch-y'] } },
+  7.32,
+  2
+);
+const depths = [...goal.markup.matchAll(/<line\b[^>]*\by1="([^"]+)"[^>]*\by2="\1"/g)].map(match => Number(match[1]));
+assert.ok(depths.length >= 3, `filets ${depths.join(',')}`);
+assert.ok(depths.every(y => y >= 0.12 && y < 1.88), `filets hors du but ${depths.join(',')}`);
+
 console.log('stretch ok');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
-import { clearArg, movePoint, relocate, setArg } from './edit';
+import { clearArg, cloneItem, movePoint, relocate, setArg } from './edit';
 
 const source = `version: fccn-schema:1
 items:
@@ -57,5 +57,20 @@ assert.equal(swapped.includes('shape: arms'), false);
 const cleared = clearArg(swapped, 'items/0/player', 'shape');
 assert.equal(cleared.includes('shape:'), false);
 assert.match(cleared, /team: blue/);
+
+const board = `version: fccn-schema:1
+items:
+  - ball: { x: 1, y: 2 }
+  - path: { d: "M 0 0 L 4 0", curve: line, fill: none }
+`;
+const copied = cloneItem(board, 'items/0/ball');
+assert.ok(copied);
+assert.equal(copied.ref, 'items/1/ball');
+assert.equal((parse(copied.source) as { items: [{ ball: { x: number; y: number } }, { ball: { x: number; y: number } }] }).items[0].ball.x, 1);
+assert.equal((parse(copied.source) as { items: [{ ball: { x: number; y: number } }, { ball: { x: number; y: number } }] }).items[1].ball.y, 4);
+const copiedPath = cloneItem(board, 'items/1/path');
+assert.ok(copiedPath);
+assert.equal(copiedPath.ref, 'items/2/path');
+assert.match(copiedPath.source, /M 2 2 L 6 2/);
 
 console.log('edit move ok');

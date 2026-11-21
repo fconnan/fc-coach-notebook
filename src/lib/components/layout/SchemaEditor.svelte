@@ -2,13 +2,18 @@
   import { onDestroy, untrack, type Snippet } from 'svelte';
   import { parse } from 'yaml';
   import { readSchema } from '$lib/schema/layout';
-  import { childFolders, folderEntries, insertElement, insertShape, libraryIcon, pitchOfSource } from '$lib/schema/assist';
-  import { addVia, clearArg, itemAt, itemOffset, moveKnot, movePoint, paintShape, relocate, removeItems, removeVia, retagShape, setAngle, setArg, setSize, setTravel, writeShape, type KnotRole } from '$lib/schema/edit';
+  import { insertElement, insertShape, pitchOfSource } from '$lib/schema/assist';
+  import { addVia, clearArg, cloneItem, itemAt, itemOffset, moveKnot, movePoint, paintShape, relocate, removeItems, removeVia, retagShape, setAngle, setArg, setSize, setTravel, writeShape, type KnotRole } from '$lib/schema/edit';
   import { DRAW_SHAPES } from '$lib/editor/drawShapes';
   import { callDefaults, documentChoices, paramChoices, writeDefaults } from '$lib/schema/parameters';
-  import type { LibraryEntry, SchemaDoc } from '$lib/schema/types';
-  import { clearSettings, keptEntries, publishSettings, settings } from '$lib/schema/viewStyles';
+  import type { LibraryEntry } from '$lib/schema/types';
+  import { toolbarTiles } from '$lib/schema/toolbar';
+  import { clearSettings, publishSettings, settings, settingsAsk } from '$lib/schema/viewStyles';
+  import { behaviorOf } from '$lib/schema/behavior';
+  import { libraryFor, paramChoicePreview } from '$lib/schema/scene';
+  import ChoiceDialog, { type ChoiceTile } from './ChoiceDialog.svelte';
   import DrawTools from './DrawTools.svelte';
+  import ObjectBar, { type ObjectTools } from './ObjectBar.svelte';
   import StyleDialog from './StyleDialog.svelte';
   import DrawingStage from './DrawingStage.svelte';
   import LoadingIcon from './LoadingIcon.svelte';
@@ -40,14 +45,14 @@
   let editorReady = $state(false);
   let fault = $state('');
   let picked = $state('');
-  let picker = $state<string | null>(null);
-  let pickerDir = $state('');
-  let pickerHost = $state<HTMLDivElement | null>(null);
+  let picker = $state<number | null>(null);
+  let paramKey = $state<string | null>(null);
   let look = $state<{ x: number; y: number; span?: number } | null>(null);
   let fitHome = $state(true);
   let fitZoom = $state<(() => void) | undefined>(undefined);
   let animation = $state<Snippet | undefined>();
   let fileStylesOpen = $state(false);
+  let objectTools = $state<ObjectTools | null>(null);
 
   type YamlEditor = {
     setValue(value: string): void;
@@ -75,18 +80,48 @@
     emit = onchange;
   });
 
-  const roots = $derived.by(() => {
-    const names = new Set<string>();
-    for (const entry of library) {
-      const parts = entry.dir.split('/');
-      if (parts[0] === 'elements' && parts[1]) names.add(parts[1]);
-    }
-    return [...names].sort((a, b) => a.localeCompare(b, 'fr'));
-  });
   const currentPitch = $derived(pitchOfSource(source));
-  const pickerFolders = $derived(pickerDir ? childFolders(library, pickerDir) : []);
-  const pickerItems = $derived(pickerDir ? keptEntries(folderEntries(library, pickerDir), $settings.hidden) : []);
-  const pickerRoot = $derived(picker ? `elements/${picker}` : '');
+  const pickerCategory = $derived(picker === null ? null : $settings.toolbar[picker] || null);
+  const pickerTiles = $derived(pickerCategory ? toolbarTiles(pickerCategory, library).filter(tile => tile.entry) : []);
+  const pickerTitle = $derived(pickerCategory?.name || 'Éléments');
+  const elementChoices = $derived<ChoiceTile[]>(pickerTiles.map((tile, index) => ({
+    id: String(index),
+    label: tile.label,
+    preview: tile.preview,
+    current: Boolean(tile.entry && behaviorOf(tile.entry.doc, new Map(library.map(item => [item.id, item]))).frame && tile.entry.id === currentPitch)
+  })));
+  const curves: { id: 'smooth' | 'line' | 'free'; label: string }[] = [
+    { id: 'smooth', label: 'Courbe' },
+    { id: 'line', label: 'Segments' },
+    { id: 'free', label: 'Bézier' }
+  ];
+  const paramTiles = $derived.by((): ChoiceTile[] => {
+    const key = paramKey;
+    if (!key || !picked || !objectTools) return [];
+    const map = libraryFor('', library);
+    if (key === 'fill' || key === 'stroke') return [];
+    if (key === 'curve' && objectTools.shape?.kind) {
+      const kind = objectTools.shape.kind;
+      return curves.map(item => ({
+        id: item.id,
+        label: item.label,
+        current: kind === item.id,
+        preview: paramChoicePreview(source, map, picked, 'curve', item.id)
+      }));
+    }
+    const section = objectTools.sections.find(item => item.key === key);
+    if (!section) return [];
+    const names = section.current && !section.names.includes(section.current) ? [section.current, ...section.names] : section.names;
+    return [
+      { id: '', label: 'Défaut', current: !section.current, preview: paramChoicePreview(source, map, picked, section.key, '') },
+      ...names.map(name => ({
+        id: name,
+        label: name,
+        current: section.current === name,
+        preview: paramChoicePreview(source, map, picked, section.key, name)
+      }))
+    ];
+  });
   const parsedDoc = $derived.by(() => {
     try {
       const doc = readSchema(source);
@@ -103,17 +138,8 @@
     if (!own) return [];
     return paramChoices(entry, library).map(choice => ({ element: entry.id, key: choice.key, names: choice.names }));
   }));
-  const offerGroups = $derived(roots.map(folder => ({
-    folder,
-    entries: folderEntries(library, `elements/${folder}`).map(entry => ({
-      id: entry.id,
-      name: entry.name || entry.type,
-      icon: libraryIcon(entry)
-    }))
-  })));
-
   $effect(() => {
-    publishSettings(defaultChoices, offerGroups);
+    publishSettings(defaultChoices, library);
   });
 
   onDestroy(() => clearSettings());
@@ -265,15 +291,54 @@
     }
   }
 
-  function openPicker(folder: string) {
-    picker = folder;
-    pickerDir = `elements/${folder}`;
+  function openPicker(index: number) {
+    picker = index;
   }
 
-  function choose(entry: LibraryEntry) {
+  function pickElement(id: string) {
+    const tile = pickerTiles[Number(id)];
+    const entry = tile?.entry;
+    if (!tile || !entry) return;
     picker = null;
-    if (entry.type === 'pitch' && entry.id === currentPitch) return;
-    assist(() => insertElement(source, entry, library, look));
+    if (behaviorOf(entry.doc, new Map(library.map(item => [item.id, item]))).frame && entry.id === currentPitch) return;
+    assist(() => insertElement(source, entry, library, look, tile.args));
+  }
+
+  let draftColor = $state('#f59e0b');
+
+  function colorHex(key: string, value: string): string {
+    if (/^#[0-9a-fA-F]{6}$/.test(value)) return value;
+    return key === 'stroke' ? '#b45309' : '#f59e0b';
+  }
+
+  function openParam(key: string) {
+    if (key === 'fill' || key === 'stroke') draftColor = colorHex(key, objectTools?.shape?.[key] || '');
+    paramKey = key;
+  }
+
+  const colorPreview = $derived.by(() => {
+    if ((paramKey !== 'fill' && paramKey !== 'stroke') || !picked) return '';
+    return paramChoicePreview(source, libraryFor('', library), picked, paramKey, draftColor);
+  });
+
+  function confirmColor() {
+    const key = paramKey;
+    paramKey = null;
+    if (key !== 'fill' && key !== 'stroke') return;
+    const current = objectTools?.shape?.[key] || '';
+    if (current.toLowerCase() !== draftColor.toLowerCase()) objectTools?.paint(key, draftColor);
+  }
+
+  function pickParam(value: string) {
+    const key = paramKey;
+    const tools = objectTools;
+    paramKey = null;
+    if (!key || !tools) return;
+    if (key === 'curve' && (value === 'smooth' || value === 'line' || value === 'free')) {
+      tools.setKind(value);
+      return;
+    }
+    tools.setParam(key, value);
   }
 
   function drawShape(kind: string) {
@@ -296,6 +361,16 @@
     writeItem(ref, paintShape(current, ref, name, value), false);
   }
 
+  function cloneDrawn(ref: string) {
+    const current = yamlEditor?.getValue() || source;
+    const cloned = cloneItem(current, ref);
+    if (!cloned) return;
+    fault = '';
+    writeYaml(cloned.source);
+    picked = cloned.ref;
+    revealItem(cloned.ref, false);
+  }
+
   function forgetDrawn(ref: string | string[]) {
     const refs = (Array.isArray(ref) ? ref : [ref]).filter(Boolean);
     if (!refs.length) return;
@@ -312,7 +387,10 @@
   }
 
   function onPickerKey(event: KeyboardEvent) {
-    if (event.key === 'Escape') picker = null;
+    if (event.key === 'Escape') {
+      picker = null;
+      paramKey = null;
+    }
     const target = event.target;
     if (!(target instanceof Element) || !yamlEditor) return;
     if (target.closest('input, textarea, select, [contenteditable="true"], .monaco-editor')) return;
@@ -327,9 +405,15 @@
   }
 
   $effect(() => {
-    const node = pickerHost;
-    if (!picker || !node) return;
-    if (!node.matches(':popover-open')) node.showPopover();
+    const key = paramKey;
+    if (!key) return;
+    const tools = objectTools;
+    const known = key === 'fill' || key === 'stroke'
+      ? Boolean(tools?.shape)
+      : key === 'curve'
+        ? Boolean(tools?.shape?.kind)
+        : Boolean(tools?.sections.some(section => section.key === key));
+    if (!known) paramKey = null;
   });
 
   $effect(() => {
@@ -381,21 +465,31 @@
   <DrawingStage class="schema-stage">
     {#snippet top()}
       {#if loaded}
-        {#each roots as folder (folder)}
-          <button type="button" class="tool" onclick={() => openPicker(folder)}>{folder}</button>
-        {/each}
+        {#if $settings.toolbar.length}
+          {#each $settings.toolbar as category, index (`${category.name}:${index}`)}
+            <button type="button" class="tool" onclick={() => openPicker(index)}>{category.name}</button>
+          {/each}
+        {:else}
+          <button type="button" class="tool" onclick={() => settingsAsk.set(true)}>Réglages</button>
+        {/if}
       {:else}
         <LoadingIcon />
       {/if}
     {/snippet}
-    {#snippet tools()}
-      <DrawTools shapes={DRAW_SHAPES} oninsert={drawShape} {fitHome} onzoom={fitZoom} onstyles={() => fileStylesOpen = true} />
+    {#snippet draw()}
+      <DrawTools part="draw" shapes={DRAW_SHAPES} oninsert={drawShape} />
+    {/snippet}
+    {#snippet context()}
+      {#if objectTools}<ObjectBar tools={objectTools} onopen={openParam} />{/if}
+    {/snippet}
+    {#snippet page()}
+      <DrawTools part="page" {fitHome} onzoom={fitZoom} onstyles={() => fileStylesOpen = true} />
     {/snippet}
     {#snippet bottom()}
       {#if animation}{@render animation()}{/if}
     {/snippet}
     {#if loaded}
-      <SchemaPreview {at} {exerciseId} {element} {elementId} {source} editable selected={picked} bind:fitHome bind:fitZoom {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onpaint={paintDrawn} onforget={forgetDrawn} onparam={paramItem} />
+      <SchemaPreview {at} {exerciseId} {element} {elementId} {source} editable selected={picked} bind:fitHome bind:fitZoom bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onpaint={paintDrawn} onforget={forgetDrawn} onclone={cloneDrawn} onparam={paramItem} />
     {:else}
       <div class="flex h-full items-center justify-center text-body"><LoadingIcon /></div>
     {/if}
@@ -403,33 +497,24 @@
   {/snippet}
 </SplitPane>
 </div>
-{#if picker}
-  <div bind:this={pickerHost} popover="manual" class="veil" role="presentation" onclick={() => picker = null}>
-    <div class="picker" role="dialog" aria-label={picker || 'Éléments'} tabindex="-1" onclick={(event) => event.stopPropagation()}>
-      {#if pickerDir && pickerDir !== pickerRoot}
-        <button type="button" class="back" onclick={() => pickerDir = pickerDir.split('/').slice(0, -1).join('/')}>Retour</button>
-      {/if}
-      {#if pickerFolders.length || pickerItems.length}
-        <div class="icons">
-          {#each pickerFolders as folder (folder)}
-            <button type="button" class="icon" onclick={() => pickerDir = `${pickerDir}/${folder}`}>
-              <span class="glyph folder">{folder.slice(0, 1).toUpperCase()}</span>
-              <span class="caption">{folder}</span>
-            </button>
-          {/each}
-          {#each pickerItems as entry (entry.file)}
-            <button type="button" class="icon" class:current={entry.type === 'pitch' && entry.id === currentPitch} onclick={() => choose(entry)}>
-              <span class="glyph">{@html libraryIcon(entry)}</span>
-              <span class="caption">{entry.name || entry.type}</span>
-            </button>
-          {/each}
-        </div>
-      {:else}
-        <p class="empty">Aucun élément.</p>
-      {/if}
-    </div>
-  </div>
-{/if}
+<ChoiceDialog
+  open={picker !== null}
+  title={pickerTitle}
+  choices={elementChoices}
+  onchoose={pickElement}
+  oncancel={() => picker = null}
+/>
+<ChoiceDialog
+  open={paramKey !== null}
+  title={paramKey === 'fill' ? 'Remplissage' : paramKey === 'stroke' ? 'Contour' : paramKey || ''}
+  choices={paramTiles}
+  color={paramKey === 'fill' || paramKey === 'stroke' ? draftColor : undefined}
+  preview={colorPreview}
+  oncolor={paramKey === 'fill' || paramKey === 'stroke' ? (value) => draftColor = value : undefined}
+  onconfirm={paramKey === 'fill' || paramKey === 'stroke' ? confirmColor : undefined}
+  onchoose={pickParam}
+  oncancel={() => paramKey = null}
+/>
 
 <StyleDialog
   bind:open={fileStylesOpen}
@@ -499,77 +584,4 @@
     font-size: 0.875rem;
     color: var(--color-red-700, #b91c1c);
   }
-  .veil {
-    position: fixed;
-    inset: 0;
-    box-sizing: border-box;
-    width: 100%;
-    height: 100%;
-    max-width: none;
-    max-height: none;
-    margin: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    padding: 1rem;
-  }
-  .veil::backdrop { background: rgba(15, 23, 42, 0.28); }
-  .picker {
-    width: max-content;
-    max-width: min(28rem, 100%);
-    max-height: 70vh;
-    overflow: auto;
-    border: 1px solid var(--color-default-medium);
-    border-radius: 0;
-    background: var(--color-neutral-primary);
-    padding: 0.35rem;
-  }
-  .back {
-    display: block;
-    width: 100%;
-    margin-bottom: 0.25rem;
-    border: 0;
-    border-bottom: 1px solid var(--color-default-medium);
-    background: transparent;
-    padding: 0.25rem 0.4rem;
-    font-size: 0.75rem;
-    text-align: left;
-    color: var(--color-heading);
-  }
-  .folder { font-size: 1.4rem; color: #fff; }
-  .icons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-    width: max-content;
-    max-width: 26.5rem;
-  }
-  .icon {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.15rem;
-    width: 6.4rem;
-    border: 1px solid transparent;
-    border-radius: 0;
-    background: transparent;
-    padding: 0.2rem;
-    color: var(--color-heading);
-  }
-  .icon:hover,
-  .icon.current { border-color: var(--color-default-medium); }
-  .glyph {
-    display: flex;
-    width: 100%;
-    height: 4rem;
-    align-items: center;
-    justify-content: center;
-    background: #166534;
-  }
-  .glyph :global(svg) { display: block; width: 100%; height: 100%; }
-  .caption { font-size: 0.7rem; line-height: 1.1; text-align: center; }
-  .empty { margin: 0; padding: 0.4rem 0.55rem; font-size: 0.75rem; }
 </style>

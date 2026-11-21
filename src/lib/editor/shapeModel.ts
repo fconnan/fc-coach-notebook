@@ -1,4 +1,4 @@
-import { moveAnchor, pathAnchors, pathHint, pathKind, stampPath } from './pathEdit';
+import { moveAnchor, pathHint, pathKind, stampPath } from './pathEdit';
 import { formatPath, mapPath, parsePath, type PathSeg } from '$lib/schema/svgGeometry';
 
 /** Attributs SVG d’une forme. Les nombres sont déjà écrits en texte. */
@@ -85,9 +85,8 @@ function pointList(text: string): [number, number][] {
 export function shapeKnots(tag: string, attrs: ShapeAttrs): ShapeKnot[] {
   const name = tag.toLowerCase();
   if (name === 'path') {
-    const kind = pathKind(attrs.d || '', pathHint(attrs));
-    if (kind !== 'free') return pathAnchors(attrs.d || '').map((point, seg) => ({ x: point.x, y: point.y, role: 'anchor' as const, seg, part: 0 }));
-    return pathKnots(attrs.d || '');
+    const knots = pathKnots(attrs.d || '');
+    return pathKind(attrs.d || '', pathHint(attrs)) === 'free' ? knots : knots.filter(knot => knot.role === 'anchor');
   }
   if (name === 'polygon' || name === 'polyline') {
     return pointList(attrs.points || '').map(([x, y], seg) => ({ x, y, role: 'anchor' as const, seg, part: 0 }));
@@ -132,8 +131,8 @@ export function moveShapeKnot(tag: string, attrs: ShapeAttrs, knot: number, x: n
   const name = tag.toLowerCase();
   if (name === 'path') {
     const kind = pathKind(attrs.d || '', pathHint(attrs));
-    if (kind !== 'free') return stampPath(attrs, moveAnchor(attrs.d || '', kind, knot, x, y), kind);
-    return { ...attrs, d: movePathPoint(attrs.d || '', knot, x, y) };
+    if (kind === 'free') return stampPath(attrs, movePathPoint(attrs.d || '', knot, x, y), 'free');
+    return stampPath(attrs, moveAnchor(attrs.d || '', kind, knot, x, y), kind);
   }
   if (name === 'polygon' || name === 'polyline') {
     const points = pointList(attrs.points || '');

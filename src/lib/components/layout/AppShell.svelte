@@ -4,7 +4,7 @@
   import { Button, ButtonGroup, Navbar, NavBrand } from 'flowbite-svelte';
   import { RefreshOutline } from 'flowbite-svelte-icons';
   import { onMount } from 'svelte';
-  import { readSettings, replaceSettings, settings, settingsOpen, paramCatalog, offerCatalog, type AppSettings } from '$lib/schema/viewStyles';
+  import { readSettings, replaceSettings, settings, settingsOpen, settingsAsk, paramCatalog, elementCatalog, type AppSettings } from '$lib/schema/viewStyles';
   import { folderLabel, needsPermission, pickWorkspace, refreshWorkspace, resumeWorkspace, showHome, workspaceOpen } from '$lib/workspace/state';
   import SettingsDialog from './SettingsDialog.svelte';
 
@@ -73,6 +73,12 @@
     wide = savedWide();
   });
 
+  $effect(() => {
+    if (!$settingsAsk) return;
+    viewOpen = true;
+    settingsAsk.set(false);
+  });
+
 </script>
 
 <div class="flex h-screen flex-col overflow-hidden bg-gray-100 text-gray-900 dark:bg-gray-950 dark:text-white">
@@ -134,8 +140,8 @@
     bind:open={viewOpen}
     choices={$paramCatalog}
     selected={$settings.params}
-    offers={$offerCatalog}
-    hidden={$settings.hidden}
+    toolbar={$settings.toolbar}
+    library={$elementCatalog}
     onapply={replaceSettings}
     onsave={saveSettings}
   />

@@ -149,7 +149,7 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
         stem.setAttribute('y1', String(at.y));
         stem.setAttribute('x2', String(end.x));
         stem.setAttribute('y2', String(end.y));
-        stem.setAttribute('stroke', '#ccff00');
+        stem.setAttribute('class', 'fc-stem');
         stem.setAttribute('stroke-width', '1.5');
         stem.setAttribute('vector-effect', 'non-scaling-stroke');
         stem.setAttribute('pointer-events', 'none');
@@ -160,8 +160,7 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
         knob.setAttribute('cx', String(end.x));
         knob.setAttribute('cy', String(end.y));
         knob.setAttribute('r', String(unitOf(root, 4)));
-        knob.setAttribute('fill', '#ccff00');
-        knob.setAttribute('stroke', '#111827');
+        knob.setAttribute('class', 'fc-knob');
         knob.setAttribute('stroke-width', '1.25');
         knob.setAttribute('vector-effect', 'non-scaling-stroke');
         knob.addEventListener('pointerdown', beginRotate);

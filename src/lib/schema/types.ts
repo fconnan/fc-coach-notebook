@@ -41,16 +41,22 @@ export interface SvgAsset {
   upright?: string[];
 }
 
+/** Réglages de pose qui ne s’appliquent que lorsque ce paramètre vaut cette valeur. */
+export interface WhenSetting {
+  param: string;
+  value: string;
+  doc: Partial<SchemaDoc>;
+}
+
 export interface SchemaDoc {
   version?: string;
   /** Genre, posé à la lecture depuis le nom du fichier : object, pitch, shape, formation, zone. */
   type?: string;
   /** Identifiant pointé, posé à la lecture : object.ball. Il n’est pas enregistré. */
   id?: string;
-  /** Sur un exercice, le titre. Vient de `settings`. */
+  /** Sur un exercice, le titre. Sur un élément, le nom affiché. Écrit juste après `version`. */
   name?: string;
   units?: SchemaUnit;
-  outline?: boolean;
   width?: number;
   length?: number;
   margin?: number;
@@ -80,8 +86,22 @@ export interface SchemaDoc {
   fit?: string;
   /** Le dessin se voit. Il ne se sélectionne pas et ne se déplace pas. */
   fixed?: boolean;
-  /** Proposé dans le sélecteur d’ajout. Absent, il l’est. */
-  listed?: boolean;
+  /** Un seul exemplaire sur le schéma. Un nouvel ajout remplace le précédent. */
+  unique?: boolean;
+  /** Cet élément fournit le rectangle du document. */
+  frame?: boolean;
+  /** Sans largeur ni hauteur, l’élément prend le rectangle du parent. */
+  fill?: 'parent';
+  /** `full` pose les enfants sur le rectangle entier. Absent : après la marge. */
+  box?: 'full' | 'content';
+  /** Le document reprend l’origine du terrain qu’il cite. */
+  'inherit-origin'?: boolean;
+  /** Peint le rectangle. Une zone qui en contient d’autres ne se peint que posée sur un schéma. */
+  wash?: boolean;
+  /** Jeton, ballon tenu, ou trait. */
+  actor?: 'player' | 'ball' | 'arrow';
+  /** Forme écrite quand on ajoute l’élément. */
+  insert?: 'field' | 'group' | 'number' | 'path' | 'point';
   /** id des parties du dessin qui gardent l'horizontale quand l'objet tourne. */
   upright?: string[];
   /** Affichage des objets de ce schéma. `scale: 0` laisse tout à la taille réelle. */
@@ -93,6 +113,8 @@ export interface SchemaDoc {
   params?: Record<string, string | number>;
   /** Rendu calculé à la lecture, pour l’icône. Il n’est pas enregistré. */
   preview?: string;
+  /** Réglages de pose selon `param=valeur`. Ils ne sont pas réécrits dans le fichier. */
+  whenSettings?: WhenSetting[];
 }
 
 /** Géométrie d’un préréglage de flèche, en mètres. */
@@ -118,7 +140,7 @@ export interface CallArgs {
   pitch?: string;
   /** Chemin d’un dessin, relatif au fichier de l’élément. */
   path?: string;
-  /** Couleur du lavis. Sans alpha, un lavis coloré est à 0,2. */
+  /** Couleur du lavis, à la place de {{fill}} dans le dessin. Sans alpha, un lavis coloré est à 0,2. */
   fill?: string;
   /** Transparence du lavis, de 0 à 1. */
   alpha?: number;
@@ -351,7 +373,6 @@ export interface PlacedMark {
   /** Taille posée, en mètres. */
   w?: number;
   h?: number;
-  title?: string;
   /** ViewBox source, présent quand le dessin a des règles d’étirement. */
   box?: { x: number; y: number; w: number; h: number };
   stretch?: StretchSpec;
@@ -438,7 +459,6 @@ export interface Scene {
   /** Décalage du terrain : ce point du dessin est à l’origine du document. */
   pitchX?: number;
   pitchY?: number;
-  lines: number[][];
   /** Pitch drawing in SVG coordinates, y downward, origin at the top-left of the playing area. */
   drawing: string;
   /** Tracés SVG simples, en mètres, dans le repère du schéma (Y vers le haut). */

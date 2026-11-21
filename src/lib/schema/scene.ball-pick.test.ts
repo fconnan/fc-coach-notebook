@@ -8,7 +8,7 @@ const ball: LibraryEntry = {
   type: 'object',
   dir: 'elements/objects',
   file: 'object.ball.yaml',
-  doc: {},
+  doc: { actor: 'ball', insert: 'point' },
   svgs: []
 };
 
@@ -32,12 +32,12 @@ const stacked: SchemaDoc = {
   ]
 };
 const player: LibraryEntry = {
-  id: 'player.blue',
+  id: 'player',
   name: 'Joueur bleu',
   type: 'player',
   dir: 'elements/players',
-  file: 'player.blue.yaml',
-  doc: {},
+  file: 'player.yaml',
+  doc: { actor: 'player', insert: 'number' },
   svgs: [{ when: {}, markup: '<circle r="1.15" fill="#2563eb"/>', viewBox: '-1.4 -1.4 2.8 2.8' }]
 };
 const both = elementScene(stacked, new Map([[ball.id, ball], [player.id, player]]), 0, 0, true);

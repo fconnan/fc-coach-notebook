@@ -93,10 +93,9 @@ staysPut(90, 0.3, -0.5, 0, token.y);
 const library = await loadLibrary(path.resolve('data'));
 const loaded = new Map(library.map(entry => [entry.id, entry]));
 const base = loaded.get('player');
-const blue = loaded.get('player.blue');
-assert.ok(base && blue);
+assert.ok(base);
 assert.ok(base.svgs.length > 0 && base.svgs.every(item => item.upright?.[0] === 'label'));
-assert.ok(blue.svgs.some(item => item.when.shape === 'arms' && item.upright?.[0] === 'label'));
+assert.ok(base.svgs.some(item => item.when.shape === 'arms' && item.upright?.[0] === 'label'));
 
 const svg = elementScene({
   id: 'upright',
@@ -105,7 +104,7 @@ const svg = elementScene({
   length: 40,
   items: [
     { player: { name: 1, team: 'blue', x: 10, y: 12, angle: 90, shape: 'token' } },
-    { 'player.blue': { name: 2, x: 20, y: 18, angle: 90, shape: 'arms' } }
+    { player: { name: 2, team: 'blue', x: 20, y: 18, angle: 90, shape: 'arms' } }
   ]
 } as SchemaDoc, loaded);
 assert.equal((svg.match(/data-upright="1"/g) || []).length, 2);

@@ -3,9 +3,13 @@ import type { MarkPart, SchemaDoc } from './types';
 
 export const CATEGORIES = ['version', 'settings', 'define', 'parameters', 'defaults', 'items', 'phases'] as const;
 
+/** Nom du document, écrit juste après `version`, hors de `settings`. */
+export const HEAD_KEYS = ['name'] as const;
+
 export const SETTING_KEYS = [
-  'name', 'units', 'outline', 'width', 'length', 'margin', 'origin', 'boundary',
-  'fixed', 'fit', 'listed', 'real-w', 'real-h', 'min-size', 'stretch-x', 'stretch-y',
+  'name', 'units', 'width', 'length', 'margin', 'origin', 'boundary',
+  'fixed', 'fit', 'unique', 'frame', 'fill', 'box', 'inherit-origin', 'wash', 'actor', 'insert',
+  'real-w', 'real-h', 'min-size', 'stretch-x', 'stretch-y',
   'upright', 'sizes', 'viewBox', 'trajectory'
 ] as const;
 
@@ -41,9 +45,38 @@ function entries(value: unknown, label: string): Array<[string, unknown]> {
   throw new SchemaLayoutError(`${label} illisible`);
 }
 
+const WHEN_KEY = /^([\w-]+)=([\w.-]+)$/;
+
+function readPose(label: string, value: unknown): Partial<SchemaDoc> {
+  if (!isRecord(value)) throw new SchemaLayoutError(`${label} doit être un groupe`);
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (!(ITEM_SETTING_KEYS as readonly string[]).includes(key)) {
+      throw new SchemaLayoutError(`Clé ${key} inconnue dans ${label}`);
+    }
+    out[key] = item;
+  }
+  return out as Partial<SchemaDoc>;
+}
+
+function readHead(raw: Record<string, unknown>): Partial<SchemaDoc> {
+  const out: Record<string, unknown> = {};
+  if (raw.name !== undefined) {
+    if (typeof raw.name !== 'string') throw new SchemaLayoutError('name doit être un texte');
+    out.name = raw.name;
+  }
+  return out as Partial<SchemaDoc>;
+}
+
 function readSettings(value: unknown): Partial<SchemaDoc> {
   const out: Record<string, unknown> = {};
+  const whenSettings: NonNullable<SchemaDoc['whenSettings']> = [];
   for (const [key, item] of entries(value, 'settings')) {
+    const test = WHEN_KEY.exec(key);
+    if (test) {
+      whenSettings.push({ param: test[1], value: test[2], doc: readPose(key, item) });
+      continue;
+    }
     if (!(SETTING_KEYS as readonly string[]).includes(key)) {
       throw new SchemaLayoutError(`Clé ${key} inconnue dans settings`);
     }
@@ -52,6 +85,7 @@ function readSettings(value: unknown): Partial<SchemaDoc> {
     }
     out[key] = item;
   }
+  if (whenSettings.length) out.whenSettings = whenSettings;
   return out as Partial<SchemaDoc>;
 }
 
@@ -91,12 +125,20 @@ function asList<T>(value: unknown, key: string): T[] | undefined {
 export function normalizeSchema(raw: unknown): SchemaDoc {
   if (!isRecord(raw)) throw new SchemaLayoutError('Document illisible');
   for (const key of Object.keys(raw)) {
-    if (!(CATEGORIES as readonly string[]).includes(key)) {
+    if (!(CATEGORIES as readonly string[]).includes(key) && !(HEAD_KEYS as readonly string[]).includes(key)) {
       throw new SchemaLayoutError(`Clé ${key} hors catégorie (${CATEGORY_LIST})`);
     }
   }
+  const head = readHead(raw);
+  const settings = readSettings(raw.settings);
+  for (const key of Object.keys(head)) {
+    if (Object.prototype.hasOwnProperty.call(settings, key)) {
+      throw new SchemaLayoutError(`Clé ${key} écrite deux fois`);
+    }
+  }
   const out: SchemaDoc = {
-    ...readSettings(raw.settings),
+    ...settings,
+    ...head,
     version: raw.version === undefined ? undefined : String(raw.version)
   };
   const defined = readDefine(raw.define);

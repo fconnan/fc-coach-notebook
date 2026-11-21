@@ -175,7 +175,7 @@
       basePpm = null;
     }
     if (span > 0) seenSpan = span;
-    if (!camera && root.querySelector('.fc-pitch, [data-fixed]')) fitObjects();
+    if (!camera && root.querySelector('[data-fixed]')) fitObjects();
     if (!camera) adoptCamera(root, host, frame);
     if (!camera) return;
     applyCamera(root, host, frame);
@@ -306,8 +306,6 @@
     const picked = [...root.querySelectorAll('[data-pick], [data-fixed]')]
       .filter((node): node is SVGGraphicsElement => node instanceof SVGGraphicsElement && !node.closest('#svg-edit, #svg-selection'));
     if (picked.length) return picked;
-    const pitch = root.querySelector('.fc-pitch');
-    if (pitch instanceof SVGGraphicsElement) return [pitch];
     return [...root.querySelectorAll('path, circle, ellipse, rect, line, polyline, polygon, text, image, use')]
       .filter((node): node is SVGGraphicsElement => node instanceof SVGGraphicsElement && !node.closest('defs, #svg-edit, #svg-selection, .fc-ground'));
   }
@@ -397,7 +395,7 @@
   }
 
   function contentNodes(root: SVGSVGElement): SVGGraphicsElement[] {
-    const marked = [...root.querySelectorAll('.fc-pitch, .fc-line, .fc-zone, [data-pick], [data-zone]')]
+    const marked = [...root.querySelectorAll('[data-pick], [data-zone], [data-fixed]')]
       .filter((node): node is SVGGraphicsElement => node instanceof SVGGraphicsElement && !node.closest('#svg-edit, #svg-selection'));
     if (marked.length) return marked;
     return [...root.querySelectorAll('path, circle, ellipse, rect, line, polyline, polygon, text, image, use')]
@@ -648,8 +646,14 @@
   .sheet.editing :global([data-knot]) { cursor: grab; }
   .sheet.editing :global([data-rotate] .fc-knob),
   .sheet.editing :global([data-shape-rotate]) { cursor: var(--cursor-rotate); }
+  .sheet.editing :global([data-curve-hit]),
+  .sheet.editing :global([data-line="1"]),
+  .sheet.editing :global(path[data-kind="svg"][fill="none"]) { cursor: var(--cursor-add); }
   .sheet.editing :global([data-resize="x"]) { cursor: ew-resize; }
   .sheet.editing :global([data-resize="y"]) { cursor: ns-resize; }
   .sheet.editing :global([data-resize="xy"]) { cursor: nwse-resize; }
-  .sheet.grabbing :global(svg) { cursor: grabbing; }
+  .sheet.grabbing :global(svg),
+  .sheet.grabbing :global([data-curve-hit]),
+  .sheet.grabbing :global([data-line="1"]),
+  .sheet.grabbing :global(path[data-kind="svg"][fill="none"]) { cursor: grabbing; }
 </style>

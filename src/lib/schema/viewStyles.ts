@@ -1,109 +1,210 @@
+import { Document, YAMLMap, YAMLSeq, Scalar } from 'yaml';
 import { derived, writable } from 'svelte/store';
 import type { ParamChoice, ParamSession } from './parameters';
+import type { LibraryEntry } from './types';
 
 const KEY = 'fccn-settings';
 const LEGACY = 'fccn-view-params';
+const ID = /^[\w.-]+$/;
+const ARG_KEY = /^[\w-]+$/;
+const ARG_TEXT = /^[\w.-]+$/;
+
+/** Un item de la barre : une clé, l'identifiant de l'élément. `name` surcharge le libellé. */
+export type ToolbarCall = Record<string, Record<string, string | number>>;
+
+export interface ToolbarCategory {
+  name: string;
+  items: ToolbarCall[];
+}
 
 export interface AppSettings {
   params: ParamSession;
-  hidden: string[];
+  toolbar: ToolbarCategory[];
 }
 
-export interface OfferEntry {
-  id: string;
-  name: string;
-  icon: string;
+const EMPTY: AppSettings = { params: {}, toolbar: [] };
+
+function readLabel(value: string): string | null {
+  const text = value.trim();
+  if (!text || text.length > 80 || /[\u0000-\u001f]/.test(text)) return null;
+  return text;
 }
 
-export interface OfferGroup {
-  folder: string;
-  entries: OfferEntry[];
+function readCall(item: unknown): ToolbarCall | null {
+  if (typeof item === 'string') {
+    if (!ID.test(item)) return null;
+    return { [item]: {} };
+  }
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+  const keys = Object.keys(item);
+  if (keys.length !== 1 || !ID.test(keys[0])) return null;
+  const raw = (item as Record<string, unknown>)[keys[0]];
+  if (raw == null) return { [keys[0]]: {} };
+  if (typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const body: Record<string, string | number> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!ARG_KEY.test(key)) return null;
+    if (key === 'name') {
+      if (typeof value !== 'string') return null;
+      const label = readLabel(value);
+      if (label === null) return null;
+      body.name = label;
+      continue;
+    }
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) return null;
+      body[key] = value;
+      continue;
+    }
+    if (typeof value !== 'string' || !ARG_TEXT.test(value)) return null;
+    body[key] = value;
+  }
+  return { [keys[0]]: body };
 }
 
-const EMPTY: AppSettings = { params: {}, hidden: [] };
+function readToolbar(value: unknown): ToolbarCategory[] | null {
+  if (!Array.isArray(value)) return null;
+  const toolbar: ToolbarCategory[] = [];
+  for (const category of value) {
+    if (!category || typeof category !== 'object' || Array.isArray(category)) return null;
+    const raw = category as Record<string, unknown>;
+    if (typeof raw.name !== 'string' || !Array.isArray(raw.items)) return null;
+    const name = readLabel(raw.name);
+    if (name === null) return null;
+    const items: ToolbarCall[] = [];
+    for (const item of raw.items) {
+      const call = readCall(item);
+      if (!call) return null;
+      items.push(call);
+    }
+    toolbar.push({ name, items });
+  }
+  return toolbar;
+}
 
-/** Document de réglages. `null` si la forme n’est pas la sienne. */
+/** Document de réglages. `null` si la forme n'est pas la sienne. Un ancien `hidden` est ignoré. */
 export function readSettings(value: unknown): AppSettings | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  if (Object.keys(raw).some(key => key !== 'params' && key !== 'hidden')) return null;
+  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'hidden')) return null;
   const params: ParamSession = {};
   if (raw.params !== undefined) {
     if (!raw.params || typeof raw.params !== 'object' || Array.isArray(raw.params)) return null;
     for (const [element, bag] of Object.entries(raw.params)) {
-      if (!/^[\w.-]+$/.test(element)) return null;
+      if (!ID.test(element)) return null;
       if (!bag || typeof bag !== 'object' || Array.isArray(bag)) return null;
       const next: Record<string, string> = {};
       for (const [key, item] of Object.entries(bag)) {
-        if (!/^[\w-]+$/.test(key) || typeof item !== 'string' || !item || !/^[\w.-]+$/.test(item)) return null;
+        if (!ARG_KEY.test(key) || typeof item !== 'string' || !item || !ARG_TEXT.test(item)) return null;
         next[key] = item;
       }
       if (Object.keys(next).length) params[element] = next;
     }
   }
-  const hidden: string[] = [];
-  if (raw.hidden !== undefined) {
-    if (!Array.isArray(raw.hidden)) return null;
-    for (const id of raw.hidden) {
-      if (typeof id !== 'string' || !/^[\w.-]+$/.test(id)) return null;
-      if (!hidden.includes(id)) hidden.push(id);
+  const toolbar = raw.toolbar === undefined ? [] : readToolbar(raw.toolbar);
+  if (!toolbar) return null;
+  return { params, toolbar };
+}
+
+/** YAML du fichier de réglages. Un item sans argument tient sur `- object.cone`. */
+export function formatSettings(settings: AppSettings): string {
+  const doc = new Document();
+  const root = new YAMLMap();
+  root.set('params', settings.params);
+  const toolbar = new YAMLSeq();
+  for (const category of settings.toolbar) {
+    const cat = new YAMLMap();
+    cat.set('name', category.name);
+    const items = new YAMLSeq();
+    for (const item of category.items) {
+      const key = Object.keys(item)[0];
+      const body = item[key] || {};
+      const args = Object.keys(body);
+      if (!key || !args.length) {
+        items.add(new Scalar(key));
+        continue;
+      }
+      const call = new YAMLMap();
+      const values = new YAMLMap();
+      values.flow = true;
+      for (const arg of args) values.set(arg, body[arg]);
+      call.set(key, values);
+      items.add(call);
     }
+    cat.set('items', items);
+    toolbar.add(cat);
   }
-  return { params, hidden };
+  root.set('toolbar', toolbar);
+  doc.contents = root;
+  let next = doc.toString({ lineWidth: 0 });
+  if (!next.endsWith('\n')) next += '\n';
+  return next;
 }
 
 function readLegacy(value: unknown): ParamSession {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const params: ParamSession = {};
   for (const [element, bag] of Object.entries(value)) {
-    if (!/^[\w.-]+$/.test(element) || !bag || typeof bag !== 'object' || Array.isArray(bag)) continue;
+    if (!ID.test(element) || !bag || typeof bag !== 'object' || Array.isArray(bag)) continue;
     const next: Record<string, string> = {};
     for (const [key, item] of Object.entries(bag)) {
-      if (/^[\w-]+$/.test(key) && typeof item === 'string' && item && /^[\w.-]+$/.test(item)) next[key] = item;
+      if (ARG_KEY.test(key) && typeof item === 'string' && item && ARG_TEXT.test(item)) next[key] = item;
     }
     if (Object.keys(next).length) params[element] = next;
   }
   return params;
 }
 
+function copySettings(value: AppSettings): AppSettings {
+  const params: ParamSession = {};
+  for (const [element, bag] of Object.entries(value.params)) params[element] = { ...bag };
+  return {
+    params,
+    toolbar: value.toolbar.map(category => ({
+      name: category.name,
+      items: category.items.map(item => {
+        const key = Object.keys(item)[0];
+        return { [key]: { ...item[key] } };
+      })
+    }))
+  };
+}
+
 function loadSettings(): AppSettings {
-  if (typeof sessionStorage === 'undefined') return { ...EMPTY, hidden: [] };
+  if (typeof sessionStorage === 'undefined') return copySettings(EMPTY);
   try {
     const raw = sessionStorage.getItem(KEY);
-    const current = raw ? readSettings(JSON.parse(raw)) : { params: {}, hidden: [] as string[] };
-    if (!current) return { params: {}, hidden: [] };
-    if (!Object.keys(current.params).length && !current.hidden.length) {
+    const current = raw ? readSettings(JSON.parse(raw)) : copySettings(EMPTY);
+    if (!current) return copySettings(EMPTY);
+    if (!Object.keys(current.params).length && !current.toolbar.length) {
       const legacy = readLegacy(JSON.parse(sessionStorage.getItem(LEGACY) || 'null'));
       if (Object.keys(legacy).length) {
         sessionStorage.removeItem(LEGACY);
-        return { params: legacy, hidden: [] };
+        return { params: legacy, toolbar: [] };
       }
     }
     return current;
   } catch {
-    return { params: {}, hidden: [] };
+    return copySettings(EMPTY);
   }
-}
-
-/** Entrées encore proposées : celles dont l’identifiant n’est pas dans `hidden`. */
-export function keptEntries<T extends { id: string }>(entries: T[], hidden: readonly string[]): T[] {
-  const skip = new Set(hidden);
-  return entries.filter(entry => !skip.has(entry.id));
 }
 
 export const settings = writable<AppSettings>(loadSettings());
 
-/** Paramètres d’affichage. Ils ne modifient pas le fichier du schéma. */
+/** Paramètres d'affichage. Ils ne modifient pas le fichier du schéma. */
 export const viewSession = derived(settings, value => value.params);
 
-/** Vrai pendant l’édition d’un schéma. */
+/** Vrai pendant l'édition d'un schéma. */
 export const settingsOpen = writable(false);
+
+/** Demande d'ouvrir la boîte Réglages, par exemple quand la barre est vide. */
+export const settingsAsk = writable(false);
 
 /** Paramètres déclarés par la bibliothèque. */
 export const paramCatalog = writable<ParamChoice[]>([]);
 
-/** Éléments proposés par la barre, dossier par dossier. */
-export const offerCatalog = writable<OfferGroup[]>([]);
+/** Bibliothèque courante, pour composer la barre. */
+export const elementCatalog = writable<LibraryEntry[]>([]);
 
 if (typeof sessionStorage !== 'undefined') {
   settings.subscribe(value => {
@@ -111,20 +212,20 @@ if (typeof sessionStorage !== 'undefined') {
   });
 }
 
-export function publishSettings(choices: ParamChoice[], offers: OfferGroup[]) {
+export function publishSettings(choices: ParamChoice[], library: LibraryEntry[]) {
   settingsOpen.set(true);
   paramCatalog.set(choices);
-  offerCatalog.set(offers);
+  elementCatalog.set(library);
 }
 
 export function clearSettings() {
   settingsOpen.set(false);
   paramCatalog.set([]);
-  offerCatalog.set([]);
+  elementCatalog.set([]);
 }
 
 export function replaceSettings(next: AppSettings) {
-  settings.set({ params: { ...next.params }, hidden: [...next.hidden] });
+  settings.set(copySettings(next));
 }
 
 export function setViewStyle(element: string, key: string, value: string) {
@@ -134,13 +235,5 @@ export function setViewStyle(element: string, key: string, value: string) {
     else delete params[element][key];
     if (!Object.keys(params[element] || {}).length) delete params[element];
     return { ...current, params };
-  });
-}
-
-export function setHidden(id: string, hide: boolean) {
-  settings.update(current => {
-    const hidden = current.hidden.filter(item => item !== id);
-    if (hide && !hidden.includes(id)) hidden.push(id);
-    return { ...current, hidden };
   });
 }

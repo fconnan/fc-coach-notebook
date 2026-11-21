@@ -1,7 +1,7 @@
 import type { JSONSchema } from 'monaco-yaml';
 import source from './fccn-schema-1.json' with { type: 'json' };
+import { behaviorOf } from './behavior';
 import { declaredParams, paramChoices } from './parameters';
-import { isArrowId, isPlayerId } from './scene';
 import { svgGeom, svgPaint, svgTags } from './svgShape';
 import type { LibraryEntry, SchemaDoc } from './types';
 
@@ -37,9 +37,11 @@ export function schemaDocument(entries: KnownEntry[]): JSONSchema {
     for (const tag of svgTags()) properties[tag] = svgSchema(tag);
     properties.svg = svgFileSchema();
     if (genre === 'object') {
-      for (const entry of entries) {
-        if (isPlayerId(entry.id)) properties.player = callSchema(entry.id, library);
-        if (isArrowId(entry.id)) {
+      const known = new Map(library.map(entry => [entry.id, entry]));
+      for (const entry of library) {
+        const actor = behaviorOf(entry.doc, known).actor;
+        if (actor === 'player') properties.player = callSchema(entry.id, library);
+        if (actor === 'arrow') {
           const dot = entry.id.lastIndexOf('.');
           properties[dot > 0 ? entry.id.slice(dot + 1) : entry.id] = callSchema(entry.id, library);
         }
@@ -57,7 +59,8 @@ export function schemaDocument(entries: KnownEntry[]): JSONSchema {
       };
     }
   }
-  const pitches = [...new Set(entries.filter(entry => entry.type === 'pitch' || entry.id.startsWith('pitch.')).flatMap(entry => {
+  const known = new Map(library.map(entry => [entry.id, entry]));
+  const pitches = [...new Set(library.filter(entry => behaviorOf(entry.doc, known).insert === 'field').flatMap(entry => {
     const short = entry.id.startsWith('pitch.') ? entry.id.slice('pitch.'.length) : entry.id;
     return [short, entry.id];
   }))].sort((a, b) => a.localeCompare(b, 'fr'));
@@ -128,6 +131,12 @@ function svgSchema(tag: string): JSONSchema {
           };
   }
   for (const name of svgPaint()) properties[name] = { type: ['string', 'number'], description: 'Attribut de dessin SVG.' };
+  if (tag === 'text') {
+    properties.value = { type: 'string', description: 'Contenu. Ce n’est pas un attribut SVG.' };
+    if (properties['font-size']) properties['font-size'] = { type: 'number', description: 'Taille, dans l’unité de la position. Absente, elle vaut 0,5.' };
+    if (properties.x) properties.x = { type: 'number', description: 'Ancrage, au centre de la ligne. Absent, il vaut 0.' };
+    if (properties.y) properties.y = { type: 'number', description: 'Ancrage, au centre de la ligne. Absent, il vaut 0.' };
+  }
   if (tag === 'path') properties.curve = { type: 'string', enum: ['smooth', 'line', 'free'], description: 'Courbe lisse, segments droits, ou bézier libre.' };
   if (tag !== 'circle') properties.fit = { type: 'string', enum: ['none', 'ratio', 'free'], description: 'none : pas de poignées. ratio : étirable en gardant les proportions. free : déformable.' };
   return {
@@ -139,10 +148,11 @@ function svgSchema(tag: string): JSONSchema {
 }
 
 function callSchema(id: string, library: LibraryEntry[]): JSONSchema {
-  const nameSchema: JSONSchema = isPlayerId(id)
+  const self = library.find(item => item.id === id);
+  const actor = self ? behaviorOf(self.doc, new Map(library.map(entry => [entry.id, entry]))).actor : undefined;
+  const nameSchema: JSONSchema = actor === 'player'
     ? { type: ['string', 'number'], description: 'Numéro.' }
     : { type: ['string', 'number'], description: 'Nom.' };
-  const self = library.find(item => item.id === id);
   const choices = self ? paramChoices(self, library) : [];
   const declared: Record<string, JSONSchema> = {};
   for (const param of self ? declaredParams(self, library) : []) {
@@ -181,7 +191,7 @@ function callSchema(id: string, library: LibraryEntry[]): JSONSchema {
           fixed: { type: 'boolean', description: 'Visible, sans sélection.' },
           fit: { type: 'string', enum: ['none', 'ratio', 'free'], description: 'Étirement. none : pas de poignées. ratio : proportions gardées. free : déformable.' },
           player: { type: ['string', 'number'], description: 'Joueur qui porte le ballon.' },
-          ...(isArrowId(id) ? {
+          ...(actor === 'arrow' ? {
             to: { description: 'Arrivée de la flèche.', oneOf: [{ $ref: '#/definitions/markPoint' }] },
             via: { type: 'array', description: 'Points de passage, dans l’ordre. Sans point, le trait est droit.', items: { $ref: '#/definitions/markPoint' } }
           } : {}),

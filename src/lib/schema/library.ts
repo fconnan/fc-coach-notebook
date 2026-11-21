@@ -27,13 +27,14 @@ interface RawElement {
 const SKIP_PARAM = new Set([
   'path', 'name', 'title', 'x', 'y', 'w', 'h', 'p', 's', 'r', 'c',
   'unit', 'angle', 'player', 'width', 'length', 'margin', 'padding', 'mirror', 'rotate', 'fit', 'fixed',
-  'min', 'min-size', 'real-w', 'real-h', 'stretch-x', 'stretch-y', 'upright', 'listed',
+  'min', 'min-size', 'real-w', 'real-h', 'stretch-x', 'stretch-y', 'upright', 'unique',
+  'frame', 'fill', 'box', 'inherit-origin', 'wash', 'actor', 'insert',
   'items', 'shape', 'formation', 'zone', 'boundary', 'pitch'
 ]);
 const TEST_KEY = /^([\w-]+)=([\w.-]+)$/;
 
 /** Propriétés plates du YAML. Elles recouvrent celles de l’élément de base. */
-export function propsOf(doc: SchemaDoc): ElementProps {
+export function propsOf(doc: Partial<SchemaDoc>): ElementProps {
   const realW = numberOf(doc['real-w']);
   const realH = numberOf(doc['real-h']);
   const min = doc['min-size'] !== undefined && String(doc['min-size']).trim() !== '' ? parseShare(doc['min-size']) : undefined;
@@ -63,6 +64,23 @@ function cascade(base: ElementProps, extra: ElementProps): ElementProps {
     fixed: extra.fixed ?? base.fixed,
     upright: extra.upright ?? base.upright
   };
+}
+
+function whenProps(doc: SchemaDoc, when: Record<string, string>): ElementProps {
+  let props: ElementProps = {};
+  for (const rule of doc.whenSettings || []) {
+    if (when[rule.param] !== rule.value) continue;
+    props = cascade(props, propsOf(rule.doc));
+  }
+  return props;
+}
+
+/** Communs d’abord, puis les spécialisations. L’ordre des documents est la base, puis l’enfant. */
+function poseProps(docs: SchemaDoc[], when: Record<string, string>): ElementProps {
+  let props: ElementProps = {};
+  for (const doc of docs) props = cascade(props, propsOf(doc));
+  for (const doc of docs) props = cascade(props, whenProps(doc, when));
+  return props;
 }
 
 function stamp(asset: SvgAsset, props: ElementProps): SvgAsset {
@@ -214,10 +232,12 @@ export async function loadLibrary(dataRoot: string, skip = ''): Promise<LibraryE
     if (base && base.id !== raw.id) {
       const inherited = await assetsOf(base);
       const params = itemParams(link?.args || {}, new Set([...declaredKeys(base.doc), ...declaredKeys(raw.doc)]));
-      const props = cascade(propsOf(base.doc), propsOf(raw.doc));
-      assets = inherited.map(asset => stamp({ ...asset, params: { ...asset.params, ...params } }, props));
+      assets = inherited.map(asset => stamp(
+        { ...asset, params: { ...asset.params, ...params } },
+        poseProps([base.doc, raw.doc], asset.when)
+      ));
     } else {
-      assets = own.map(asset => stamp(asset, propsOf(raw.doc)));
+      assets = own.map(asset => stamp(asset, poseProps([raw.doc], asset.when)));
     }
     stack.delete(raw.id);
     return assets;

@@ -1,11 +1,13 @@
 import { paintArrow } from './arrowPaint';
 import { fitMode } from './fit';
-import { genreHits, hitsByGenre, plainItems, GENRES, type Genre } from './items';
-import { instanceSetting } from './layout';
+import { behaviorOf, frameCall, frameSeat, inheritedCall } from './behavior';
+import { callOf, genreHits, hitsByGenre, plainItems, GENRES, type Genre } from './items';
+import { instanceSetting, readSchema } from './layout';
 import { ballBeside, ballMarkup, ballRadius, playerTokenRadius } from './ball';
 import { applyParams } from './params';
 import { glyphFactor, realExtent, resolveMin } from './size';
 import { callDefaults, leafOf, paramValues, pickAsset, resolveParams, testOf, type ParamSession } from './parameters';
+import { setPathKind } from '$lib/editor/pathEdit';
 import { drawSvg, isSvgTag, type InkBox } from './svgShape';
 import { generateTrajectory, TrajectoryError, type MotifKind } from '$lib/trajectory';
 import type {
@@ -58,18 +60,7 @@ export function isArrowId(id: string): boolean {
   return id === 'arrow' || id.startsWith('arrow.');
 }
 
-/** La clé unique d’un item est l’identifiant pointé. Une valeur vide vaut {}. */
-export function callOf(item: ItemSpec | undefined): { type: string; args: CallArgs } | null {
-  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-  const keys = Object.keys(item);
-  if (keys.length !== 1) return null;
-  const type = keys[0];
-  const value = item[type];
-  if (value == null) return { type, args: {} };
-  if (typeof value === 'string' || typeof value === 'number') return { type, args: { name: value } };
-  if (typeof value === 'object' && !Array.isArray(value)) return { type, args: value };
-  return null;
-}
+export { callOf };
 
 /** Élément dont l’identifiant pointé est celui de l’appel. */
 export function resolveElement(library: Map<string, LibraryEntry>, id: string): LibraryEntry | undefined {
@@ -196,7 +187,6 @@ interface PlaceBag {
   players: PlacedPlayer[];
   marks: PlacedMark[];
   zones: PlacedZone[];
-  lines: number[][];
   drawings: string[];
   ink: string[];
   inkBounds: InkBox[];
@@ -220,15 +210,6 @@ interface PlaceBag {
   };
 }
 
-/** Terrain posé : le premier item `pitch`. */
-function pitchArgs(doc: { items?: ItemSpec[] }): CallArgs {
-  for (const item of plainItems(doc.items)) {
-    const call = callOf(item);
-    if (call?.type === 'pitch') return call.args;
-  }
-  return {};
-}
-
 function qualify(kind: string, key: string): string {
   if (!key) return '';
   return key.includes('.') ? key : `${kind}.${key}`;
@@ -246,11 +227,6 @@ function callId(genre: string, type: string, library: Map<string, LibraryEntry>)
   if (matches.length === 1) return matches[0];
   const same = matches.filter(id => elementKind(id) === genre);
   return same.length === 1 ? same[0] : type;
-}
-
-function pitchId(args: CallArgs): string {
-  if (args.name === undefined || args.name === '') return '';
-  return qualify('pitch', String(args.name));
 }
 
 function entryOf(library: Map<string, LibraryEntry>, doc: SchemaDoc): LibraryEntry | undefined {
@@ -296,15 +272,15 @@ function compose(outer: Xform, inner: Xform): Xform {
 /** Sens d’un terrain, y compris le terrain qu’il reprend. */
 function facingOf(doc: SchemaDoc | undefined, library: Map<string, LibraryEntry>, depth = 0): Xform {
   if (!doc || depth > 6) return IDENTITY;
-  const args = pitchArgs(doc);
-  const id = pitchId(args);
-  const base = id ? resolveElement(library, id) : undefined;
-  return compose(turnOf(args), base ? facingOf(base.doc, library, depth + 1) : IDENTITY);
+  const frame = frameCall(doc, library);
+  if (!frame) return IDENTITY;
+  const base = resolveElement(library, frame.id);
+  return compose(turnOf(frame.args), base ? facingOf(base.doc, library, depth + 1) : IDENTITY);
 }
 
-function callPitchId(args: CallArgs, doc: SchemaDoc | undefined): string {
+function callPitchId(args: CallArgs, doc: SchemaDoc | undefined, library: Map<string, LibraryEntry>): string {
   if (typeof args.pitch === 'string' && args.pitch) return qualify('pitch', args.pitch);
-  return doc ? pitchId(pitchArgs(doc)) : '';
+  return frameCall(doc, library)?.id || '';
 }
 
 function sameBox(a: Box, b: Box): boolean {
@@ -319,35 +295,29 @@ function sameBox(a: Box, b: Box): boolean {
 function pitchSlot(bag: PlaceBag, doc: SchemaDoc | undefined, args: CallArgs, parent: Box): { x: number; y: number; w: number; h: number; turn: boolean } | null {
   if (typeof args.w === 'number' && typeof args.h === 'number') return null;
   if (!bag.host || bag.frame[2] <= 0 || bag.frame[3] <= 0 || !sameBox(parent, bag.frame)) return null;
-  const targetId = callPitchId(args, doc);
+  const targetId = callPitchId(args, doc, bag.library);
   if (!targetId) return null;
-  const hostId = pitchId(pitchArgs(bag.host));
+  const hostId = frameCall(bag.host, bag.library)?.id || '';
   if (!hostId || hostId === targetId) return null;
   const hostPitch = resolveElement(bag.library, hostId)?.doc;
-  const zones = zoneCalls(hostPitch);
-  if (!hostPitch || !zones.length) return null;
-  for (const item of zones) {
-    const call = callOf(item);
-    if (!call) continue;
-    if (qualify('pitch', call.type) !== targetId) continue;
-    const target = resolveElement(bag.library, targetId)?.doc;
-    const size = target ? sizeOf(target, bag.library, 0) : null;
-    if (!target || !size) return null;
-    const written = args.rotate !== undefined || args.mirror !== undefined;
-    const from = facingOf(doc, bag.library);
-    const to = facingOf(target, bag.library);
-    const rel = (call.args.unit || 'meters') === 'relative';
-    const host = pitchOrigin(hostPitch, bag.library);
-    const own = turnSpot(pitchOrigin(target, bag.library), turnOf(call.args), size.width, size.length);
-    return {
-      x: num(call.args.x) * (rel ? bag.frame[2] : 1) + host.x - own.x,
-      y: num(call.args.y) * (rel ? bag.frame[3] : 1) + host.y - own.y,
-      w: size.width,
-      h: size.length,
-      turn: !written && (from.mirror !== to.mirror || from.rotate !== to.rotate)
-    };
-  }
-  return null;
+  const seat = frameSeat(hostPitch, bag.library, targetId);
+  if (!hostPitch || !seat) return null;
+  const target = resolveElement(bag.library, targetId)?.doc;
+  const size = target ? sizeOf(target, bag.library, 0) : null;
+  if (!target || !size) return null;
+  const written = args.rotate !== undefined || args.mirror !== undefined;
+  const from = facingOf(doc, bag.library);
+  const to = facingOf(target, bag.library);
+  const rel = (seat.unit || 'meters') === 'relative';
+  const host = pitchOrigin(hostPitch, bag.library);
+  const own = turnSpot(pitchOrigin(target, bag.library), turnOf(seat), size.width, size.length);
+  return {
+    x: num(seat.x) * (rel ? bag.frame[2] : 1) + host.x - own.x,
+    y: num(seat.y) * (rel ? bag.frame[3] : 1) + host.y - own.y,
+    w: size.width,
+    h: size.length,
+    turn: !written && (from.mirror !== to.mirror || from.rotate !== to.rotate)
+  };
 }
 
 /** Le miroir échange les extrémités. Le demi-tour échange aussi les côtés. Le demi-tour est appliqué d’abord. Les deux tournent autour du centre du viewBox. */
@@ -413,7 +383,6 @@ function mapLocal(at: [number, number], box: Box, relative: boolean, xform: Xfor
 
 function inheritedUnit(doc: SchemaDoc): Unit {
   if (doc.units === 'relative' || doc.units === 'meters') return doc.units;
-  if (doc.type === 'shape' || doc.type === 'formation') return 'relative';
   return 'meters';
 }
 
@@ -457,9 +426,9 @@ function turnSpot(spot: Spot, xform: Xform, width: number, length: number): Spot
   return { x, y };
 }
 
-/** Un terrain, une formation ou un exemple reprend l’origine de son terrain. Un exercice garde le coin bas gauche : ses coordonnées sont déjà écrites ainsi. */
-function inheritsOrigin(doc: SchemaDoc): boolean {
-  return doc.type === 'pitch' || doc.type === 'formation' || doc.type === 'sample';
+/** `inherit-origin` reprend l’origine du terrain cité. Un exercice ne l’écrit pas : ses coordonnées restent au coin bas gauche. */
+function inheritsOrigin(doc: SchemaDoc, library: Map<string, LibraryEntry>): boolean {
+  return behaviorOf(doc, library).inheritOrigin;
 }
 
 /** Origine écrite par le document, sinon celle du terrain qu’il reprend, tournée avec lui. En mètres depuis le coin bas gauche. */
@@ -467,15 +436,15 @@ function declaredOrigin(doc: SchemaDoc, library: Map<string, LibraryEntry>, dept
   if (depth > 6) return null;
   const own = doc.origin;
   if (own && (typeof own.x === 'number' || typeof own.y === 'number')) return { x: num(own.x), y: num(own.y) };
-  if (depth === 0 && !inheritsOrigin(doc)) return null;
-  const args = pitchArgs(doc);
-  const id = pitchId(args);
-  const base = id ? resolveElement(library, id) : undefined;
+  if (depth === 0 && !inheritsOrigin(doc, library)) return null;
+  const frame = frameCall(doc, library);
+  if (!frame) return null;
+  const base = resolveElement(library, frame.id);
   if (!base || base.doc === doc) return null;
   const inner = declaredOrigin(base.doc, library, depth + 1);
   if (!inner) return null;
   const size = sizeOf(base.doc, library, 0);
-  return size ? turnSpot(inner, turnOf(args), size.width, size.length) : inner;
+  return size ? turnSpot(inner, turnOf(frame.args), size.width, size.length) : inner;
 }
 
 /** Point du terrain qui doit coïncider avec l’origine du document. */
@@ -496,30 +465,23 @@ function liftOf(doc: SchemaDoc, library: Map<string, LibraryEntry>): Xform['lift
   };
 }
 
-function hasPitch(doc: SchemaDoc): boolean {
-  const args = pitchArgs(doc);
-  if (args.name !== undefined && String(args.name).length > 0) return true;
-  return Boolean(args.width || args.length);
-}
-
 function sizeOf(doc: SchemaDoc, library: Map<string, LibraryEntry>, depth: number): { width: number; length: number } | null {
   if (depth > 6) return null;
   const ownW = num(doc.width, 0);
   const ownL = num(doc.length, 0);
-  const args = pitchArgs(doc);
-  const id = pitchId(args);
-  const base = id ? resolveElement(library, id) : undefined;
+  const frame = frameCall(doc, library);
+  const base = frame ? resolveElement(library, frame.id) : undefined;
   const inner = base ? sizeOf(base.doc, library, depth + 1) : null;
-  const width = ownW || num(args.width, 0) || inner?.width || 0;
-  const length = ownL || num(args.length, 0) || inner?.length || 0;
+  const width = ownW || num(frame?.args.width, 0) || inner?.width || 0;
+  const length = ownL || num(frame?.args.length, 0) || inner?.length || 0;
   if (!width || !length) return null;
   return { width, length };
 }
 
 function frameSize(doc: SchemaDoc, library: Map<string, LibraryEntry>): { width: number; length: number; margin: number; boundary: string } {
-  const args = pitchArgs(doc);
-  const id = pitchId(args);
-  const base = id ? resolveElement(library, id) : undefined;
+  const frame = frameCall(doc, library);
+  const args = frame?.args ?? {};
+  const base = frame ? resolveElement(library, frame.id) : undefined;
   const inner = base ? frameSize(base.doc, library) : null;
   const sized = sizeOf(doc, library, 0);
   let width = num(args.width, 0) || num(doc.width, 0) || sized?.width || inner?.width || 0;
@@ -531,13 +493,8 @@ function frameSize(doc: SchemaDoc, library: Map<string, LibraryEntry>): { width:
       : inner?.margin ?? 0;
   const boundary = args.boundary || doc.boundary || inner?.boundary || '';
   if (!width || !length) {
-    if (doc.type === 'zone' || (!hasPitch(doc) && doc.type !== 'pitch')) {
-      width = width || 20;
-      length = length || 20;
-    } else {
-      width = width || 68;
-      length = length || 105;
-    }
+    width = width || 20;
+    length = length || 20;
   }
   return { width, length, margin, boundary };
 }
@@ -559,18 +516,15 @@ function markField(source: object, key: string): number {
 function markOrigin(bag: PlaceBag, elementId: string): Spot {
   const host = bag.host;
   if (!host) return { x: 0, y: 0 };
-  const hostId = pitchId(pitchArgs(host));
+  const hostId = frameCall(host, bag.library)?.id || '';
   const hostPitch = hostId ? resolveElement(bag.library, hostId)?.doc : host;
   if (!hostPitch) return { x: 0, y: 0 };
   const there = pitchOrigin(hostPitch, bag.library);
   const here = pitchOrigin(host, bag.library);
   const base = { x: there.x - here.x, y: there.y - here.y };
   if ((hostId || host.id) === elementId) return base;
-  for (const item of zoneCalls(hostPitch)) {
-    const call = callOf(item);
-    if (!call || qualify('pitch', call.type) !== elementId) continue;
-    return { x: base.x + num(call.args.x), y: base.y + num(call.args.y) };
-  }
+  const seat = frameSeat(hostPitch, bag.library, elementId);
+  if (seat) return { x: base.x + num(seat.x), y: base.y + num(seat.y) };
   return { x: 0, y: 0 };
 }
 
@@ -580,8 +534,9 @@ function namedPart(library: Map<string, LibraryEntry>, id: string, key: string, 
   if (!doc) return undefined;
   const own = doc.define?.[key] as Record<string, unknown> | undefined;
   if (own) return own;
-  const args = pitchArgs(doc);
-  const baseId = pitchId(args);
+  const frame = frameCall(doc, library);
+  const args = frame?.args ?? {};
+  const baseId = frame?.id || '';
   if (!baseId || baseId === id) return undefined;
   const inner = namedPart(library, baseId, key, depth + 1);
   if (!inner) return undefined;
@@ -680,12 +635,13 @@ function resolvePercents(markup: string, w: number, h: number): string {
   });
 }
 
-function emitDrawing(entry: LibraryEntry | undefined, params: Record<string, string>, box: Box, xform: Xform, bag: PlaceBag, title = '') {
+function emitDrawing(entry: LibraryEntry | undefined, params: Record<string, string>, box: Box, xform: Xform, bag: PlaceBag, args: CallArgs = {}, title = '', ref = '') {
   const asset = faceOf(entry, params);
   if (!asset?.markup || box[2] <= 0 || box[3] <= 0) return;
   const percent = /="[^"]*%"/.test(asset.markup);
-  const values = paintFor(entry, asset, {}, params, bag.library);
+  const values = paintFor(entry, asset, args, params, bag.library);
   if (title) values.title = title;
+  if (typeof args.fill === 'string' && args.fill && args.alpha === undefined && values.alpha === undefined) values.alpha = '0.2';
   const markup = applyParams(percent ? resolvePercents(asset.markup, box[2], box[3]) : asset.markup, values);
   const width = percent ? box[2] : num(entry?.doc.width, 0) || box[2];
   const length = percent ? box[3] : num(entry?.doc.length, 0) || box[3];
@@ -695,8 +651,9 @@ function emitDrawing(entry: LibraryEntry | undefined, params: Record<string, str
   const top = origin ? origin.y - length : 0;
   const turned = turnDrawing(markup, xform, width, length, left, top);
   const fixed = asset.fixed ? ' data-fixed="1"' : '';
+  const field = ref ? ` data-field="${escAttr(ref)}"` : '';
   bag.drawings.push(
-    `<svg x="${box[0]}" y="${screenY}" width="${box[2]}" height="${box[3]}" viewBox="${left} ${top} ${width} ${length}" overflow="visible"${fixed}>${turned}</svg>`
+    `<svg x="${box[0]}" y="${screenY}" width="${box[2]}" height="${box[3]}" viewBox="${left} ${top} ${width} ${length}" overflow="visible"${fixed}${field}>${turned}</svg>`
   );
 }
 
@@ -760,40 +717,19 @@ function posedAsset(asset: SvgAsset | undefined, args: CallArgs, bag: PlaceBag, 
   return { ...asset, size, stretch, upright, fixed };
 }
 
-function areaMode(id: string): 'full' | 'content' {
-  const kind = elementKind(id);
-  return kind === 'zone' || kind === 'pitch' ? 'full' : 'content';
-}
-
-function fillsParent(id: string): boolean {
-  const kind = elementKind(id);
-  return kind === 'formation' || kind === 'zone' || kind === 'shape';
-}
-
-function linkedCall(doc: { items?: ItemSpec[] }): { type: string; args: CallArgs } | null {
-  const items = plainItems(doc.items).filter(item => callOf(item)?.type !== 'svg');
-  if (items.length !== 1) return null;
-  const call = callOf(items[0]);
-  if (!call || isSvgTag(call.type)) return null;
-  const args = call.args;
-  if (args.x !== undefined || args.y !== undefined || args.p !== undefined || args.w !== undefined || args.h !== undefined) return null;
-  return call;
-}
-
 function isInheritance(doc: { items?: ItemSpec[] }, call: { type: string; args: CallArgs }): boolean {
-  const link = linkedCall(doc);
+  const link = inheritedCall(doc);
   if (!link || link.type !== call.type) return false;
   const args = call.args;
   return args.x === undefined && args.y === undefined && args.p === undefined && args.w === undefined && args.h === undefined;
 }
 
-function isComposition(doc: SchemaDoc): boolean {
-  if (doc.type === 'pitch' || doc.type === 'zone' || isPlayerId(doc.id || '') || isBallId(doc.id || '')) return false;
+function hasPlaceable(doc: SchemaDoc): boolean {
   const content = genreHits(doc).filter(hit => {
     const call = callOf(hit.item);
     return Boolean(call && call.type !== 'svg' && !isInheritance(doc, call));
   });
-  return Boolean(content.length || doc.outline);
+  return content.length > 0;
 }
 
 /** Flag de la pose : l’argument, puis `defaults`, puis le YAML de l’élément, puis le SVG. Un dessin à bandes est déformable. */
@@ -813,8 +749,8 @@ function meterOf(value: number | undefined, relative: boolean, span: number): nu
   return relative ? value * span : value;
 }
 
-function placeBall(args: CallArgs, box: Box, local: Unit, xform: Xform, bag: PlaceBag, ref: string | undefined, own: boolean) {
-  const def = resolveElement(bag.library, 'object.ball');
+function placeBall(elementId: string, args: CallArgs, box: Box, local: Unit, xform: Xform, bag: PlaceBag, ref: string | undefined, own: boolean) {
+  const def = resolveElement(bag.library, elementId) || resolveElement(bag.library, 'object.ball');
   const params = paramsOf(bag, def, 'ball', args);
   const id = def?.id || 'object.ball';
   const asset = posedAsset(faceOf(def, params), args, bag, id, 'ball');
@@ -950,12 +886,15 @@ function placeArrow(id: string, args: CallArgs, box: Box, unit: Unit, xform: Xfo
   });
 }
 
-const PAINT_KEYS = ['fill', 'ink', 'line', 'dash', 'width', 'stroke'];
+const PAINT_KEYS = ['fill', 'ink', 'line', 'dash', 'width', 'stroke', 'alpha'];
 
 function paintFor(entry: LibraryEntry | undefined, asset: SvgAsset | undefined, args: CallArgs, params: Record<string, string>, library: Map<string, LibraryEntry>): Record<string, string | undefined> {
   const values: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(asset?.params || {})) values[key] = String(value);
-  for (const [key, value] of Object.entries(paramValues(entry, params, library))) values[key] = value;
+  for (const [key, value] of Object.entries(paramValues(entry, params, library))) {
+    if (key === 'name') continue;
+    values[key] = value;
+  }
   const bag = args as Record<string, unknown>;
   for (const key of new Set([...Object.keys(values), ...PAINT_KEYS, 'name', 'title'])) {
     const value = bag[key];
@@ -964,11 +903,12 @@ function paintFor(entry: LibraryEntry | undefined, asset: SvgAsset | undefined, 
   return values;
 }
 
-function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit: Unit, xform: Xform, bag: PlaceBag, ref: string | undefined, own: boolean, corners: [number, number][]) {
+function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit: Unit, xform: Xform, bag: PlaceBag, ref: string | undefined, own: boolean) {
   const local = args.unit || unit;
   const def = resolveElement(bag.library, id);
-  if (isBallId(id) || isBallId(def?.id || '')) {
-    placeBall(args, box, local, xform, bag, ref, own);
+  const actor = behaviorOf(def?.doc, bag.library).actor;
+  if (actor === 'ball') {
+    placeBall(def?.id || id, args, box, local, xform, bag, ref, own);
     return;
   }
   const at = placedAt(args) ?? [0, 0];
@@ -980,7 +920,7 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
   const extent = realExtent(asset?.size, sourceBox);
   const givenW = meterOf(args.w, local === 'relative', box[2]);
   const givenH = meterOf(args.h, local === 'relative', box[3]);
-  if (isPlayerId(id) || isPlayerId(def?.id || '')) {
+  if (actor === 'player') {
     const face = asset;
     const faceExtent = realExtent(face?.size, parsedBox(face?.viewBox || ''));
     const sx = givenW !== undefined ? Math.max(givenW / faceExtent.w, 0.05) : 1;
@@ -1030,7 +970,6 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
     element: def?.id || id,
     params,
     angle: num(args.angle) + (xform.mirror ? 180 : 0) + (xform.rotate ? 180 : 0),
-    title: args.title === undefined ? undefined : String(args.title),
     w: widthM,
     h: heightM,
     box: rules && sourceBox ? sourceBox : undefined,
@@ -1044,7 +983,6 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
     fixed: asset?.fixed,
     ...meta
   });
-  corners.push(spot);
 }
 
 interface ZoneInk {
@@ -1061,14 +999,6 @@ function withInk(args: CallArgs, ink: ZoneInk | undefined): CallArgs {
 function inkOf(args: CallArgs): ZoneInk | undefined {
   if (args.fill === undefined && args.alpha === undefined && args.title === undefined) return undefined;
   return { fill: args.fill, alpha: args.alpha, title: args.title };
-}
-
-/** Un groupe ne se teinte pas : la couleur descend sur ses zones. Sans couleur, la feuille de style donne le blanc, à 0,06. */
-function zoneWash(args: CallArgs, group: boolean): { fill: string; alpha: number } {
-  const fill = args.fill || '';
-  if (group) return { fill, alpha: 0 };
-  const alpha = args.alpha !== undefined ? args.alpha : (args.fill ? 0.2 : 0.06);
-  return { fill, alpha };
 }
 
 /**
@@ -1125,16 +1055,10 @@ function placeCall(
   seat = true
 ) {
   if (depth > 8 || !id) return;
-  const kind = elementKind(id);
   const local = args.unit || unit;
-  if (kind === 'object' || isPlayerId(id) || isBallId(id) || isArrowId(id)) {
-    const scene = transformBox(parent, parent, parentXform);
-    if (isArrowId(id)) placeArrow(id, args, scene, local, parentXform, bag, ref, own);
-    else placePoint(id, callType, args, scene, local, parentXform, bag, ref, own, []);
-    return;
-  }
   const def = resolveElement(bag.library, id);
-  const inset = fillsParent(id);
+  const behavior = behaviorOf(def?.doc, bag.library);
+  const inset = behavior.fill;
   const slot = inset ? pitchSlot(bag, def?.doc, args, parent) : null;
   const intrinsic = !inset && def ? sizeOf(def.doc, bag.library, 0) : null;
   const along = slot ? bag.frame : parent;
@@ -1153,17 +1077,14 @@ function placeCall(
   const content = transformBox(boxes.content, along, parentXform);
   let xform = compose(parentXform, turnOf(args));
   if (slot?.turn) xform = compose(xform, { mirror: false, rotate: true });
-  const group = kind === 'zone' && zoneCalls(def?.doc).length > 0;
-  if (kind === 'zone' && ((own && ref) || !group)) {
-    const wash = zoneWash(args, group);
+  const group = behavior.wash && zoneCalls(def?.doc).length > 0;
+  if (behavior.wash && ((own && ref) || !group)) {
     bag.zones.push({
       name: args.name === undefined ? '' : String(args.name),
       x: border[0],
       y: border[1],
       w: border[2],
       h: border[3],
-      fill: wash.fill,
-      alpha: wash.alpha,
       ref: own ? ref : undefined
     });
   }
@@ -1172,13 +1093,13 @@ function placeCall(
   try {
     const params = paramsOf(bag, def, callType, args);
     if (mode === 'full' && def) {
-      emitDrawing(def, params, border, xform, bag, args.title === undefined ? '' : String(args.title));
-      const nested = pitchArgs(def.doc);
-      const nestedId = pitchId(nested);
-      if (nestedId && nestedId !== id) {
-        const folded = compose(xform, turnOf(nested));
-        placeCall(nestedId, 'pitch', {
-          ...nested,
+      emitDrawing(def, params, border, xform, bag, args, args.title === undefined ? '' : String(args.title), ref || '');
+      const nested = frameCall(def.doc, bag.library);
+      if (nested && nested.id !== id) {
+        const folded = compose(xform, turnOf(nested.args));
+        const { margin: _margin, width: _width, length: _length, w: _w, h: _h, x: _x, y: _y, ...rest } = nested.args;
+        placeCall(nested.id, nested.type, {
+          ...rest,
           x: 0,
           y: 0,
           w: border[2],
@@ -1186,7 +1107,7 @@ function placeCall(
           unit: 'meters',
           mirror: folded.mirror,
           rotate: folded.rotate ? 180 : 0
-        }, border, 'meters', IDENTITY, 'full', bag, depth + 1, undefined, false, false);
+        }, border, 'meters', IDENTITY, 'full', bag, depth + 1, ref, false, false);
       }
     }
     const ink = inkOf(args);
@@ -1203,7 +1124,7 @@ function placeCall(
 }
 
 function placeLists(
-  doc: { items?: ItemSpec[]; object?: ItemSpec[]; shape?: ItemSpec[]; formation?: ItemSpec[]; zone?: ItemSpec[]; outline?: boolean },
+  doc: { items?: ItemSpec[]; object?: ItemSpec[]; shape?: ItemSpec[]; formation?: ItemSpec[]; zone?: ItemSpec[] },
   box: Box,
   unit: Unit,
   xform: Xform,
@@ -1214,7 +1135,6 @@ function placeLists(
   params: Record<string, string>,
   ink?: ZoneInk
 ) {
-  const corners: [number, number][] = [];
   const grouped = hitsByGenre(doc, basePath ?? '');
   const placeItem = (genre: Genre, item: ItemSpec, ref: string | undefined, editable: boolean) => {
     const test = testOf(item);
@@ -1225,9 +1145,12 @@ function placeLists(
       return;
     }
     const call = callOf(item);
-    if (!call || call.type === 'pitch' || call.type === 'svg') return;
+    if (!call || call.type === 'svg') return;
     const painted = applyGeometry(withInk(call.args, ink), bag);
     const id = callId(genre, call.type, bag.library);
+    const def = resolveElement(bag.library, id);
+    const behavior = behaviorOf(def?.doc, bag.library);
+    if (behavior.frame && call.args.x === undefined && call.args.y === undefined) return;
     const ownRef = editable && basePath !== undefined ? ref : anchor;
     const own = editable && basePath !== undefined;
     if (isSvgTag(call.type) && (genre === 'object' || !bag.library.has(id))) {
@@ -1239,26 +1162,22 @@ function placeLists(
       return;
     }
     if (isInheritance(doc, call)) return;
-    const kind = elementKind(id);
-    if (kind === 'zone' && painted.title === undefined && ink?.title) painted.title = ink.title;
-    if (kind === 'object' || isPlayerId(id) || isBallId(id) || isArrowId(id)) {
-      const scene = transformBox(box, box, xform);
-      if (isArrowId(id)) placeArrow(id, painted, scene, painted.unit || unit, xform, bag, ownRef, own);
-      else placePoint(id, call.type, painted, scene, painted.unit || unit, xform, bag, ownRef, own, corners);
+    if (behavior.wash && painted.title === undefined && ink?.title) painted.title = ink.title;
+    const scene = transformBox(box, box, xform);
+    if (behavior.actor === 'arrow') {
+      placeArrow(id, painted, scene, painted.unit || unit, xform, bag, ownRef, own);
       return;
     }
-    placeCall(id, call.type, painted, box, unit, xform, areaMode(id), bag, depth + 1, ownRef, own);
+    const point = behavior.actor === 'player' || behavior.actor === 'ball'
+      || (!behavior.frame && !behavior.fill && behavior.insert !== 'group' && behavior.box !== 'full');
+    if (point) {
+      placePoint(id, call.type, painted, scene, painted.unit || unit, xform, bag, ownRef, own);
+      return;
+    }
+    placeCall(id, call.type, painted, box, unit, xform, behavior.box, bag, depth + 1, ownRef, own);
   };
   for (const genre of GENRES) {
     for (const hit of grouped[genre]) placeItem(genre, hit.item, hit.ref, true);
-  }
-  if (doc.outline && corners.length >= 2) {
-    const last = corners.length === 2 ? 1 : corners.length;
-    for (let i = 0; i < last; i += 1) {
-      const a = corners[i];
-      const b = corners[(i + 1) % corners.length];
-      bag.lines.push([a[0], a[1], b[0], b[1]]);
-    }
   }
 }
 
@@ -1270,11 +1189,10 @@ function placeDocument(doc: SchemaDoc, box: Box, xform: Xform, mode: 'full' | 'c
     const params = paramsOf(bag, self, leafOf(doc.id), {});
     if (mode === 'full') {
       emitDrawing(self, params, box, xform, bag);
-      const args = pitchArgs(doc);
-      const id = pitchId(args);
-      if (id) {
-        const { margin: _margin, width: _width, length: _length, w: _w, h: _h, x: _x, y: _y, ...rest } = args;
-        placeCall(id, 'pitch', { ...rest, x: 0, y: 0, w: box[2], h: box[3], unit: 'meters' }, box, 'meters', xform, 'full', bag, depth + 1, undefined, false, false);
+      const frame = frameCall(doc, bag.library);
+      if (frame) {
+        const { margin: _margin, width: _width, length: _length, w: _w, h: _h, x: _x, y: _y, ...rest } = frame.args;
+        placeCall(frame.id, frame.type, { ...rest, x: 0, y: 0, w: box[2], h: box[3], unit: 'meters' }, box, 'meters', xform, 'full', bag, depth + 1, own ? frame.ref : undefined, false, false);
       }
     }
     placeLists(doc, box, inheritedUnit(doc), { ...xform, lift: liftOf(doc, bag.library) }, bag, depth, own ? '' : undefined, undefined, params);
@@ -1318,7 +1236,6 @@ function emptyBag(library: Map<string, LibraryEntry>, frameLength: number, sessi
     players: [],
     marks: [],
     zones: [],
-    lines: [],
     drawings: [],
     ink: [],
     inkBounds: [],
@@ -1592,7 +1509,6 @@ export function buildScene(
     margin: frame.margin,
     pitchX: origin.x,
     pitchY: origin.y,
-    lines: bag.lines,
     drawing: bag.drawings.join(''),
     ink: bag.ink.join(''),
     inkBounds: bag.inkBounds,
@@ -1635,9 +1551,7 @@ export const chrome = {
   ringStroke: 0.8,
   ringPad: 0.35,
   ballRing: 1.6,
-  ballPad: 0.3,
-  title: 2.8,
-  titleGap: 1.2
+  ballPad: 0.3
 };
 
 function resizeHandles(x: number, y: number, w: number, h: number, size: number): string {
@@ -1790,7 +1704,7 @@ function frameOf(scene: Scene): { left: number; right: number; top: number; bott
   return { left, right, top, bottom };
 }
 
-/** Forme sans terrain : objets et contour dans le repère du fichier, sans rectangle. */
+/** Forme sans terrain : objets dans le repère du fichier, sans rectangle. */
 function piecesScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, session: ParamSession = {}): Scene {
   const sample = composePieces(doc, library, 1, session);
   const span = spanOf(sample);
@@ -1809,7 +1723,6 @@ function piecesScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, session
     width: side,
     length: side,
     margin: 0,
-    lines: bag.lines,
     drawing: bag.drawings.join(''),
     ink: bag.ink.join(''),
     inkBounds: bag.inkBounds,
@@ -1848,11 +1761,6 @@ function spanOf(bag: PlaceBag): number {
       }
     }
   }
-  for (const line of bag.lines) {
-    if (line.length < 4) continue;
-    xs.push(line[0], line[2]);
-    ys.push(line[1], line[3]);
-  }
   for (const box of bag.inkBounds) {
     xs.push(box.minX, box.maxX);
     ys.push(box.minY, box.maxY);
@@ -1885,7 +1793,6 @@ function arrowDemo(doc: SchemaDoc, library: Map<string, LibraryEntry>): Scene {
     width: 16,
     length: 6,
     margin: 1,
-    lines: [],
     drawing: '',
     ink: '',
     inkBounds: [],
@@ -1913,20 +1820,21 @@ function arrowDemo(doc: SchemaDoc, library: Map<string, LibraryEntry>): Scene {
 
 /** Aperçu d’un élément, selon son identifiant. Le fichier reste la seule copie sur disque. */
 export function elementScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, phase = 0, progress = 0, picks = false, session: ParamSession = {}): string {
-  if (doc.id === 'arrow' || (doc.id || '').startsWith('arrow.')) return stripXml(renderSvg(arrowDemo(doc, library), picks));
-  if (doc.type === 'pitch' || doc.type === 'zone' || doc.type === 'formation' || (hasPitch(doc) && !isComposition(doc))) {
+  const behavior = behaviorOf(doc, library);
+  const field = frameCall(doc, library);
+  if (behavior.actor === 'arrow') return stripXml(renderSvg(arrowDemo(doc, library), picks));
+  if (behavior.frame || behavior.wash || behavior.inheritOrigin || field) {
     return stripXml(renderSvg(buildScene(doc, library, phase, progress, session), picks));
   }
-  if (isComposition(doc)) {
-    const scene = hasPitch(doc) ? buildScene(doc, library, phase, progress, session) : piecesScene(doc, library, session);
-    return stripXml(renderSvg(scene, picks, hasPitch(doc)));
+  if (behavior.insert === 'group' || behavior.fill || hasPlaceable(doc)) {
+    const scene = field ? buildScene(doc, library, phase, progress, session) : piecesScene(doc, library, session);
+    return stripXml(renderSvg(scene, picks, Boolean(field)));
   }
   if (doc.type === 'sample') {
     return stripXml(renderSvg({
       width: 1,
       length: 1,
       margin: 0,
-      lines: [],
       drawing: '',
       ink: '',
       inkBounds: [],
@@ -1965,6 +1873,68 @@ export function elementScene(doc: SchemaDoc, library: Map<string, LibraryEntry>,
   }
   const markup = applyParams(drawn?.markup || asset?.markup || '', values);
   return `<svg viewBox="${viewBox}" xmlns="http://www.w3.org/2000/svg">${bg}${markup}</svg>`;
+}
+
+/** Cadre collé au dessin, trait compris, sans marge. */
+function framePreview(svg: string): string {
+  if (typeof document === 'undefined' || typeof DOMParser === 'undefined') return svg;
+  const parsed = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  const root = parsed.documentElement;
+  if (!(root instanceof SVGSVGElement) || parsed.querySelector('parsererror')) return svg;
+  root.style.cssText = 'position:fixed;left:0;top:0;width:512px;height:512px;visibility:hidden;pointer-events:none';
+  document.body.appendChild(root);
+  try {
+    const toUser = root.getScreenCTM()?.inverse();
+    if (!toUser) return svg;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const node of root.querySelectorAll('path, circle, ellipse, rect, line, polygon, polyline, text')) {
+      if (!(node instanceof Element)) continue;
+      const rect = node.getBoundingClientRect();
+      if (!(rect.width > 0) || !(rect.height > 0)) continue;
+      for (const [px, py] of [[rect.left, rect.top], [rect.right, rect.top], [rect.left, rect.bottom], [rect.right, rect.bottom]]) {
+        const point = new DOMPoint(px, py).matrixTransform(toUser);
+        minX = Math.min(minX, point.x);
+        minY = Math.min(minY, point.y);
+        maxX = Math.max(maxX, point.x);
+        maxY = Math.max(maxY, point.y);
+      }
+    }
+    const width = maxX - minX;
+    const height = maxY - minY;
+    if (!(width > 0) || !(height > 0)) return svg;
+    return svg.replace(/viewBox="[^"]+"/, `viewBox="${minX} ${minY} ${width} ${height}"`);
+  } finally {
+    root.remove();
+  }
+}
+
+/** Vignette d’un appel, cadrée sur le dessin. */
+export function callPreview(callType: string, args: Record<string, unknown>, library: Map<string, LibraryEntry>): string {
+  try {
+    const drawn = elementScene({ version: SCHEMA_VERSION, items: [{ [callType]: args } as ItemSpec] }, library);
+    return drawn.includes('<svg') ? framePreview(drawn) : '';
+  } catch {
+    return '';
+  }
+}
+
+/** Vignette d’un objet posé, avec une seule valeur de paramètre changée. */
+export function paramChoicePreview(source: string, library: Map<string, LibraryEntry>, ref: string, key: string, value: string): string {
+  let doc: SchemaDoc;
+  try { doc = readSchema(source); } catch { return ''; }
+  const hit = genreHits(doc).find(item => item.ref === ref);
+  const call = callOf(hit?.item);
+  if (!call) return '';
+  const args: Record<string, unknown> = { ...call.args };
+  if (value) args[key] = value;
+  else delete args[key];
+  if (key === 'curve' && typeof args.d === 'string' && (value === 'line' || value === 'smooth' || value === 'free')) {
+    args.d = setPathKind(args.d, value);
+  }
+  return callPreview(call.type, args, library);
 }
 
 function knotSpot(role: string, index: number, x: number, y: number, radius: number, stroke: number, fixed: boolean): string {
@@ -2032,13 +2002,8 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
   const zones = scene.zones.map(zone => {
     const pick = picks && zone.ref ? ` data-zone="${escAttr(zone.ref)}"` : '';
     const hit = zone.ref ? ' pointer-events="all"' : ' pointer-events="none"';
-    const paint = zone.fill ? ` style="fill:${escAttr(zone.fill)}"` : '';
-    const alpha = zone.alpha ?? 0.06;
-    return `<rect class="fc-zone"${pick}${hit}${paint} x="${zone.x}" y="${zone.y}" width="${zone.w}" height="${zone.h}" fill-opacity="${alpha}" stroke="transparent" stroke-width="0.16"/>`;
+    return `<rect${pick}${hit} fill="none" x="${zone.x}" y="${zone.y}" width="${zone.w}" height="${zone.h}"/>`;
   }).join('');
-  const lines = scene.lines.filter(line => line.length >= 4).map(line =>
-    `<line class="fc-line" x1="${line[0]}" y1="${line[1]}" x2="${line[2]}" y2="${line[3]}" stroke-width="0.18" fill="none"/>`
-  ).join('');
   const drawing = scene.drawing
     ? `<g transform="translate(${frame.left} ${frame.top})">${scene.drawing}</g>`
     : '';
@@ -2049,18 +2014,13 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     const rules = mark.box
       ? ` data-vx="${mark.box.x}" data-vy="${mark.box.y}" data-vw="${mark.box.w}" data-vh="${mark.box.h}" data-stretch-x="${escAttr(mark.stretch?.x || '')}" data-stretch-y="${escAttr(mark.stretch?.y || '')}" data-mw="${mark.w ?? ''}" data-mh="${mark.h ?? ''}"${mark.relative ? ` data-rel="1" data-sx="${mark.sx ?? 0}" data-sy="${mark.sy ?? 0}"` : ''}`
       : '';
-    const shownH = (mark.h || 1) * factor;
-    const below = mark.y - shownH / 2 - chrome.titleGap * u;
-    const label = mark.title
-      ? `<g transform="translate(${mark.x} ${below}) scale(1 -1)"><text class="fc-title" text-anchor="middle" font-size="${(chrome.title * u).toFixed(4)}" font-family="sans-serif">${esc(mark.title)}</text></g>`
-      : '';
     const ux = (mark.ux ?? 1) * factor;
     const uy = (mark.uy ?? 1) * factor;
     const drawn = wrapUpright(mark.svg, mark.upright, angle, ux, -uy);
     const held = mark.fixed ? ' data-fixed="1"' : '';
     return `<g transform="translate(${mark.x} ${mark.y}) rotate(${angle})" data-x="${mark.x}" data-y="${mark.y}" data-angle="${angle}" data-glyph="${factor}" data-ux="${mark.ux ?? 1}" data-uy="${mark.uy ?? 1}" data-min="${mark.min ?? 0}" data-span="${span}" data-u="${u}"${rules}${held}${picks && !mark.fixed ? paramAttrs(mark) + pickAttrs(mark, 'mark') : ''}>
       <g data-draw="1" transform="scale(${ux} ${-uy})">${drawn}</g>${frame}
-    </g>${label}`;
+    </g>`;
   }).join('');
   const arrows = scene.arrows.map(arrow => arrowBody(arrow, picks, u)).join('');
   const knots = picks ? scene.arrows.map(arrow => arrowKnots(arrow, u)).join('') : '';
@@ -2083,10 +2043,6 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" height="100%"${bare}${meta}>
   ${ground ? `<rect class="fc-ground" width="${width}" height="${height}"/>` : ''}
-  <g transform="translate(${frame.left} ${frame.top + scene.length}) scale(1 -1)">
-    ${ground ? `<rect class="fc-pitch" data-fixed="1" x="${-(scene.pitchX || 0)}" y="${-(scene.pitchY || 0)}" width="${scene.width}" height="${scene.length}"/>` : ''}
-    ${lines}
-  </g>
   ${drawing}
   <g transform="translate(${frame.left} ${frame.top + scene.length}) scale(1 -1)">
     ${zones}

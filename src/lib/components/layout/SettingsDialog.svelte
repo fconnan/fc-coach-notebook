@@ -1,52 +1,82 @@
 <script lang="ts">
   import { Button, Label, Modal, Select } from 'flowbite-svelte';
-  import type { ParamChoice, ParamSession } from '$lib/schema/parameters';
-  import type { AppSettings, OfferGroup } from '$lib/schema/viewStyles';
+  import { childFolders, folderEntries, libraryIcon } from '$lib/schema/assist';
+  import { paramChoices, type ParamChoice, type ParamSession } from '$lib/schema/parameters';
+  import { toolbarTiles } from '$lib/schema/toolbar';
+  import type { LibraryEntry } from '$lib/schema/types';
+  import type { AppSettings, ToolbarCall, ToolbarCategory } from '$lib/schema/viewStyles';
 
   let {
     open = $bindable(false),
     choices,
     selected,
-    offers,
-    hidden,
+    toolbar,
+    library,
     onapply,
     onsave
   }: {
     open?: boolean;
     choices: ParamChoice[];
     selected: ParamSession;
-    offers: OfferGroup[];
-    hidden: string[];
+    toolbar: ToolbarCategory[];
+    library: LibraryEntry[];
     onapply: (next: AppSettings) => void;
     onsave: (next: AppSettings) => Promise<boolean>;
   } = $props();
 
-  let offerFolder = $state<string | null>(null);
   let paramBase = $state<string | null>(null);
-  let draft = $state<AppSettings>({ params: {}, hidden: [] });
-  let draftHidden = $state<string[]>([]);
+  let categoryIndex = $state<number | null>(null);
+  let categoryDraft = $state<ToolbarCategory | null>(null);
+  let categoryNew = $state(false);
+  let browse = $state(false);
+  let browseDir = $state('elements');
+  let pending = $state<LibraryEntry | null>(null);
+  let pendingArgs = $state<Record<string, string>>({});
+  let draft = $state<AppSettings>({ params: {}, toolbar: [] });
   let draftParams = $state<ParamSession>({});
   let saving = $state(false);
   let fault = $state('');
   let openedOnce = false;
 
-  function copySettings(params: ParamSession, ids: readonly string[]): AppSettings {
+  function copyCategory(category: ToolbarCategory): ToolbarCategory {
+    return {
+      name: category.name,
+      items: category.items.map(item => {
+        const key = Object.keys(item)[0];
+        return { [key]: { ...item[key] } };
+      })
+    };
+  }
+
+  function copySettings(params: ParamSession, categories: readonly ToolbarCategory[]): AppSettings {
     const next: ParamSession = {};
     for (const [element, bag] of Object.entries(params)) next[element] = { ...bag };
-    return { params: next, hidden: [...ids] };
+    return { params: next, toolbar: categories.map(copyCategory) };
+  }
+
+  function tidy(category: ToolbarCategory): ToolbarCategory {
+    return {
+      name: category.name.trim() || 'Catégorie',
+      items: category.items.map(item => {
+        const key = Object.keys(item)[0];
+        const body = { ...item[key] };
+        if (typeof body.name === 'string') {
+          const label = body.name.trim().slice(0, 80);
+          if (label) body.name = label;
+          else delete body.name;
+        }
+        return { [key]: body };
+      })
+    };
   }
 
   const bases = $derived([...new Set(choices.map(choice => choice.element.split('.')[0]))].sort((a, b) => a.localeCompare(b, 'fr')));
-  const offered = $derived(offers.filter(group => group.entries.length));
-  const opened = $derived(offered.find(group => group.folder === offerFolder) || null);
   const asked = $derived(paramBase ? choices.filter(choice => choice.element.split('.')[0] === paramBase) : []);
   const askedElements = $derived(new Set(asked.map(choice => choice.element)));
-
-  function openOffer(folder: string) {
-    draftHidden = [...draft.hidden];
-    paramBase = null;
-    offerFolder = folder;
-  }
+  const categoryTiles = $derived(categoryDraft ? toolbarTiles(categoryDraft, library) : []);
+  const browseFolders = $derived(browse ? childFolders(library, browseDir) : []);
+  const browseEntries = $derived(browse ? folderEntries(library, browseDir) : []);
+  const pendingChoices = $derived(pending ? paramChoices(pending, library) : []);
 
   function openParams(base: string) {
     const next: ParamSession = {};
@@ -57,23 +87,7 @@
       next[choice.element] = { ...next[choice.element], [choice.key]: value };
     }
     draftParams = next;
-    offerFolder = null;
     paramBase = base;
-  }
-
-  function draftHide(id: string, hide: boolean) {
-    const next = draftHidden.filter(item => item !== id);
-    if (hide) next.push(id);
-    draftHidden = next;
-  }
-
-  function selectAll(hide: boolean) {
-    const group = opened;
-    if (!group) return;
-    const ids = new Set(group.entries.map(entry => entry.id));
-    const next = draftHidden.filter(id => !ids.has(id));
-    if (hide) next.push(...group.entries.map(entry => entry.id));
-    draftHidden = next;
   }
 
   function draftValue(element: string, key: string, event: Event) {
@@ -87,18 +101,6 @@
     draftParams = next;
   }
 
-  function acceptOffer() {
-    const group = opened;
-    if (!group) return;
-    const ids = new Set(group.entries.map(entry => entry.id));
-    const next = draft.hidden.filter(id => !ids.has(id));
-    for (const entry of group.entries) {
-      if (draftHidden.includes(entry.id)) next.push(entry.id);
-    }
-    draft = { params: draft.params, hidden: next };
-    offerFolder = null;
-  }
-
   function acceptParams() {
     const params: ParamSession = { ...draft.params };
     for (const choice of asked) {
@@ -109,12 +111,145 @@
       if (Object.keys(bag).length) params[choice.element] = bag;
       else delete params[choice.element];
     }
-    draft = { params, hidden: draft.hidden };
+    draft = { ...draft, params };
     paramBase = null;
   }
 
+  function openCategory(index: number) {
+    categoryNew = false;
+    categoryIndex = index;
+    categoryDraft = copyCategory(draft.toolbar[index]);
+    browse = false;
+    pending = null;
+  }
+
+  function addCategory() {
+    const created: ToolbarCategory = { name: 'Catégorie', items: [] };
+    const next = [...draft.toolbar, created];
+    draft = { ...draft, toolbar: next };
+    categoryNew = true;
+    categoryIndex = next.length - 1;
+    categoryDraft = copyCategory(created);
+    browse = false;
+    pending = null;
+  }
+
+  function moveCategory(index: number, delta: number) {
+    const target = index + delta;
+    if (target < 0 || target >= draft.toolbar.length) return;
+    const next = [...draft.toolbar];
+    const [item] = next.splice(index, 1);
+    next.splice(target, 0, item);
+    draft = { ...draft, toolbar: next };
+  }
+
+  function removeCategory(index: number) {
+    draft = { ...draft, toolbar: draft.toolbar.filter((_, at) => at !== index) };
+  }
+
+  function renameCategory(value: string) {
+    if (!categoryDraft) return;
+    categoryDraft = { ...categoryDraft, name: value };
+  }
+
+  function writeItems(items: ToolbarCall[]) {
+    if (!categoryDraft) return;
+    categoryDraft = { ...categoryDraft, items };
+  }
+
+  function moveItem(index: number, delta: number) {
+    if (!categoryDraft) return;
+    const target = index + delta;
+    const items = [...categoryDraft.items];
+    if (target < 0 || target >= items.length) return;
+    const [item] = items.splice(index, 1);
+    items.splice(target, 0, item);
+    writeItems(items);
+  }
+
+  function removeItem(index: number) {
+    if (!categoryDraft) return;
+    writeItems(categoryDraft.items.filter((_, at) => at !== index));
+  }
+
+  function setItemName(index: number, value: string) {
+    if (!categoryDraft) return;
+    writeItems(categoryDraft.items.map((item, at) => {
+      if (at !== index) return item;
+      const key = Object.keys(item)[0];
+      const body = { ...item[key] };
+      if (value.trim()) body.name = value;
+      else delete body.name;
+      return { [key]: body };
+    }));
+  }
+
+  function openBrowse() {
+    browseDir = 'elements';
+    pending = null;
+    browse = true;
+  }
+
+  function backBrowse() {
+    if (pending) {
+      pending = null;
+      return;
+    }
+    if (browseDir === 'elements') {
+      browse = false;
+      return;
+    }
+    browseDir = browseDir.split('/').slice(0, -1).join('/');
+  }
+
+  function addItem(entry: LibraryEntry, args: Record<string, string>) {
+    if (!categoryDraft) return;
+    const body: Record<string, string | number> = {};
+    for (const [key, value] of Object.entries(args)) if (value) body[key] = value;
+    writeItems([...categoryDraft.items, { [entry.id]: body }]);
+    pending = null;
+    browse = false;
+  }
+
+  function pickEntry(entry: LibraryEntry) {
+    if (!paramChoices(entry, library).length) {
+      addItem(entry, {});
+      return;
+    }
+    pending = entry;
+    pendingArgs = {};
+  }
+
+  function pendingValue(key: string, event: Event) {
+    const value = event.currentTarget instanceof HTMLSelectElement ? event.currentTarget.value : '';
+    const next = { ...pendingArgs };
+    if (value) next[key] = value;
+    else delete next[key];
+    pendingArgs = next;
+  }
+
+  function acceptCategory() {
+    if (categoryIndex === null || !categoryDraft) return;
+    const next = draft.toolbar.map((category, index) => index === categoryIndex ? tidy(categoryDraft!) : category);
+    draft = { ...draft, toolbar: next };
+    categoryIndex = null;
+    categoryDraft = null;
+    categoryNew = false;
+  }
+
+  function cancelCategory() {
+    if (categoryNew && categoryIndex !== null) {
+      draft = { ...draft, toolbar: draft.toolbar.filter((_, index) => index !== categoryIndex) };
+    }
+    categoryIndex = null;
+    categoryDraft = null;
+    categoryNew = false;
+    browse = false;
+    pending = null;
+  }
+
   function snapshot(): AppSettings {
-    return copySettings(draft.params, draft.hidden);
+    return copySettings(draft.params, draft.toolbar);
   }
 
   function confirm() {
@@ -141,11 +276,19 @@
     return askedElements.size > 1 || choice.element !== paramBase ? `${choice.element} · ${choice.key}` : choice.key;
   }
 
+  function entryLabel(entry: LibraryEntry) {
+    return (typeof entry.doc.name === 'string' && entry.doc.name) || entry.name || entry.type;
+  }
+
   $effect(() => {
-    if (open && !openedOnce) draft = copySettings(selected, hidden);
+    if (open && !openedOnce) draft = copySettings(selected, toolbar);
     openedOnce = open;
     if (open) return;
-    offerFolder = null;
+    categoryIndex = null;
+    categoryDraft = null;
+    categoryNew = false;
+    browse = false;
+    pending = null;
     paramBase = null;
     fault = '';
   });
@@ -166,16 +309,24 @@
       {/if}
     </section>
     <section class="flex flex-col gap-2">
-      <h4 class="text-sm font-semibold">Éléments proposés</h4>
-      {#if offered.length}
-        <div class="bar">
-          {#each offered as group (group.folder)}
-            <button type="button" class="tool" onclick={() => openOffer(group.folder)}>{group.folder}</button>
+      <h4 class="text-sm font-semibold">Barre d'éléments</h4>
+      {#if draft.toolbar.length}
+        <div class="cats">
+          {#each draft.toolbar as category, index (`${index}:${category.name}`)}
+            <div class="cat">
+              <button type="button" class="tool name" onclick={() => openCategory(index)}>{category.name}</button>
+              <button type="button" class="tool" aria-label="Monter" disabled={index === 0} onclick={() => moveCategory(index, -1)}>↑</button>
+              <button type="button" class="tool" aria-label="Descendre" disabled={index === draft.toolbar.length - 1} onclick={() => moveCategory(index, 1)}>↓</button>
+              <button type="button" class="tool" aria-label="Supprimer" onclick={() => removeCategory(index)}>×</button>
+            </div>
           {/each}
         </div>
       {:else}
-        <p class="text-sm">Aucun élément.</p>
+        <p class="text-sm">Aucune catégorie. La barre du schéma est vide.</p>
       {/if}
+      <div class="bar">
+        <button type="button" class="tool" onclick={addCategory}>Ajouter</button>
+      </div>
     </section>
     {#if fault}<p class="text-sm text-red-700">{fault}</p>{/if}
   </div>
@@ -187,28 +338,104 @@
 </Modal>
 
 <Modal
-  title={opened?.folder || ''}
-  bind:open={() => offerFolder !== null, (next) => { if (!next) offerFolder = null; }}
+  title={categoryDraft?.name || 'Catégorie'}
+  bind:open={() => categoryIndex !== null, (next) => { if (!next) cancelCategory(); }}
   size="md"
 >
-  {#if opened}
-    <div class="bar mb-3">
-      <button type="button" class="tool" onclick={() => selectAll(false)}>Tout sélectionner</button>
-      <button type="button" class="tool" onclick={() => selectAll(true)}>Tout désélectionner</button>
-    </div>
-    <div class="icons">
-      {#each opened.entries as entry (entry.id)}
-        <label class="icon" class:off={draftHidden.includes(entry.id)}>
-          <input class="tick" type="checkbox" checked={!draftHidden.includes(entry.id)} onchange={(event) => draftHide(entry.id, event.currentTarget instanceof HTMLInputElement ? !event.currentTarget.checked : false)} />
-          <span class="glyph" aria-hidden="true">{#if entry.icon}{@html entry.icon}{/if}</span>
-          <span class="caption">{entry.name}</span>
-        </label>
-      {/each}
+  {#if categoryDraft}
+    <div class="flex max-h-[70vh] flex-col gap-3 overflow-auto">
+      <Label>Nom
+        <input class="field mt-1" value={categoryDraft.name} oninput={(event) => renameCategory(event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : '')} />
+      </Label>
+      <div class="bar">
+        <button type="button" class="tool" onclick={openBrowse}>Ajouter un élément</button>
+      </div>
+      {#if categoryTiles.length}
+        <div class="icons">
+          {#each categoryTiles as tile, index (`${tile.element}:${index}`)}
+            <div class="icon">
+              <span class="glyph" aria-hidden="true">{#if tile.preview}{@html tile.preview}{/if}</span>
+              <input
+                class="caption"
+                aria-label="Libellé"
+                placeholder={tile.fallback}
+                value={tile.name}
+                oninput={(event) => setItemName(index, event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : '')}
+              />
+              <div class="bar">
+                <button type="button" class="tool" aria-label="Monter" disabled={index === 0} onclick={() => moveItem(index, -1)}>↑</button>
+                <button type="button" class="tool" aria-label="Descendre" disabled={index === categoryTiles.length - 1} onclick={() => moveItem(index, 1)}>↓</button>
+                <button type="button" class="tool" aria-label="Retirer" onclick={() => removeItem(index)}>×</button>
+              </div>
+              {#if !tile.entry}<span class="missing">Introuvable</span>{/if}
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="text-sm">Aucun élément dans cette catégorie.</p>
+      {/if}
     </div>
   {/if}
   {#snippet footer()}
-    <Button color="alternative" onclick={() => offerFolder = null}>Annuler</Button>
-    <Button color="brand" onclick={acceptOffer}>OK</Button>
+    <Button color="alternative" onclick={cancelCategory}>Annuler</Button>
+    <Button color="brand" onclick={acceptCategory}>OK</Button>
+  {/snippet}
+</Modal>
+
+<Modal
+  title={pending ? entryLabel(pending) : 'Ajouter un élément'}
+  bind:open={() => browse, (next) => { if (!next) { browse = false; pending = null; } }}
+  size="md"
+>
+  {#if pending}
+    <div class="flex flex-col gap-3">
+      {#each pendingChoices as choice (choice.key)}
+        <Label>{choice.key}
+          <Select
+            class="mt-1"
+            placeholder=""
+            value={pendingArgs[choice.key] || ''}
+            items={[{ value: '', name: 'Défaut' }, ...choice.names.map(name => ({ value: name, name }))]}
+            onchange={(event) => pendingValue(choice.key, event)}
+          />
+        </Label>
+      {/each}
+    </div>
+  {:else}
+    <div class="flex max-h-[70vh] flex-col gap-3 overflow-auto">
+      {#if browseDir !== 'elements'}
+        <div class="bar">
+          <button type="button" class="tool" onclick={backBrowse}>Retour</button>
+        </div>
+      {/if}
+      {#if browseFolders.length}
+        <div class="bar">
+          {#each browseFolders as folder (folder)}
+            <button type="button" class="tool" onclick={() => browseDir = `${browseDir}/${folder}`}>{folder}</button>
+          {/each}
+        </div>
+      {/if}
+      {#if browseEntries.length}
+        <div class="icons">
+          {#each browseEntries as entry (entry.id)}
+            <button type="button" class="icon pick" onclick={() => pickEntry(entry)}>
+              <span class="glyph" aria-hidden="true">{#if libraryIcon(entry)}{@html libraryIcon(entry)}{/if}</span>
+              <span class="caption">{entryLabel(entry)}</span>
+            </button>
+          {/each}
+        </div>
+      {:else if !browseFolders.length}
+        <p class="text-sm">Aucun élément.</p>
+      {/if}
+    </div>
+  {/if}
+  {#snippet footer()}
+    {#if pending}
+      <Button color="alternative" onclick={() => pending = null}>Retour</Button>
+      <Button color="brand" onclick={() => pending && addItem(pending, pendingArgs)}>Ajouter</Button>
+    {:else}
+      <Button color="alternative" onclick={() => browse = false}>Fermer</Button>
+    {/if}
   {/snippet}
 </Modal>
 
@@ -245,6 +472,16 @@
     align-items: center;
     gap: 0.12rem 0.28rem;
   }
+  .cats {
+    display: flex;
+    flex-direction: column;
+    gap: 0.28rem;
+  }
+  .cat {
+    display: flex;
+    align-items: center;
+    gap: 0.28rem;
+  }
   .tool {
     border: 1px solid var(--color-default-medium);
     border-radius: 0.3rem;
@@ -256,6 +493,17 @@
     color: var(--color-heading);
   }
   .tool:hover { border-color: var(--color-default-strong); background: var(--hover-bg); }
+  .tool:disabled { opacity: 0.4; }
+  .tool.name { flex: 1 1 auto; text-align: left; }
+  .field {
+    width: 100%;
+    border: 1px solid var(--color-default-medium);
+    border-radius: 0.3rem;
+    background: var(--bg-subtle);
+    padding: 0.2rem 0.45rem;
+    font-size: 0.85rem;
+    color: var(--color-heading);
+  }
   .icons {
     display: flex;
     flex-wrap: wrap;
@@ -276,17 +524,8 @@
     padding: 0.2rem;
     color: var(--color-heading);
   }
-  .icon:hover { border-color: var(--color-default-medium); }
-  .icon.off { opacity: 0.45; }
-  .tick {
-    position: absolute;
-    z-index: 1;
-    top: 0.35rem;
-    left: 0.35rem;
-    width: 0.95rem;
-    height: 0.95rem;
-    accent-color: #fff;
-  }
+  .icon.pick { cursor: pointer; }
+  .icon.pick:hover { border-color: var(--color-default-medium); }
   .glyph {
     display: flex;
     width: 100%;
@@ -296,5 +535,14 @@
     background: #166534;
   }
   .glyph :global(svg) { display: block; width: 100%; height: 100%; }
-  .caption { font-size: 0.7rem; line-height: 1.1; text-align: center; }
+  .caption {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    font-size: 0.7rem;
+    line-height: 1.1;
+    text-align: center;
+    color: var(--color-heading);
+  }
+  .missing { font-size: 0.65rem; color: var(--color-red-700, #b91c1c); }
 </style>

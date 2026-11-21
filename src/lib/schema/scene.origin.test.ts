@@ -17,6 +17,10 @@ function entry(id: string, doc: Partial<SchemaDoc>, svgs: LibraryEntry['svgs'] =
 
 const library = new Map<string, LibraryEntry>([
   entry('pitch.half-defense', {
+    frame: true,
+    box: 'full',
+    'inherit-origin': true,
+    insert: 'field',
     width: 68,
     length: 52.5,
     origin: { x: 34, y: 0 },
@@ -25,6 +29,10 @@ const library = new Map<string, LibraryEntry>([
   }, [{ when: {}, markup: '<rect/>', viewBox: '-36 -54.5 72 56.5' }]),
   entry('pitch.half-attack', { items: [{ pitch: { name: 'half-defense', mirror: true } }] }),
   entry('pitch.full', {
+    frame: true,
+    box: 'full',
+    'inherit-origin': true,
+    insert: 'field',
     width: 68,
     length: 105,
     origin: { x: 34, y: 52.5 },
@@ -34,9 +42,13 @@ const library = new Map<string, LibraryEntry>([
     ]
   }),
   entry('object.goal', {}, [{ when: {}, markup: '<rect/>', viewBox: '-3.66 0 7.32 2' }]),
-  entry('zone.box', {}),
+  entry('zone.box', { wash: true, fill: 'parent', box: 'full', insert: 'group' }),
+  entry('player', { actor: 'player', insert: 'number' }),
   entry('formation.keeper', {
     units: 'relative',
+    fill: 'parent',
+    insert: 'group',
+    'inherit-origin': true,
     items: [{ pitch: 'half-defense' }, { player: { name: 1, x: 0, y: 0.05 } }]
   })
 ].map(item => [item.id, item]));
@@ -59,6 +71,7 @@ assert.deepEqual(full, [{ x: 0, y: -52.5, angle: 0 }, { x: 0, y: 52.5, angle: 18
 const match = buildScene({
   id: 'sample.match',
   type: 'sample',
+  'inherit-origin': true,
   items: [
     { pitch: 'full' },
     { zone: { box: { r: 'pitch.half-attack.surface' } } },

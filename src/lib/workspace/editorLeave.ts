@@ -39,6 +39,17 @@ export function chooseUnsaved(choice: 'save' | 'discard' | 'stay') {
   resolve?.(choice);
 }
 
+/** Enregistre les éditeurs ouverts qui ont des modifications. Sinon, rien à sauver. */
+export async function saveDirtyEditors(): Promise<boolean> {
+  const dirty = gates.filter(gate => gate.dirty());
+  if (!dirty.length) return false;
+  for (const gate of dirty) {
+    if (!gate.dirty()) continue;
+    if (!(await gate.save())) break;
+  }
+  return true;
+}
+
 /** true si les éditeurs ouverts, ou celui indiqué, peuvent être quittés. */
 export function confirmLeaveEditors(scope?: EditorGate): Promise<boolean> {
   if (savingChoice || leaveGranted) return Promise.resolve(true);

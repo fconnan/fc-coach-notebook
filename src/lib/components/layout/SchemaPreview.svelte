@@ -1,13 +1,14 @@
 <script lang="ts">
-  import { untrack, type Snippet } from 'svelte';
+  import { mount, unmount, untrack, type Snippet } from 'svelte';
+  import ItemContextMenu from './ItemContextMenu.svelte';
   import { schemaFrame, spanCamera, type Camera } from '$lib/editor/board';
-  import { insertAnchor, nearestSegment, pathAnchors, pathHint, pathKind, removeAnchor, setPathKind, stampPath, type PathKind } from '$lib/editor/pathEdit';
+  import { insertAnchor, nearestPoint, nearestSegment, pathAnchors, pathHint, pathKind, removeAnchor, setPathKind, stampPath } from '$lib/editor/pathEdit';
   import { bindShapeControls, holdRotateCursor, pointerAngle, shapeAngle } from '$lib/editor/shapeHandles';
   import { fitShape, rotateShape, shapeCenter, translateShape, type FittedShape, type ShapeAttrs } from '$lib/editor/shapeModel';
   import { ratioBox, type FitMode } from '$lib/schema/fit';
   import { readShape } from '$lib/schema/edit';
-  import ShapeMenu from './ShapeMenu.svelte';
   import AnimationBar from './AnimationBar.svelte';
+  import { type ObjectTools } from './ObjectBar.svelte';
   import DrawingBoard from './DrawingBoard.svelte';
   import { ballRadius, ballTransform, playerTokenRadius } from '$lib/schema/ball';
   import { crispStrokes } from '$lib/schema/crisp';
@@ -48,8 +49,10 @@
     onshape = undefined as ((ref: string, attrs: Record<string, string>, tag?: string) => void) | undefined,
     onpaint = undefined as ((ref: string, name: 'fill' | 'stroke', value: string) => void) | undefined,
     onforget = undefined as ((ref: string | string[]) => void) | undefined,
+    onclone = undefined as ((ref: string) => void) | undefined,
     onparam = undefined as ((ref: string, key: string, value: string) => void) | undefined,
     choicesOf = undefined as ((element: string) => { key: string; names: string[] }[]) | undefined,
+    objectTools = $bindable<ObjectTools | null>(null),
     fitHome = $bindable(true),
     fitZoom = $bindable<(() => void) | undefined>(undefined)
   }: {
@@ -79,10 +82,13 @@
     onshape?: (ref: string, attrs: Record<string, string>, tag?: string) => void;
     onpaint?: (ref: string, name: 'fill' | 'stroke', value: string) => void;
     onforget?: (ref: string | string[]) => void;
+    onclone?: (ref: string) => void;
     /** Écrit ou retire un paramètre de l’item. Une valeur vide retire l’argument. */
     onparam?: (ref: string, key: string, value: string) => void;
     /** Valeurs proposées pour l’élément cliqué. */
     choicesOf?: (element: string) => { key: string; names: string[] }[];
+    /** Actions de l’objet sélectionné, affichées dans la barre du schéma. */
+    objectTools?: ObjectTools | null;
     fitHome?: boolean;
     fitZoom?: () => void;
   } = $props();
@@ -309,7 +315,7 @@
   }
 
   function samplePreset(root: SVGSVGElement, lensW: number, lensH: number): Camera | null {
-    if (elementId.startsWith('sample.') && !root.querySelector('.fc-pitch')) return spanCamera(10, lensW, lensH);
+    if (elementId.startsWith('sample.') && root.classList.contains('fc-bare')) return spanCamera(10, lensW, lensH);
     return null;
   }
 
@@ -511,7 +517,6 @@
       ghost.setAttribute('data-ghost', '1');
       ghost.setAttribute('fill', 'none');
       ghost.setAttribute('class', 'fc-picked');
-      ghost.setAttribute('stroke', '#ccff00');
       ghost.setAttribute('stroke-dasharray', '0.35 0.22');
       ghost.setAttribute('stroke-width', '0.12');
       ghost.setAttribute('pointer-events', 'none');
@@ -522,6 +527,7 @@
 
   function down(event: PointerEvent) {
     if (!editable || event.button !== 0) return;
+    itemMenu = null;
     pinned = '';
     const target = event.target instanceof Element ? event.target : null;
     const grip = target?.closest('[data-box-handle]');
@@ -585,11 +591,12 @@
       startBlock(event);
       return;
     }
-    const node = target?.closest('[data-fixed]') && !target.closest('[data-pick]')
+    const aim = curveAim(target);
+    const node = aim?.closest('[data-fixed]') && !aim.closest('[data-pick]')
       ? null
-      : target?.closest('[data-pick], [data-ref]');
+      : aim?.closest('[data-pick], [data-ref]');
     const ref = node?.getAttribute('data-pick') || node?.getAttribute('data-ref') || '';
-    const drawn = target?.closest('[data-kind="svg"]');
+    const drawn = aim?.closest('[data-kind="svg"]');
     const grouped = !!ref && marks.includes(ref) && marks.length > 1;
     if (drawn instanceof SVGGraphicsElement && ref && drawn.getAttribute('data-pick') === ref && !grouped) {
       event.preventDefault();
@@ -926,6 +933,19 @@
     return size / 2;
   }
 
+  /** Ligne `pitch` ou `zone` : le dessin porte `data-field`, le rectangle de zone `data-zone`. */
+  function fieldRef(ref: string): boolean {
+    return /(?:^|\/)(?:pitch|zone)(?:\/|$)/.test(ref);
+  }
+
+  function fieldNodes(root: ParentNode, ref: string): SVGGraphicsElement[] {
+    const drawn = [...root.querySelectorAll(`[data-field="${CSS.escape(ref)}"]`)]
+      .filter((node): node is SVGGraphicsElement => node instanceof SVGGraphicsElement);
+    if (drawn.length) return drawn;
+    return [...root.querySelectorAll(`[data-zone="${CSS.escape(ref)}"]`)]
+      .filter((node): node is SVGGraphicsElement => node instanceof SVGGraphicsElement);
+  }
+
   function graphicOf(root: ParentNode, ref: string): SVGGraphicsElement | null {
     const nodes = [...root.querySelectorAll(`[data-pick="${CSS.escape(ref)}"]`)]
       .filter((node): node is SVGGraphicsElement => node instanceof SVGGraphicsElement);
@@ -1127,7 +1147,7 @@
   /** Joueur, repère ou tracé : la poignée tourne l’objet. Pas un cercle, pas un ballon, pas une flèche. */
   function canSpin(node: SVGGraphicsElement): boolean {
     if (node.hasAttribute('data-ball') || node.getAttribute('data-kind') === 'arrow') return false;
-    if (node.getAttribute('data-kind') === 'svg' && node.tagName.toLowerCase() === 'circle') return false;
+    if (node.getAttribute('data-kind') === 'svg' && (node.tagName.toLowerCase() === 'circle' || node.tagName.toLowerCase() === 'path')) return false;
     const kind = node.getAttribute('data-kind');
     return kind === 'player' || kind === 'mark' || kind === 'svg';
   }
@@ -1182,8 +1202,7 @@
     hit.setAttribute('height', String(height));
     group.appendChild(hit);
     const rect = svgEl('rect');
-    rect.setAttribute('fill', multi ? 'rgba(204, 255, 0, 0.18)' : 'none');
-    rect.setAttribute('stroke', '#ccff00');
+    rect.setAttribute('class', multi ? 'fc-select fc-multi' : 'fc-select');
     rect.setAttribute('stroke-width', '1.5');
     rect.setAttribute('vector-effect', 'non-scaling-stroke');
     rect.setAttribute('pointer-events', multi ? 'all' : 'none');
@@ -1226,8 +1245,7 @@
       face.setAttribute('y', String(-faceH / 2));
       face.setAttribute('width', String(faceW));
       face.setAttribute('height', String(faceH));
-      face.setAttribute('fill', '#ccff00');
-      face.setAttribute('stroke', '#111827');
+      face.setAttribute('class', 'fc-grip');
       face.setAttribute('stroke-width', '1.25');
       face.setAttribute('vector-effect', 'non-scaling-stroke');
       face.setAttribute('pointer-events', 'none');
@@ -1248,7 +1266,12 @@
     const group = host instanceof SVGGElement ? host : document.createElementNS('http://www.w3.org/2000/svg', 'g');
     group.id = 'svg-selection';
     group.setAttribute('data-selection', '1');
-    const lone = marks.length === 1 ? graphicOf(sheetEl, marks[0]) : null;
+    const fields = marks.length === 1 && fieldRef(marks[0]) ? fieldNodes(sheetEl, marks[0]) : [];
+    const lone = fields.length ? null : marks.length === 1 ? graphicOf(sheetEl, marks[0]) : null;
+    if (lone && lone.getAttribute('data-kind') === 'svg' && lone.tagName.toLowerCase() === 'path') {
+      host?.remove();
+      return;
+    }
     const handles = !!lone && lone.getAttribute('data-kind') !== 'arrow' && selectionFit(lone) !== 'none';
     group.replaceChildren();
     if (lone && lone.getAttribute('data-kind') !== 'arrow') {
@@ -1302,14 +1325,16 @@
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (const ref of marks) {
-      const node = graphicOf(sheetEl, ref);
-      if (!node) continue;
-      const box = rootBounds(node, root);
-      if (!box) continue;
-      minX = Math.min(minX, box.minX);
-      minY = Math.min(minY, box.minY);
-      maxX = Math.max(maxX, box.maxX);
-      maxY = Math.max(maxY, box.maxY);
+      const nodes = fieldRef(ref) ? fieldNodes(sheetEl, ref) : [];
+      const targets = nodes.length ? nodes : [graphicOf(sheetEl, ref)].filter((node): node is SVGGraphicsElement => !!node);
+      for (const node of targets) {
+        const box = rootBounds(node, root);
+        if (!box) continue;
+        minX = Math.min(minX, box.minX);
+        minY = Math.min(minY, box.minY);
+        maxX = Math.max(maxX, box.maxX);
+        maxY = Math.max(maxY, box.maxY);
+      }
     }
     if (!Number.isFinite(minX)) {
       host?.remove();
@@ -1328,7 +1353,7 @@
     line.setAttribute('y1', String(y1));
     line.setAttribute('x2', String(x2));
     line.setAttribute('y2', String(y2));
-    line.setAttribute('stroke', '#ccff00');
+    line.setAttribute('class', 'fc-stem');
     line.setAttribute('stroke-width', '1.5');
     line.setAttribute('vector-effect', 'non-scaling-stroke');
     line.setAttribute('pointer-events', 'none');
@@ -1342,7 +1367,7 @@
     const face = svgEl('ellipse');
     face.setAttribute('rx', String((KNOB_PX / 2) * space.unitX));
     face.setAttribute('ry', String((KNOB_PX / 2) * space.unitY));
-    face.setAttribute('style', 'fill:#ccff00;stroke:#111827');
+    face.setAttribute('class', 'fc-knob');
     face.setAttribute('stroke-width', '1.25');
     face.setAttribute('vector-effect', 'non-scaling-stroke');
     face.setAttribute('pointer-events', 'none');
@@ -1722,110 +1747,21 @@
     onvia?.(ref, 'add', segmentNear(knotPoints(group), world), stored.x, stored.y);
   }
 
-  function readNum(node: Element, name: string, fallback: number): number {
+  function numberAttr(node: Element, name: string, fallback: number): number {
     const raw = node.getAttribute(name);
     if (raw == null || raw === '') return fallback;
     const value = Number(raw);
     return Number.isFinite(value) ? value : fallback;
   }
 
-  function nearestVia(group: Element, world: Point): number | null {
-    let best: number | null = null;
-    let dist = Infinity;
-    for (const node of group.querySelectorAll('[data-role="via"]')) {
-      const gap = Math.hypot(world.x - Number(node.getAttribute('cx')), world.y - Number(node.getAttribute('cy')));
-      if (gap < dist) {
-        dist = gap;
-        best = Number(node.getAttribute('data-index') || 0);
-      }
-    }
-    return best;
-  }
-
-  function shapeNodeOf(event: MouseEvent): { node: SVGGraphicsElement; ref: string } | null {
-    const target = event.target instanceof Element ? event.target : null;
-    if (!target) return null;
-    const direct = target.closest('[data-kind="svg"]');
-    if (direct instanceof SVGGraphicsElement) {
-      const ref = direct.getAttribute('data-pick') || '';
-      if (ref) return { node: direct, ref };
-    }
-    if (target.closest('[data-shape-ui]') && boundShape?.node.isConnected) return { node: boundShape.node, ref: boundShape.ref };
-    return null;
-  }
-
-  function localOn(node: SVGGraphicsElement, event: MouseEvent): { x: number; y: number } | null {
-    const matrix = node.getScreenCTM()?.inverse();
-    if (!matrix) return null;
-    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix);
-    const round = (value: number) => Math.round(value * 1000) / 1000;
-    return { x: round(point.x), y: round(point.y) };
-  }
-
-  function shapeFromChrome(event: MouseEvent): { node: SVGGraphicsElement; ref: string } | null {
-    const target = event.target instanceof Element ? event.target : null;
-    if (!target?.closest('#svg-selection, #svg-edit') || !sheetEl) return null;
-    const ref = hitRef(target);
-    if (!ref) return null;
-    const node = sheetEl.querySelector(`[data-kind="svg"][data-pick="${CSS.escape(ref)}"]`);
-    return node instanceof SVGGraphicsElement ? { node, ref } : null;
-  }
-
-  function openShapeMenu(event: MouseEvent, sections: ParamSection[]) {
-    const hit = shapeNodeOf(event) || shapeFromChrome(event);
-    const shape = hit ? readShape(source || '', hit.ref) : null;
-    if (!hit || !shape) return false;
-    event.preventDefault();
-    event.stopPropagation();
-    const local = localOn(hit.node, event);
-    const anchors = shape.tag === 'path' ? pathAnchors(shape.attrs.d || '') : [];
-    const kind = shape.tag === 'path' ? pathKind(shape.attrs.d || '', pathHint(shape.attrs)) : null;
-    const target = event.target instanceof Element ? event.target : null;
-    const anchorAttr = target?.closest('[data-path-anchor]')?.getAttribute('data-path-anchor');
-    const onPoint = anchorAttr != null && Number.isFinite(Number(anchorAttr));
-    shapeMenu = {
-      x: event.clientX,
-      y: event.clientY,
-      ref: hit.ref,
-      fill: shape.attrs.fill || '',
-      stroke: shape.attrs.stroke || '',
-      scope: kind != null && onPoint ? 'point' : kind != null ? 'path' : 'shape',
-      kind,
-      canAdd: kind != null && !onPoint && !!local && anchors.length >= 2,
-      canRemove: kind != null && onPoint && anchors.length > 2,
-      addAt: local && anchors.length ? nearestSegment(anchors, local) + 1 : 1,
-      addX: local?.x || 0,
-      addY: local?.y || 0,
-      remove: onPoint ? Number(anchorAttr) : null,
-      sections
-    };
-    return true;
-  }
-
-  function shapeAttrs() {
-    const current = shapeMenu;
-    if (!current) return null;
-    return readShape(source || '', current.ref);
-  }
-
-  function paintFromMenu(name: 'fill' | 'stroke', value: string) {
-    const current = shapeMenu;
-    if (!current) return;
-    shapeMenu = { ...current, [name]: value };
-    onpaint?.(current.ref, name, value);
-  }
-
-  function forgetFromMenu() {
-    const ref = shapeMenu?.ref;
-    shapeMenu = null;
-    if (ref) onforget?.(ref);
+  function round3(value: number): number {
+    const n = Math.round(value * 1000) / 1000;
+    return Object.is(n, -0) ? 0 : n;
   }
 
   function dropSelection(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      menu = null;
-      playerMenu = null;
-      shapeMenu = null;
+    if (event.key === 'Escape' && itemMenu) {
+      itemMenu = null;
       return;
     }
     if (event.key !== 'Delete' || !editable || !marks.length) return;
@@ -1836,43 +1772,24 @@
     pinned = '';
     primary = selected;
     marks = [];
-    menu = null;
-    playerMenu = null;
-    shapeMenu = null;
     onpick?.('');
     onforget?.(refs);
   }
 
-  function addFromShape() {
-    const current = shapeMenu;
-    const shape = shapeAttrs();
-    if (!current?.kind || !shape) return;
-    const d = insertAnchor(shape.attrs.d || '', current.kind, current.addAt, current.addX, current.addY);
-    onshape?.(current.ref, stampPath(shape.attrs, d, current.kind));
-    shapeMenu = null;
-  }
-
-  function removeFromShape() {
-    const current = shapeMenu;
-    const shape = shapeAttrs();
-    if (!current?.kind || current.remove == null || !shape) return;
-    const d = removeAnchor(shape.attrs.d || '', current.kind, current.remove);
-    onshape?.(current.ref, stampPath(shape.attrs, d, current.kind));
-    shapeMenu = null;
-  }
-
-  function kindFromMenu(kind: PathKind) {
-    const current = shapeMenu;
-    const shape = shapeAttrs();
-    if (!current || !shape) return;
-    const d = setPathKind(shape.attrs.d || '', kind);
-    onshape?.(current.ref, stampPath(shape.attrs, d, kind));
-    shapeMenu = { ...current, kind };
-  }
-
   /** L’anneau d’un joueur porte le `data-pick`. Les paramètres sont sur le groupe. */
+  /** Le halo autour d’une courbe compte comme la courbe elle-même. */
+  function curveAim(target: Element | null): Element | null {
+    const hit = target?.closest('[data-curve-hit]');
+    if (!(hit instanceof Element)) return target;
+    const ref = hit.getAttribute('data-for') || '';
+    const node = ref ? sheetEl?.querySelector(`[data-kind="svg"][data-pick="${CSS.escape(ref)}"]`) : null;
+    return node instanceof Element ? node : target;
+  }
+
   function hitRef(target: Element | null): string {
     if (!target) return '';
+    const curve = target.closest('[data-curve-hit]')?.getAttribute('data-for');
+    if (curve) return curve;
     if (target.closest('[data-shape-ui]') && boundShape?.ref) return boundShape.ref;
     const node = target.closest('[data-pick], [data-ref], [data-zone]');
     const picked = node?.getAttribute('data-pick') || node?.getAttribute('data-ref') || node?.getAttribute('data-zone') || '';
@@ -1925,105 +1842,235 @@
     mountShape(ref, source || '', sheetEl);
   }
 
-  function arrowHost(target: Element | null, ref: string): Element | null {
-    const direct = target?.closest('[data-kind="arrow"]');
-    if (direct instanceof Element) return direct;
-    if (target?.closest('[data-knots]')?.getAttribute('data-knots') !== ref || !sheetEl) return null;
-    const host = sheetEl.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(ref)}"]`);
-    return host instanceof Element ? host : null;
+  type ItemMenu = {
+    x: number;
+    y: number;
+    ref: string;
+    add: { x: number; y: number } | null;
+    remove: number | null;
+    arrowAdd: boolean;
+    arrowRemove: boolean;
+  };
+
+  let itemMenu = $state<ItemMenu | null>(null);
+
+  function pathLocal(node: SVGGraphicsElement, event: MouseEvent): { x: number; y: number } | null {
+    const matrix = node.getScreenCTM();
+    if (!matrix) return null;
+    const local = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    return { x: round3(local.x), y: round3(local.y) };
   }
 
-  function openMenu(event: MouseEvent) {
+  function openItemMenu(event: MouseEvent) {
     if (!editable) return;
     const target = event.target instanceof Element ? event.target : null;
     const ref = hitRef(target);
-    if (!ref) return;
     event.preventDefault();
+    if (!ref) {
+      itemMenu = null;
+      return;
+    }
     event.stopPropagation();
     selectRef(ref);
-    const sections = paramSections(ref);
-    if (openShapeMenu(event, sections)) {
-      menu = null;
-      playerMenu = null;
+    const node = sheetEl?.querySelector(`[data-kind="svg"][data-pick="${CSS.escape(ref)}"]`);
+    const shape = readShape(source || '', ref);
+    let add: { x: number; y: number } | null = null;
+    let remove: number | null = null;
+    let arrowAdd = false;
+    let arrowRemove = false;
+    if (node instanceof SVGGraphicsElement && shape?.tag === 'path') {
+      const local = pathLocal(node, event);
+      const anchors = pathAnchors(shape.attrs.d || '');
+      if (local && anchors.length >= 2) add = local;
+      if (anchors.length > 2 && local) {
+        const handle = target?.closest('[data-path-anchor]');
+        const index = handle ? Number(handle.getAttribute('data-path-anchor')) : nearestPoint(anchors, local);
+        if (Number.isInteger(index) && index >= 0 && index < anchors.length) remove = index;
+      }
+    } else if (sheetEl?.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(ref)}"]`)) {
+      const host = knotGroup(ref);
+      const points = host ? knotPoints(host) : [];
+      arrowAdd = points.length >= 2;
+      arrowRemove = !!host && host.querySelectorAll('[data-role="via"]').length > 0;
+    }
+    itemMenu = { x: event.clientX, y: event.clientY, ref, add, remove, arrowAdd, arrowRemove };
+  }
+
+  function addMenuNode() {
+    const menu = itemMenu;
+    itemMenu = null;
+    if (!menu) return;
+    if (menu.arrowAdd) {
+      objectTools?.addPoint();
       return;
     }
-    const host = arrowHost(target, ref);
-    shapeMenu = null;
-    if (host) {
-      const world = worldAt(event);
-      const group = knotGroup(ref);
-      const stored = world ? storedAt(ref, world) : null;
-      const knot = target?.closest('[data-knot]');
-      const role = knot?.getAttribute('data-role');
-      const onVia = role === 'via';
-      const motif = host.getAttribute('data-motif') || 'none';
-      playerMenu = null;
-      menu = {
-        x: event.clientX,
-        y: event.clientY,
-        ref,
-        add: stored && group && world ? { index: segmentNear(knotPoints(group), world), x: stored.x, y: stored.y } : null,
-        remove: onVia ? Number(knot?.getAttribute('data-index') || 0) : world && group ? nearestVia(group, world) : null,
-        removeNear: !onVia,
-        wave: motif === 'sine' || motif === 'zigzag',
-        waveValue: readNum(host, 'data-wave', 0.7),
-        ampValue: readNum(host, 'data-amp', 0.2),
-        sections
-      };
+    if (!menu.add) return;
+    const current = readShape(source || '', menu.ref);
+    if (!current || current.tag !== 'path') return;
+    const kind = pathKind(current.attrs.d || '', pathHint(current.attrs));
+    const anchors = pathAnchors(current.attrs.d || '');
+    const at = nearestSegment(anchors, menu.add) + 1;
+    onshape?.(menu.ref, stampPath(current.attrs, insertAnchor(current.attrs.d || '', kind, at, menu.add.x, menu.add.y), kind));
+  }
+
+  function removeMenuNode() {
+    const menu = itemMenu;
+    itemMenu = null;
+    if (!menu) return;
+    if (menu.arrowRemove && menu.remove == null) {
+      objectTools?.removePoint();
       return;
     }
-    menu = null;
-    playerMenu = sections.length ? { x: event.clientX, y: event.clientY, ref, sections } : null;
+    if (menu.remove == null) return;
+    const current = readShape(source || '', menu.ref);
+    if (!current || current.tag !== 'path') return;
+    const kind = pathKind(current.attrs.d || '', pathHint(current.attrs));
+    onshape?.(menu.ref, stampPath(current.attrs, removeAnchor(current.attrs.d || '', kind, menu.remove), kind));
   }
 
-  function closeMenu(event: Event) {
-    if (event.target instanceof Node && (menuEl?.contains(event.target) || playerMenuEl?.contains(event.target) || shapeMenuEl?.contains(event.target))) return;
-    menu = null;
-    playerMenu = null;
-    shapeMenu = null;
+  function deleteMenuItem() {
+    const menu = itemMenu;
+    itemMenu = null;
+    if (!menu) return;
+    onforget?.(menu.ref);
   }
 
-  function pickParam(ref: string, key: string, value: string) {
-    const sections = playerMenu?.ref === ref ? playerMenu.sections : menu?.ref === ref ? menu.sections : shapeMenu?.ref === ref ? shapeMenu.sections : [];
-    const section = sections.find(item => item.key === key);
-    menu = null;
-    playerMenu = null;
-    shapeMenu = null;
-    if (!section || value === section.current) return;
-    onparam?.(ref, key, value);
+  function cloneMenuItem() {
+    const menu = itemMenu;
+    itemMenu = null;
+    if (!menu) return;
+    onclone?.(menu.ref);
   }
 
-  function addFromMenu() {
-    const current = menu;
-    if (!current?.add) return;
-    onvia?.(current.ref, 'add', current.add.index, current.add.x, current.add.y);
-    menu = null;
-  }
-
-  function removeFromMenu() {
-    const current = menu;
-    if (!current || current.remove == null) return;
-    onvia?.(current.ref, 'remove', current.remove);
-    menu = null;
-  }
-
-  function tune(key: 'wave' | 'amp', event: Event) {
-    const current = menu;
-    const raw = event.currentTarget instanceof HTMLInputElement ? Number(event.currentTarget.value) : 0;
-    const value = Math.round(raw * 100) / 100;
-    if (!current) return;
-    menu = { ...current, [key === 'wave' ? 'waveValue' : 'ampValue']: value };
-    ontune?.(current.ref, key, value);
+  function hideMenu(event: PointerEvent) {
+    const target = event.target;
+    if (target instanceof Element && target.closest('[role="menu"]')) return;
+    if (itemMenu) itemMenu = null;
   }
 
   $effect(() => {
-    const current = menu;
-    const node = menuEl;
-    if (!current || !node) return;
-    const box = node.getBoundingClientRect();
-    const x = Math.max(8, Math.min(current.x, window.innerWidth - box.width - 8));
-    const y = Math.max(8, Math.min(current.y, window.innerHeight - box.height - 8));
-    if (x !== current.x || y !== current.y) menu = { ...current, x, y };
+    const menu = itemMenu;
+    if (!menu) return;
+    const app = mount(ItemContextMenu, {
+      target: document.body,
+      props: {
+        x: menu.x,
+        y: menu.y,
+        canAdd: !!(menu.add || menu.arrowAdd),
+        canRemove: menu.remove != null || menu.arrowRemove,
+        onadd: addMenuNode,
+        onremove: removeMenuNode,
+        ondelete: deleteMenuItem,
+        onclone: cloneMenuItem
+      }
+    });
+    return () => { void unmount(app); };
+  });
+
+  function pickAt(event: MouseEvent) {
+    if (!editable) return;
+    openItemMenu(event);
+  }
+
+  function toolsFor(ref: string, text: string): ObjectTools | null {
+    const sections = paramSections(ref);
+    const read = readShape(text, ref);
+    const shapeNode = sheetEl?.querySelector(`[data-kind="svg"][data-pick="${CSS.escape(ref)}"]`);
+    const arrowNode = sheetEl?.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(ref)}"]`);
+    const drawn = read && shapeNode ? read : null;
+    const kind = drawn?.tag === 'path' ? pathKind(drawn.attrs.d || '', pathHint(drawn.attrs)) : null;
+    const anchors = drawn?.tag === 'path' ? pathAnchors(drawn.attrs.d || '') : [];
+    const group = arrowNode ? knotGroup(ref) : null;
+    const points = group ? knotPoints(group) : [];
+    const viaCount = group ? group.querySelectorAll('[data-role="via"]').length : 0;
+    const motif = arrowNode?.getAttribute('data-motif') || 'none';
+    const shape = drawn ? {
+      fill: drawn.attrs.fill || '',
+      stroke: drawn.attrs.stroke || '',
+      kind,
+      canAdd: kind != null && anchors.length >= 2,
+      canRemove: kind != null && anchors.length > 2
+    } : null;
+    const arrow = arrowNode ? {
+      wave: motif === 'sine' || motif === 'zigzag',
+      waveValue: numberAttr(arrowNode, 'data-wave', 0.7),
+      ampValue: numberAttr(arrowNode, 'data-amp', 0.2),
+      canAdd: points.length >= 2,
+      canRemove: viaCount > 0
+    } : null;
+    const label = ref.split('/').filter(Boolean).pop() || '';
+    if (!label && !sections.length && !shape && !arrow) return null;
+    const pathLike = drawn?.tag === 'path' && kind != null;
+    return {
+      kind: label,
+      sections,
+      shape,
+      arrow,
+      setParam: (key, value) => {
+        const section = paramSections(ref).find(item => item.key === key);
+        if (!section || value === section.current) return;
+        onparam?.(ref, key, value);
+      },
+      paint: (name, value) => onpaint?.(ref, name, value),
+      setKind: (next) => {
+        const current = readShape(source || '', ref);
+        if (!current) return;
+        onshape?.(ref, stampPath(current.attrs, setPathKind(current.attrs.d || '', next), next));
+      },
+      addPoint: () => {
+        if (pathLike) {
+          const current = readShape(source || '', ref);
+          const now = current?.tag === 'path' ? pathKind(current.attrs.d || '', pathHint(current.attrs)) : null;
+          const pts = current ? pathAnchors(current.attrs.d || '') : [];
+          if (!current || !now || pts.length < 2) return;
+          const a = pts[pts.length - 2];
+          const b = pts[pts.length - 1];
+          const d = insertAnchor(current.attrs.d || '', now, pts.length - 1, round3((a.x + b.x) / 2), round3((a.y + b.y) / 2));
+          onshape?.(ref, stampPath(current.attrs, d, now));
+          return;
+        }
+        const host = knotGroup(ref);
+        if (!host) return;
+        const knots = knotPoints(host);
+        if (knots.length < 2) return;
+        const a = knots[knots.length - 2];
+        const b = knots[knots.length - 1];
+        const stored = storedAt(ref, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+        onvia?.(ref, 'add', knots.length - 2, round3(stored.x), round3(stored.y));
+      },
+      removePoint: () => {
+        if (pathLike) {
+          const current = readShape(source || '', ref);
+          const now = current?.tag === 'path' ? pathKind(current.attrs.d || '', pathHint(current.attrs)) : null;
+          const pts = current ? pathAnchors(current.attrs.d || '') : [];
+          if (!current || !now || pts.length <= 2) return;
+          const d = removeAnchor(current.attrs.d || '', now, pts.length - 2);
+          onshape?.(ref, stampPath(current.attrs, d, now));
+          return;
+        }
+        const host = knotGroup(ref);
+        if (!host) return;
+        let last = -1;
+        for (const node of host.querySelectorAll('[data-role="via"]')) {
+          last = Math.max(last, Number(node.getAttribute('data-index') || 0));
+        }
+        if (last >= 0) onvia?.(ref, 'remove', last);
+      },
+      remove: () => onforget?.(ref),
+      tune: (key, value) => ontune?.(ref, key, value)
+    };
+  }
+
+  $effect(() => {
+    if (!editable) {
+      objectTools = null;
+      return;
+    }
+    const ref = marks.length === 1 ? marks[0] : '';
+    const text = source || '';
+    svg;
+    sheetEl;
+    objectTools = ref ? toolsFor(ref, text) : null;
   });
 
   $effect(() => {
@@ -2063,49 +2110,6 @@
   });
 
   type ParamSection = { key: string; names: string[]; current: string };
-  type ArrowMenu = {
-    x: number;
-    y: number;
-    ref: string;
-    add: { index: number; x: number; y: number } | null;
-    remove: number | null;
-    removeNear: boolean;
-    wave: boolean;
-    waveValue: number;
-    ampValue: number;
-    sections: ParamSection[];
-  };
-  let menu = $state<ArrowMenu | null>(null);
-  let menuEl = $state<HTMLDivElement | null>(null);
-  let playerMenu = $state<{ x: number; y: number; ref: string; sections: ParamSection[] } | null>(null);
-  let playerMenuEl = $state<HTMLDivElement | null>(null);
-
-  $effect(() => {
-    const current = playerMenu;
-    const node = playerMenuEl;
-    if (!current || !node) return;
-    const box = node.getBoundingClientRect();
-    const x = Math.max(8, Math.min(current.x, window.innerWidth - box.width - 8));
-    const y = Math.max(8, Math.min(current.y, window.innerHeight - box.height - 8));
-    if (x !== current.x || y !== current.y) playerMenu = { ...current, x, y };
-  });
-  let shapeMenu = $state<{
-    x: number;
-    y: number;
-    ref: string;
-    fill: string;
-    stroke: string;
-    scope: 'shape' | 'path' | 'point';
-    kind: PathKind | null;
-    canAdd: boolean;
-    canRemove: boolean;
-    addAt: number;
-    addX: number;
-    addY: number;
-    remove: number | null;
-    sections: ParamSection[];
-  } | null>(null);
-  let shapeMenuEl = $state<HTMLDivElement | null>(null);
 
   let shownMark = '';
   let shapeEpoch = 0;
@@ -2229,7 +2233,7 @@
     }
     if (!lens || mark === shownMark) return;
     shownMark = mark;
-    const hit = root.querySelector(`[data-pick="${CSS.escape(mark)}"], [data-zone="${CSS.escape(mark)}"]`);
+    const hit = root.querySelector(`[data-pick="${CSS.escape(mark)}"], [data-field="${CSS.escape(mark)}"], [data-zone="${CSS.escape(mark)}"]`);
     if (!(hit instanceof Element)) return;
     const box = hit.getBoundingClientRect();
     const view = lens.getBoundingClientRect();
@@ -2267,12 +2271,12 @@
         onpointerup={editable ? up : undefined}
         onpointercancel={editable ? up : undefined}
         ondblclick={editable ? twice : undefined}
-        oncontextmenu={editable ? openMenu : undefined}
+        oncontextmenu={editable ? pickAt : undefined}
       >
         {@html svg}
         {#snippet overlay()}
           {#if band}
-            <div class="marquee" aria-hidden="true" style:left="{band.left}px" style:top="{band.top}px" style:width="{band.width}px" style:height="{band.height}px"></div>
+            <div class="marquee fc-marquee" aria-hidden="true" style:left="{band.left}px" style:top="{band.top}px" style:width="{band.width}px" style:height="{band.height}px"></div>
           {/if}
         {/snippet}
       </DrawingBoard>
@@ -2286,68 +2290,7 @@
     {@render animationBar()}
   {/if}
 </div>
-{#if menu}
-  <div class="menu" style:left="{menu.x}px" style:top="{menu.y}px" bind:this={menuEl} role="menu">
-    {#if menu.add}
-      <button type="button" role="menuitem" onclick={addFromMenu}>Ajouter un point</button>
-    {/if}
-    {#if menu.remove != null}
-      <button type="button" role="menuitem" onclick={removeFromMenu}>{menu.removeNear ? 'Enlever le point le plus proche' : 'Enlever ce point'}</button>
-    {/if}
-    {#if menu.wave}
-      <label class="tune">
-        <span>Longueur d'onde</span>
-        <input type="range" min="0.3" max="3" step="0.05" value={menu.waveValue} aria-label="Longueur d'onde" oninput={(event) => tune('wave', event)} />
-      </label>
-      <label class="tune">
-        <span>Amplitude</span>
-        <input type="range" min="0" max="1.5" step="0.05" value={menu.ampValue} aria-label="Amplitude" oninput={(event) => tune('amp', event)} />
-      </label>
-    {/if}
-    {@render paramList(menu.sections, menu.ref)}
-  </div>
-{/if}
-{#if playerMenu}
-  <div class="menu" style:left="{playerMenu.x}px" style:top="{playerMenu.y}px" bind:this={playerMenuEl} role="menu" aria-label="Paramètres">
-    {@render paramList(playerMenu.sections, playerMenu.ref)}
-  </div>
-{/if}
-{#if shapeMenu}
-  <div bind:this={shapeMenuEl}>
-    <ShapeMenu
-      x={shapeMenu.x}
-      y={shapeMenu.y}
-      fill={shapeMenu.fill}
-      stroke={shapeMenu.stroke}
-      scope={shapeMenu.scope}
-      kind={shapeMenu.kind}
-      canAdd={shapeMenu.canAdd}
-      canRemove={shapeMenu.canRemove}
-      sections={shapeMenu.sections}
-      onpaint={paintFromMenu}
-      ondelete={forgetFromMenu}
-      onadd={addFromShape}
-      onremove={removeFromShape}
-      onkind={kindFromMenu}
-      onparam={(key, value) => pickParam(shapeMenu?.ref || '', key, value)}
-    />
-  </div>
-{/if}
-<svelte:window onkeydown={dropSelection} onpointerdown={closeMenu} />
-
-{#snippet paramList(sections: ParamSection[], ref: string)}
-  {#each sections as section (section.key)}
-    <div class="label">{section.key}</div>
-    <button type="button" role="menuitemradio" aria-checked={!section.current} class:on={!section.current} onclick={() => pickParam(ref, section.key, '')}>
-      <span class="tick">{!section.current ? '✓' : ''}</span>Défaut
-    </button>
-    {#each section.names as name (name)}
-      <button type="button" role="menuitemradio" aria-checked={name === section.current} class:on={name === section.current} onclick={() => pickParam(ref, section.key, name)}>
-        <span class="tick">{name === section.current ? '✓' : ''}</span>{name}
-      </button>
-    {/each}
-  {/each}
-{/snippet}
+<svelte:window onkeydown={dropSelection} onpointerdown={hideMenu} />
 
 {#snippet animationBar()}
   <AnimationBar {phases} {phase} {playing} onphase={showPhase} onreset={resetAnimation} ontoggle={togglePlay} />
@@ -2364,50 +2307,6 @@
     position: absolute;
     z-index: 3;
     box-sizing: border-box;
-    border: 1px solid #ccff00;
-    background: rgba(204, 255, 0, 0.18);
     pointer-events: none;
-  }
-  .menu {
-    position: fixed;
-    z-index: 80;
-    min-width: 14rem;
-    max-height: 70vh;
-    overflow: auto;
-    padding: 0.25rem;
-    border: 1px solid var(--color-default-medium);
-    border-radius: 0.5rem;
-    background: var(--color-neutral-primary);
-    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.16);
-  }
-  .menu button,
-  .tune {
-    display: flex;
-    width: 100%;
-    align-items: center;
-    gap: 0.55rem;
-    border: 0;
-    border-radius: 0.35rem;
-    background: transparent;
-    padding: 0.4rem 0.55rem;
-    color: var(--color-heading);
-    font-size: 0.875rem;
-    text-align: left;
-  }
-  .menu button { cursor: pointer; }
-  .menu button:hover, .menu button.on { background: var(--color-neutral-secondary-medium); }
-  .tick { width: 1rem; flex: none; }
-  .label {
-    padding: 0.35rem 0.55rem 0.05rem;
-    color: var(--color-body);
-    font-size: 0.7rem;
-  }
-  .tune span { flex: 1 1 auto; }
-  .tune input[type='range'] {
-    width: 5.5rem;
-    height: auto;
-    border: 0;
-    padding: 0;
-    accent-color: #ca8a04;
   }
 </style>

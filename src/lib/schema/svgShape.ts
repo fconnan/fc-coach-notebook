@@ -9,13 +9,14 @@ const GEOM: Record<string, string[]> = {
   line: ['x1', 'y1', 'x2', 'y2'],
   polyline: ['points'],
   polygon: ['points'],
-  path: ['d']
+  path: ['d'],
+  text: ['x', 'y', 'font-size']
 };
 
 const PAINT = [
   'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity',
   'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-miterlimit',
-  'opacity', 'transform'
+  'opacity', 'transform', 'text-anchor', 'font-family'
 ];
 
 export type InkBox = { minX: number; minY: number; maxX: number; maxY: number };
@@ -131,6 +132,15 @@ function centeredSource(tag: string, source: Record<string, unknown>): Record<st
 
 function esc(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+/** Contenu d’un `text`. Vide, il n’est pas dessiné. */
+function textContent(value: unknown): string | null {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const text = String(value).trim();
+  if (!text || text.length > 240) return null;
+  if (/[<>]/.test(text)) return null;
+  return text;
 }
 
 function paintValue(value: unknown): string | null {
@@ -273,6 +283,21 @@ function boxOf(spots: [number, number][], pad = 0): InkBox | null {
   };
 }
 
+/** Étendue des mots autour de l'ancrage, après le retournement qui les rend lisibles. */
+function textBox(attrs: Record<string, string>, value: string): InkBox | null {
+  const size = Number(attrs['font-size']);
+  const x = Number(attrs.x);
+  const y = Number(attrs.y);
+  if (!(size > 0) || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const width = Math.max(size, value.length * size * 0.55);
+  return {
+    minX: x - width / 2,
+    minY: y - size * 0.25,
+    maxX: x + width / 2,
+    maxY: y + size
+  };
+}
+
 function localBox(tag: string, attrs: Record<string, string>): InkBox | null {
   const n = (name: string, fallback = 0) => {
     const value = Number(attrs[name]);
@@ -309,6 +334,15 @@ export function drawSvg(
 ): { markup: string; box: InkBox } | null {
   if (!isSvgTag(tag) || !raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const source = centeredSource(tag, raw as Record<string, unknown>);
+  const content = tag === 'text' ? textContent(source.value) : null;
+  if (tag === 'text') {
+    if (!content) return null;
+    if (source.x === undefined) source.x = 0;
+    if (source.y === undefined) source.y = 0;
+    if (source['font-size'] === undefined) source['font-size'] = 0.5;
+    if (source['text-anchor'] === undefined) source['text-anchor'] = 'middle';
+    if (source['font-family'] === undefined) source['font-family'] = 'sans-serif';
+  }
   if (!GEOM[tag].some(name => source[name] !== undefined)) return null;
   const attrs: Record<string, string> = {};
   for (const name of GEOM[tag]) {
@@ -327,7 +361,7 @@ export function drawSvg(
       attrs[name] = fmt(n);
     }
   }
-  const local = localBox(tag, attrs);
+  const local = tag === 'text' && content ? textBox(attrs, content) : localBox(tag, attrs);
   if (!local) return null;
   let pad = 0;
   for (const name of PAINT) {
@@ -345,7 +379,14 @@ export function drawSvg(
   const mode = tag === 'circle' ? 'ratio' : fitMode(source.fit);
   const fit = mode === 'none' ? '' : ` data-fit="${mode}"`;
   const picked = pick ? ` data-pick="${esc(pick)}" data-kind="svg"${fit}` : '';
-  const body = `<${tag}${picked} ${Object.entries(attrs).map(([name, value]) => `${name}="${esc(value)}"`).join(' ')}/>`;
+  const near = pick && tag === 'path'
+    ? `<path data-curve-hit="1" data-for="${esc(pick)}" d="${esc(attrs.d || '')}" fill="none" stroke="transparent" stroke-width="16" vector-effect="non-scaling-stroke" stroke-linecap="round" pointer-events="stroke"/>`
+    : '';
+  const listed = Object.entries(attrs).map(([name, value]) => `${name}="${esc(value)}"`).join(' ');
+  const glyph = tag === 'text' && content
+    ? `<g transform="translate(${attrs.x} ${attrs.y}) scale(1 -1) translate(${fmt(-Number(attrs.x))} ${fmt(-Number(attrs.y))})"><text${picked} ${listed}>${esc(content)}</text></g>`
+    : `${near}<${tag}${picked} ${listed}/>`;
+  const body = glyph;
   const origin = map(0, 0);
   const ex = map(1, 0);
   const ey = map(0, 1);

@@ -1,4 +1,4 @@
-import type { ItemSpec } from './types';
+import type { CallArgs, ItemSpec } from './types';
 
 export const GENRES = ['zone', 'formation', 'shape', 'object'] as const;
 export type Genre = typeof GENRES[number];
@@ -13,6 +13,19 @@ export interface GenreHit {
   index: number;
   /** Chemin YAML de l’appel, par exemple `items/3/zone/rect`. */
   ref: string;
+}
+
+/** La clé unique d’un item est l’identifiant pointé. Une valeur vide vaut {}. */
+export function callOf(item: ItemSpec | undefined): { type: string; args: CallArgs } | null {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+  const keys = Object.keys(item);
+  if (keys.length !== 1) return null;
+  const type = keys[0];
+  const value = item[type];
+  if (value == null) return { type, args: {} };
+  if (typeof value === 'string' || typeof value === 'number') return { type, args: { name: value } };
+  if (typeof value === 'object' && !Array.isArray(value)) return { type, args: value as CallArgs };
+  return null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -35,6 +48,11 @@ export function unwrap(item: ItemSpec | undefined): { genre: Wrapper; item: Item
   return { genre: keys[0], item: value as ItemSpec };
 }
 
+/** Une liste d’appels. `shape: token` est un paramètre, pas une liste. */
+function listOf(value: unknown): ItemSpec[] {
+  return Array.isArray(value) ? value : [];
+}
+
 /** Appels de `items`, plus les listes `zone`, `formation` et `shape` encore nichées dans un appel. */
 export function genreHits(
   node: { items?: ItemSpec[]; zone?: ItemSpec[]; formation?: ItemSpec[]; shape?: ItemSpec[] } | null | undefined,
@@ -42,7 +60,7 @@ export function genreHits(
 ): GenreHit[] {
   const out: GenreHit[] = [];
   const prefix = base && !base.endsWith('/') ? `${base}/` : base;
-  (node?.items || []).forEach((item, index) => {
+  listOf(node?.items).forEach((item, index) => {
     if (!isRecord(item)) return;
     const wrapped = unwrap(item);
     if (wrapped) {
@@ -59,7 +77,7 @@ export function genreHits(
     out.push({ genre: 'object', item, index, ref: `${prefix}items/${index}/${type}` });
   });
   for (const genre of ['zone', 'formation', 'shape'] as const) {
-    (node?.[genre] || []).forEach((item, index) => {
+    listOf(node?.[genre]).forEach((item, index) => {
       if (!isRecord(item)) return;
       const type = Object.keys(item)[0] || '';
       out.push({ genre, item, index, ref: `${prefix}${genre}/${index}/${type}` });
@@ -79,5 +97,5 @@ export function hitsByGenre(
 
 /** Entrées de `items` qui ne sont pas une zone, une formation ou une forme enveloppée. */
 export function plainItems(items: ItemSpec[] | undefined): ItemSpec[] {
-  return (items || []).filter(item => !unwrap(item));
+  return listOf(items).filter(item => !unwrap(item));
 }

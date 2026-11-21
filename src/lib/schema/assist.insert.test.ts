@@ -41,7 +41,7 @@ const pitch: LibraryEntry = {
   type: 'pitch',
   dir: 'elements/pitches',
   file: 'pitch.rect.yaml',
-  doc: { width: 20, length: 20 },
+  doc: { frame: true, box: 'full', insert: 'field', width: 20, length: 20 },
   svgs: []
 };
 const onRect = parse(insertElement('version: fccn-schema:1\nitems:\n  - pitch: rect\n', ball, [pitch])) as {
@@ -55,10 +55,32 @@ const field = parse(insertElement(source, pitch, [])) as { pitch?: string; items
 assert.equal(field.pitch, undefined);
 assert.equal(field.items[0].pitch, 'rect');
 
+const sole: LibraryEntry = { ...pitch, name: 'full', doc: { unique: true, insert: 'field' } };
+const swapped = parse(insertElement('version: fccn-schema:1\nitems:\n  - pitch: rect\n  - pitch: half\n  - ball: { x: 1, y: 2 }\n', sole, [])) as {
+  items: Array<{ pitch?: string; ball?: { x: number } }>;
+};
+assert.equal(swapped.items.filter(item => item.pitch).map(item => item.pitch).join(','), 'full');
+assert.equal(swapped.items.find(item => item.ball)?.ball?.x, 1);
+
 const offered = folderEntries([
-  { id: 'player', name: 'player', type: 'player', dir: 'elements/players', file: 'player.yaml', doc: { listed: false }, svgs: [] },
-  { id: 'player.blue', name: 'blue', type: 'player', dir: 'elements/players', file: 'player.blue.yaml', doc: {}, svgs: [] }
+  { id: 'player', name: 'player', type: 'player', dir: 'elements/players', file: 'player.yaml', doc: {}, svgs: [] },
+  { id: 'object.ball', name: 'ball', type: 'object', dir: 'elements/objects', file: 'object.ball.yaml', doc: {}, svgs: [] }
 ], 'elements/players');
-assert.deepEqual(offered.map(entry => entry.name), ['blue']);
+assert.deepEqual(offered.map(entry => entry.name), ['player']);
+
+const player: LibraryEntry = {
+  id: 'player',
+  name: 'player',
+  type: 'player',
+  dir: 'elements/players',
+  file: 'player.yaml',
+  doc: { insert: 'number', actor: 'player' },
+  svgs: []
+};
+const worn = parse(insertElement(source, player, [], null, { team: 'red', name: 'Gardien' })) as {
+  items: Array<{ player: { name: number; team: string } }>;
+};
+assert.equal(worn.items[0].player.team, 'red');
+assert.equal(worn.items[0].player.name, 1);
 
 console.log('assist insert ok');

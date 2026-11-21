@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { FolderOutline, TrashBinOutline } from 'flowbite-svelte-icons';
+  import { DrawSquareOutline, FolderOutline, TrashBinOutline } from 'flowbite-svelte-icons';
   import type { LibraryItem } from '$lib/workspace/catalog';
   import ElementThumb from './ElementThumb.svelte';
 
@@ -32,6 +32,10 @@
     if (item) ondelete(item);
   }
 
+  function labelOf(name: string): string {
+    return name.replace(/\.(ya?ml|svg)$/i, '');
+  }
+
   $effect(() => {
     if (!menu || !menuEl) return;
     const box = menuEl.getBoundingClientRect();
@@ -62,8 +66,13 @@
           {:else}
             <ElementThumb file={item.path} kind={item.kind} />
           {/if}
+          {#if item.kind === 'svg'}
+            <span class="mark" title="SVG" aria-label="SVG">
+              <DrawSquareOutline size="sm" />
+            </span>
+          {/if}
         </span>
-        <span class="name">{item.name}{#if item.kind === 'svg'} <span class="tag">SVG</span>{/if}</span>
+        <span class="name">{labelOf(item.name)}</span>
       </button>
     {/each}
   </div>
@@ -97,6 +106,7 @@
     cursor: pointer;
   }
   .frame {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -105,6 +115,20 @@
     border: 1px solid var(--color-default-medium);
     border-radius: var(--radius-base);
     background: var(--color-neutral-secondary-medium);
+  }
+  .mark {
+    position: absolute;
+    top: 0.4rem;
+    right: 0.4rem;
+    display: flex;
+    width: 1.7rem;
+    height: 1.7rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    background: #fff;
+    color: #14532d;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
   }
   .frame.pitch { background: #166534; }
   .thumb:hover .frame,

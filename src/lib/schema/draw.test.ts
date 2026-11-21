@@ -5,7 +5,7 @@ import { pathAnchors, pathKind, setPathKind } from '../editor/pathEdit';
 import { insertShape } from './assist';
 import { paintShape, readShape, removeItem, removeItems, retagShape, shapeColor, writeShape } from './edit';
 import { formatSchema } from './format';
-import { fitShape, moveShapeKnot, rotateShape, translateShape } from '../editor/shapeModel';
+import { fitShape, moveShapeKnot, rotateShape, shapeKnots, translateShape } from '../editor/shapeModel';
 
 const source = 'version: fccn-schema:1\nitems:\n  - { ball: { x: 0, y: 0 } }\n';
 const next = insertShape(source, 'circle', [], { x: 1, y: 2 });
@@ -67,7 +67,7 @@ assert.equal(left.items[0].circle?.r, 1);
 const none = removeItems(trio, ['items/0/ball', 'items/1/circle', 'items/2/rect']);
 assert.equal(none.includes('object:'), false);
 assert.equal((parse(none) as { object?: unknown }).object, undefined);
-assert.throws(() => insertShape(source, 'text', []), /forme inconnue/);
+assert.throws(() => insertShape(source, 'image', []), /forme inconnue/);
 
 const onlyItems = 'version: fccn-schema:1\nitems:\n  - ball: { x: 0, y: 0 }\n';
 const clearedItems = removeItem(onlyItems, 'items/0/ball');
@@ -100,6 +100,14 @@ assert.match(pathItem.items[1].path.d, / C /);
 assert.equal(pathAnchors(pathItem.items[1].path.d).length, 3);
 assert.match(setPathKind(pathItem.items[1].path.d, 'line'), / L /);
 assert.equal(pathItem.items[1].path.d, curvePath(pathAnchors(pathItem.items[1].path.d)));
+const smoothKnots = shapeKnots('path', { d: pathItem.items[1].path.d, curve: 'smooth' });
+assert.equal(smoothKnots.length, 3);
+assert.equal(smoothKnots.every(knot => knot.role === 'anchor'), true);
+const freeKnots = shapeKnots('path', { d: pathItem.items[1].path.d, curve: 'free' });
+assert.equal(freeKnots.some(knot => knot.role === 'control'), true);
+const shifted = moveShapeKnot('path', { d: pathItem.items[1].path.d, curve: 'smooth' }, 1, 1, 1);
+assert.equal(shifted.curve, 'smooth');
+assert.equal(shifted.d, curvePath(pathAnchors(shifted.d || '')));
 
 const moved = translateShape('rect', { x: '0', y: '0', width: '2', height: '1' }, 0.5, -0.25);
 assert.equal(moved.x, '0.5');
@@ -146,5 +154,10 @@ assert.equal(retagged.ref, 'items/0/ellipse');
 assert.match(retagged.source, /ellipse:/);
 assert.equal(retagged.source.includes('r:'), false);
 assert.equal((parse(retagged.source) as { items: { ellipse: { rx: number; fill: string } }[] }).items[0].ellipse.fill, '#fff');
+
+const caption = 'version: fccn-schema:1\nitems:\n  - text: { x: 1, y: 2, value: "longueur double", fill: "#ffffff" }\n';
+const keptText = retagShape(caption, 'items/0/text', 'text', { x: '3', y: '2', fill: '#ffffff' });
+assert.equal((parse(keptText.source) as { items: { text: { value: string; x: number } }[] }).items[0].text.value, 'longueur double');
+assert.equal((parse(keptText.source) as { items: { text: { x: number } }[] }).items[0].text.x, 3);
 
 console.log('draw ok');

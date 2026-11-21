@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { movePoint, itemAt } from './edit';
 import { instanceSetting, readSchema, SchemaLayoutError } from './layout';
+import { loadLibrary } from './library';
+import { behaviorOf } from './behavior';
 import { buildScene } from './scene';
 import type { LibraryEntry, SchemaDoc } from './types';
 
 const flat = readSchema(`version: fccn-schema:1
 settings:
-  - listed: false
+  - fixed: true
   - real-w: 0.8
   - min-size: 3.5%
 define:
@@ -15,12 +20,27 @@ define:
 items:
   - svg: { path: half-defense.svg }
 `);
-assert.equal(flat.listed, false);
+assert.equal(flat.fixed, true);
+assert.equal(readSchema('version: fccn-schema:1\nsettings:\n  - unique: true\n').unique, true);
+assert.equal(readSchema('version: fccn-schema:1\nsettings:\n  - frame: true\n  - fill: parent\n  - insert: field\n').frame, true);
+const bareZone = behaviorOf({ type: 'zone', id: 'zone.box' }, new Map());
+assert.equal(bareZone.fill, false);
+assert.equal(bareZone.wash, false);
+const barePitch = behaviorOf({ type: 'pitch', id: 'pitch.rect' }, new Map());
+assert.equal(barePitch.frame, false);
 assert.equal(flat['real-w'], 0.8);
 assert.equal(flat['min-size'], '3.5%');
 assert.equal(flat.define?.surface.x, -20.16);
 assert.equal(flat.define?.penalty.y, 11);
 assert.equal(flat.define?.surface.h, 16.5);
+const headed = readSchema('version: fccn-schema:1\nname: Dribble\nsettings:\n  - actor: arrow\n  - real-h: 1\n');
+assert.equal(headed.name, 'Dribble');
+assert.equal(headed['real-h'], 1);
+assert.equal(headed.actor, 'arrow');
+assert.throws(
+  () => readSchema('version: fccn-schema:1\nname: Dribble\nsettings:\n  - name: Course\n'),
+  (err: unknown) => err instanceof SchemaLayoutError && /écrite deux fois/.test(err.message)
+);
 
 assert.throws(
   () => readSchema('version: fccn-schema:1\nhello: 1\n'),
@@ -29,6 +49,26 @@ assert.throws(
 assert.throws(
   () => readSchema('version: fccn-schema:1\nsettings:\n  - nope: 1\n'),
   (err: unknown) => err instanceof SchemaLayoutError && /inconnue dans settings/.test(err.message)
+);
+
+const shaped = readSchema(`version: fccn-schema:1
+settings:
+  - real-w: 0.8
+  - min-size: 5%
+  - upright: [ label ]
+  - shape=arms: { real-w: 1.2, min-size: 7% }
+  - shape=token-arrow: { min-size: 4% }
+`);
+assert.equal(shaped['real-w'], 0.8);
+assert.equal(shaped['min-size'], '5%');
+assert.deepEqual(shaped.upright, ['label']);
+assert.deepEqual(shaped.whenSettings, [
+  { param: 'shape', value: 'arms', doc: { 'real-w': 1.2, 'min-size': '7%' } },
+  { param: 'shape', value: 'token-arrow', doc: { 'min-size': '4%' } }
+]);
+assert.throws(
+  () => readSchema('version: fccn-schema:1\nsettings:\n  - shape=arms: { name: x }\n'),
+  (err: unknown) => err instanceof SchemaLayoutError && /inconnue dans shape=arms/.test(err.message)
 );
 assert.throws(
   () => readSchema('version: fccn-schema:1\ndefine:\n  - surface: { x: 1 }\n  - surface: { y: 2 }\n'),
@@ -57,6 +97,10 @@ function entry(id: string, doc: Partial<SchemaDoc>, svgs: LibraryEntry['svgs'] =
 
 const library = new Map<string, LibraryEntry>([
   entry('pitch.half-defense', {
+    frame: true,
+    box: 'full',
+    'inherit-origin': true,
+    insert: 'field',
     width: 68,
     length: 52.5,
     origin: { x: 34, y: 0 },
@@ -69,6 +113,10 @@ const library = new Map<string, LibraryEntry>([
   }, [{ when: {}, markup: '<rect/>', viewBox: '-36 -54.5 72 56.5' }]),
   entry('pitch.half-attack', { items: [{ pitch: { name: 'half-defense', mirror: true } }] }),
   entry('pitch.full', {
+    frame: true,
+    box: 'full',
+    'inherit-origin': true,
+    insert: 'field',
     width: 68,
     length: 105,
     origin: { x: 34, y: 52.5 },
@@ -78,8 +126,8 @@ const library = new Map<string, LibraryEntry>([
     ]
   }),
   entry('object.goal', {}, [{ when: {}, markup: '<rect/>', viewBox: '-3.66 0 7.32 2' }]),
-  entry('zone.box', {}),
-  entry('player', {}, [{
+  entry('zone.box', { wash: true, fill: 'parent', box: 'full', insert: 'group' }),
+  entry('player', { actor: 'player', insert: 'number' }, [{
     when: {},
     markup: '<g id="label"/>',
     viewBox: '-1 -1 2 2',
@@ -111,3 +159,53 @@ assert.ok(Math.abs((fromDefaults?.min ?? 0) - 0.08) < 1e-6, `defaults ${fromDefa
 assert.ok(Math.abs((fromArg?.min ?? 0) - 0.02) < 1e-6, `argument ${fromArg?.min}`);
 
 console.log('layout ok');
+
+const root = await mkdtemp(path.join(os.tmpdir(), 'fccn-when-'));
+try {
+  const dir = path.join(root, 'elements', 'marks');
+  await mkdir(dir, { recursive: true });
+  const svg = '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><circle cx="5" cy="5" r="4"/></svg>';
+  await writeFile(path.join(dir, 'token.svg'), svg);
+  await writeFile(path.join(dir, 'arms.svg'), svg);
+  await writeFile(path.join(dir, 'mark.yaml'), `version: fccn-schema:1
+settings:
+  - real-w: 0.8
+  - min-size: 5%
+  - upright: [ label ]
+  - shape=arms: { real-w: 1.2, min-size: 7% }
+parameters:
+  - shape: token
+items:
+  - shape=token:
+      - svg: { path: token.svg }
+  - shape=arms:
+      - svg: { path: arms.svg }
+`);
+  await writeFile(path.join(dir, 'mark.child.yaml'), `version: fccn-schema:1
+settings:
+  - real-w: 2
+  - shape=token: { real-w: 0.5 }
+items:
+  - mark: {}
+`);
+  const loaded = await loadLibrary(root);
+  const mark = loaded.find(entry => entry.id === 'mark');
+  const token = mark?.svgs.find(asset => asset.when.shape === 'token');
+  const arms = mark?.svgs.find(asset => asset.when.shape === 'arms');
+  assert.equal(token?.size?.realW, 0.8);
+  assert.equal(token?.size?.min, 0.05);
+  assert.deepEqual(token?.upright, ['label']);
+  assert.equal(arms?.size?.realW, 1.2);
+  assert.equal(arms?.size?.min, 0.07);
+  assert.deepEqual(arms?.upright, ['label']);
+  const child = loaded.find(entry => entry.id === 'mark.child');
+  const childToken = child?.svgs.find(asset => asset.when.shape === 'token');
+  const childArms = child?.svgs.find(asset => asset.when.shape === 'arms');
+  assert.equal(childToken?.size?.realW, 0.5);
+  assert.equal(childToken?.size?.min, 0.05);
+  assert.equal(childArms?.size?.realW, 1.2);
+  assert.equal(childArms?.size?.min, 0.07);
+} finally {
+  await rm(root, { recursive: true, force: true });
+}
+console.log('when settings ok');
