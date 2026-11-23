@@ -3,7 +3,7 @@
   import { parse } from 'yaml';
   import { readSchema } from '$lib/schema/layout';
   import { insertElement, insertShape, pitchOfSource } from '$lib/schema/assist';
-  import { addVia, clearArg, cloneItem, itemAt, itemOffset, moveKnot, movePoint, paintShape, relocate, removeItems, removeVia, retagShape, setAngle, setArg, setSize, setTravel, writeShape, type KnotRole } from '$lib/schema/edit';
+  import { addVia, clearArg, cloneItem, groupChildRefs, groupItems, itemAt, itemOffset, moveKnot, movePoint, paintShape, relocate, removeItems, removeVia, retagShape, setAngle, setArg, setSize, setTravel, ungroupItems, writeShape, type KnotRole } from '$lib/schema/edit';
   import { DRAW_SHAPES } from '$lib/editor/drawShapes';
   import { callDefaults, documentChoices, paramChoices, writeDefaults } from '$lib/schema/parameters';
   import type { LibraryEntry } from '$lib/schema/types';
@@ -217,6 +217,27 @@
     const next = setAngle(current, ref, angle);
     if (next !== current) commitYaml(next);
     revealItem(ref, true);
+  }
+
+  function groupDrawn(refs: string[]) {
+    const editor = yamlEditor;
+    if (!editor) return;
+    const grouped = groupItems(editor.getValue(), refs);
+    if (!grouped) return;
+    commitYaml(grouped.source);
+    picked = grouped.ref;
+    revealItem(grouped.ref, true);
+  }
+
+  function ungroupDrawn(ref: string, frame: { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } }) {
+    const editor = yamlEditor;
+    if (!editor) return;
+    const current = editor.getValue();
+    const children = groupChildRefs(current, ref);
+    const next = ungroupItems(current, ref, frame);
+    if (!next) return;
+    commitYaml(next);
+    picked = children[0] || '';
   }
 
   function moveItemAt(ref: string, x: number, y: number) {
@@ -489,7 +510,7 @@
       {#if animation}{@render animation()}{/if}
     {/snippet}
     {#if loaded}
-      <SchemaPreview {at} {exerciseId} {element} {elementId} {source} editable selected={picked} bind:fitHome bind:fitZoom bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onpaint={paintDrawn} onforget={forgetDrawn} onclone={cloneDrawn} onparam={paramItem} />
+      <SchemaPreview {at} {exerciseId} {element} {elementId} {source} editable selected={picked} bind:fitHome bind:fitZoom bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onpaint={paintDrawn} onforget={forgetDrawn} onclone={cloneDrawn} onparam={paramItem} ongroup={groupDrawn} onungroup={ungroupDrawn} />
     {:else}
       <div class="flex h-full items-center justify-center text-body"><LoadingIcon /></div>
     {/if}

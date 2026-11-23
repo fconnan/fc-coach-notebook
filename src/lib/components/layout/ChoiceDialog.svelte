@@ -323,6 +323,7 @@
   }
   .icon:hover, .icon.current { border-color: var(--color-default-strong); background: var(--hover-bg); }
   .glyph {
+    position: relative;
     display: flex;
     width: 100%;
     aspect-ratio: 1;
@@ -334,7 +335,13 @@
     font-size: 0.8rem;
   }
   .glyph.folder { font-size: 1.4rem; }
-  .glyph :global(svg) { display: block; width: 100%; height: 100%; }
+  .glyph :global(svg) {
+    position: absolute;
+    inset: 0.45rem;
+    display: block;
+    width: calc(100% - 0.9rem);
+    height: calc(100% - 0.9rem);
+  }
   .plain { padding: 0.2rem; text-align: center; }
   .caption { font-size: 0.7rem; line-height: 1.1; text-align: center; }
   .color {

@@ -17,6 +17,7 @@
   import { curvePath, type Point } from '$lib/trajectory';
   import { frameOfSize, stretchSvg } from '$lib/schema/stretch';
   import { readSchema } from '$lib/schema/layout';
+  import { groupBlocksUngroup, groupChildRefs } from '$lib/schema/edit';
   import { draftOf, type TrajectoryDraft } from '$lib/schema/arrowDraft';
   import { liveElementPreview, liveExercisePreview, loadExercisePreview, type ExercisePreview, type TrajectoryOverlay } from '$lib/schema/preview';
   import { viewSession } from '$lib/schema/viewStyles';
@@ -50,6 +51,8 @@
     onpaint = undefined as ((ref: string, name: 'fill' | 'stroke', value: string) => void) | undefined,
     onforget = undefined as ((ref: string | string[]) => void) | undefined,
     onclone = undefined as ((ref: string) => void) | undefined,
+    ongroup = undefined as ((refs: string[]) => void) | undefined,
+    onungroup = undefined as ((ref: string, frame: { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } }) => void) | undefined,
     onparam = undefined as ((ref: string, key: string, value: string) => void) | undefined,
     choicesOf = undefined as ((element: string) => { key: string; names: string[] }[]) | undefined,
     objectTools = $bindable<ObjectTools | null>(null),
@@ -83,6 +86,8 @@
     onpaint?: (ref: string, name: 'fill' | 'stroke', value: string) => void;
     onforget?: (ref: string | string[]) => void;
     onclone?: (ref: string) => void;
+    ongroup?: (refs: string[]) => void;
+    onungroup?: (ref: string, frame: { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } }) => void;
     /** Écrit ou retire un paramètre de l’item. Une valeur vide retire l’argument. */
     onparam?: (ref: string, key: string, value: string) => void;
     /** Valeurs proposées pour l’élément cliqué. */
@@ -136,7 +141,9 @@
     sx: number;
     sy: number;
     relative: boolean;
-    mode: 'move' | 'rotate' | 'resize' | 'knot' | 'band' | 'box';
+    mode: 'move' | 'rotate' | 'resize' | 'knot' | 'band' | 'box' | 'group';
+    gx?: number;
+    gy?: number;
     edge?: string;
     box?: { minX: number; minY: number; maxX: number; maxY: number };
     fitted?: {
@@ -323,6 +330,58 @@
     const root = sheetEl?.querySelector('svg');
     if (root instanceof SVGSVGElement) crispStrokes(root);
     if (marks.length >= 1) placeSelection();
+  }
+
+  function outerGroup(ref: string): string {
+    const at = ref.indexOf('/group');
+    return at < 0 ? ref : ref.slice(0, at + '/group'.length);
+  }
+
+  function nudgeGroup(ref: string, dx: number, dy: number) {
+    const root = sheetEl;
+    if (!root) return;
+    const host = root.querySelector(`[data-group="${CSS.escape(ref)}"]`);
+    if (host instanceof SVGElement) host.setAttribute('transform', `translate(${dx} ${dy})`);
+    for (const node of root.querySelectorAll('[data-pick]')) {
+      if (!(node instanceof SVGElement)) continue;
+      const id = node.getAttribute('data-pick') || '';
+      if (id === ref || !id.startsWith(`${ref}/`)) continue;
+      if (node.closest(`[data-group="${CSS.escape(ref)}"]`)) continue;
+      const base = node.getAttribute('data-base-transform');
+      if (base == null) node.setAttribute('data-base-transform', node.getAttribute('transform') || '');
+      const saved = node.getAttribute('data-base-transform') || '';
+      node.setAttribute('transform', `translate(${dx} ${dy}) ${saved}`.trim());
+    }
+  }
+
+  function boxAttrs(node: SVGGraphicsElement): { x: number; y: number; w: number; h: number } {
+    return {
+      x: Number(node.getAttribute('x') || 0),
+      y: Number(node.getAttribute('y') || 0),
+      w: Number(node.getAttribute('width') || 0),
+      h: Number(node.getAttribute('height') || 0)
+    };
+  }
+
+  function groupFrame(ref: string): { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } } | null {
+    const root = sheetEl?.querySelector('svg');
+    if (!(root instanceof SVGSVGElement)) return null;
+    const node = root.querySelector(`[data-field="${CSS.escape(ref)}"]`);
+    if (!(node instanceof SVGGraphicsElement)) return null;
+    const group = boxAttrs(node);
+    const parentRef = ref.replace(/\/items\/\d+\/group$/, '');
+    const parentNode = parentRef !== ref && parentRef.endsWith('/group')
+      ? root.querySelector(`[data-field="${CSS.escape(parentRef)}"]`)
+      : [...root.querySelectorAll('[data-field]')].find(item => /(?:^|\/)pitch(?:\.|\/|$)/.test(item.getAttribute('data-field') || ''));
+    const parent = parentNode instanceof SVGGraphicsElement ? boxAttrs(parentNode) : group;
+    return { group, parent };
+  }
+
+  function sameList(refs: string[]): boolean {
+    if (refs.length < 2) return false;
+    const parent = (item: string) => item.split('/').slice(0, -2).join('/');
+    const key = parent(refs[0]);
+    return refs.every(item => parent(item) === key);
   }
 
   function shift(ref: string, x: number, y: number, stick = true) {
@@ -595,7 +654,8 @@
     const node = aim?.closest('[data-fixed]') && !aim.closest('[data-pick]')
       ? null
       : aim?.closest('[data-pick], [data-ref]');
-    const ref = node?.getAttribute('data-pick') || node?.getAttribute('data-ref') || '';
+    let ref = node?.getAttribute('data-pick') || node?.getAttribute('data-ref') || '';
+    if (event.detail < 2) ref = outerGroup(ref);
     const drawn = aim?.closest('[data-kind="svg"]');
     const grouped = !!ref && marks.includes(ref) && marks.length > 1;
     if (drawn instanceof SVGGraphicsElement && ref && drawn.getAttribute('data-pick') === ref && !grouped) {
@@ -704,7 +764,19 @@
       shapes: [],
       art: ''
     };
-    const block = !rotating && !resizing && marks.includes(ref) && marks.length > 1 ? collectBlock(marks) : null;
+    const host = sheetEl?.querySelector(`[data-kind="group"][data-pick="${CSS.escape(ref)}"]`);
+    if (host instanceof SVGElement && !rotating && !resizing) {
+      drag.mode = 'group';
+      drag.canMove = true;
+      drag.gx = Number(host.getAttribute('data-gx') || 0);
+      drag.gy = Number(host.getAttribute('data-gy') || 0);
+      drag.relative = host.getAttribute('data-rel') === '1';
+      drag.sx = Number(host.getAttribute('data-sx') || 0);
+      drag.sy = Number(host.getAttribute('data-sy') || 0);
+      primary = ref;
+      marks = [ref];
+    }
+    const block = !rotating && !resizing && drag.mode !== 'group' && marks.includes(ref) && marks.length > 1 ? collectBlock(marks) : null;
     if (block && (block.members.length || block.shapes.length)) {
       drag.mode = 'move';
       drag.canMove = true;
@@ -935,7 +1007,7 @@
 
   /** Ligne `pitch` ou `zone` : le dessin porte `data-field`, le rectangle de zone `data-zone`. */
   function fieldRef(ref: string): boolean {
-    return /(?:^|\/)(?:pitch|zone)(?:\/|$)/.test(ref);
+    return /(?:^|\/)(?:pitch|zone|group)(?:\/|\.|$)/.test(ref);
   }
 
   function fieldNodes(root: ParentNode, ref: string): SVGGraphicsElement[] {
@@ -1595,6 +1667,11 @@
       placeSelection();
       return;
     }
+    if (current.mode === 'group') {
+      nudgeGroup(current.ref, world.x - current.worldX, world.y - current.worldY);
+      placeSelection();
+      return;
+    }
     shift(current.ref, world.x, world.y);
     placeSelection();
   }
@@ -1680,6 +1757,14 @@
       return;
     }
     if (!world) return;
+    if (current.mode === 'group') {
+      const dx = world.x - current.worldX;
+      const dy = world.y - current.worldY;
+      const x = (current.gx ?? 0) + (current.relative ? (current.sx ? dx / current.sx : 0) : dx);
+      const y = (current.gy ?? 0) + (current.relative ? (current.sy ? dy / current.sy : 0) : dy);
+      onmove?.(current.ref, x, y);
+      return;
+    }
     const lens = lensEl;
     if (lens) {
       const rect = lens.getBoundingClientRect();
@@ -1796,7 +1881,7 @@
     if (picked) return picked;
     const knots = target.closest('[data-knots]')?.getAttribute('data-knots') || '';
     if (knots) return knots;
-    if (target.closest('#svg-selection') && marks.length === 1) return marks[0];
+    if (target.closest('#svg-selection') && marks.length) return marks.includes(primary) ? primary : marks[0];
     return '';
   }
 
@@ -1864,14 +1949,15 @@
   function openItemMenu(event: MouseEvent) {
     if (!editable) return;
     const target = event.target instanceof Element ? event.target : null;
-    const ref = hitRef(target);
+    let ref = hitRef(target);
+    if (event.detail < 2) ref = outerGroup(ref);
     event.preventDefault();
     if (!ref) {
       itemMenu = null;
       return;
     }
     event.stopPropagation();
-    selectRef(ref);
+    if (!marks.includes(ref) || marks.length < 2) selectRef(ref);
     const node = sheetEl?.querySelector(`[data-kind="svg"][data-pick="${CSS.escape(ref)}"]`);
     const shape = readShape(source || '', ref);
     let add: { x: number; y: number } | null = null;
@@ -1961,7 +2047,27 @@
         onadd: addMenuNode,
         onremove: removeMenuNode,
         ondelete: deleteMenuItem,
-        onclone: cloneMenuItem
+        onclone: cloneMenuItem,
+        canGroup: sameList(marks),
+        canUngroup: marks.length === 1 && marks[0].endsWith('/group'),
+        ungroupTitle: marks.length === 1 && groupBlocksUngroup(source || '', marks[0]) ? 'le groupe parent a déjà un terrain' : '',
+        ongroup: () => {
+          const refs = [...marks];
+          itemMenu = null;
+          ongroup?.(refs);
+        },
+        onungroup: () => {
+          const ref = marks[0] || '';
+          const frame = groupFrame(ref);
+          const children = groupChildRefs(source || '', ref);
+          itemMenu = null;
+          if (!ref || !frame) return;
+          if (children.length) {
+            primary = children[0];
+            marks = children;
+          }
+          onungroup?.(ref, frame);
+        }
       }
     });
     return () => { void unmount(app); };

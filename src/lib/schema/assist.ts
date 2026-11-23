@@ -1,7 +1,7 @@
 import { curvePath } from '$lib/trajectory';
-import { isMap, isSeq, parseDocument } from 'yaml';
+import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import { behaviorOf, frameCall } from './behavior';
-import { genreHits, plainItems } from './items';
+import { genreHits, genreOf, plainItems } from './items';
 import { readSchema } from './layout';
 import { callOf } from './scene';
 import { isSvgTag } from './svgShape';
@@ -40,9 +40,10 @@ export function childFolders(entries: LibraryEntry[], dir: string): string[] {
 function placedPitch(doc: SchemaDoc): { name: string; width: number; length: number } {
   for (const item of plainItems(doc.items)) {
     const call = callOf(item);
-    if (call?.type !== 'pitch') continue;
+    if (!call || genreOf(call.type) !== 'pitch' || call.args.x !== undefined || call.args.y !== undefined) continue;
+    const name = call.type.startsWith('pitch.') ? call.type.slice('pitch.'.length) : '';
     return {
-      name: call.args.name !== undefined ? String(call.args.name) : '',
+      name,
       width: Number(call.args.width) || 0,
       length: Number(call.args.length) || 0
     };
@@ -74,15 +75,21 @@ function ensureList(doc: ReturnType<typeof parseDocument>, key: string) {
 }
 
 /** `unique` : le nouvel appel prend la place du précédent de même type. */
-function placeUnique(doc: ReturnType<typeof parseDocument>, key: string, call: string, item: Record<string, unknown>) {
+function placeUnique(doc: ReturnType<typeof parseDocument>, key: string, call: string, item: unknown) {
   const seq = doc.get(key);
   if (!isSeq(seq)) {
     doc.addIn([key], item);
     return;
   }
   const found: number[] = [];
+  const pitch = genreOf(call) === 'pitch';
   seq.items.forEach((node, index) => {
-    if (isMap(node) && node.has(call)) found.push(index);
+    const key = isScalar(node)
+      ? String(node.value ?? '')
+      : isMap(node) && node.items.length === 1 && isScalar(node.items[0].key)
+        ? String(node.items[0].key.value ?? '')
+        : '';
+    if (key === call || (pitch && genreOf(key) === 'pitch')) found.push(index);
   });
   if (!found.length) {
     doc.addIn([key], item);
@@ -242,8 +249,8 @@ export function insertElement(
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      const item = { [entry.type]: entry.name };
-      if (entry.doc.unique) placeUnique(doc, key, entry.type, item);
+      const item = entry.id;
+      if (entry.doc.unique) placeUnique(doc, key, entry.id, item);
       else doc.addIn([key], item);
     });
   }
@@ -251,9 +258,7 @@ export function insertElement(
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      const wrapped = entry.type === 'zone' || entry.type === 'formation' || entry.type === 'shape';
-      const body = wrapped ? { [entry.type]: { [entry.name]: {} } } : { [entry.name]: {} };
-      doc.addIn([key], body);
+      doc.addIn([key], entry.id);
     });
   }
   const at = dropAt(source, library, view);
@@ -269,21 +274,21 @@ export function insertElement(
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      doc.addIn([key], { [link?.type || entry.type]: body });
+      doc.addIn([key], { [entry.id]: body });
     });
   }
   if (behavior.insert === 'path') {
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      doc.addIn([key], { [entry.name]: { p: { x: at.x, y: at.y }, to: { x: at.x + 3, y: at.y }, ...givenArgs(args) } });
+      doc.addIn([key], { [entry.id]: { p: { x: at.x, y: at.y }, to: { x: at.x + 3, y: at.y }, ...givenArgs(args) } });
     });
   }
   const placed: Record<string, unknown> = { x: at.x, y: at.y, ...givenArgs(args) };
   return rewrite(source, doc => {
     const key = placedKey();
     ensureList(doc, key);
-    doc.addIn([key], { [entry.name]: placed });
+    doc.addIn([key], { [entry.id]: placed });
   });
 }
 

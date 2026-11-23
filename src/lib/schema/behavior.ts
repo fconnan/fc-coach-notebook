@@ -1,4 +1,5 @@
-import { callOf, unwrap } from './items';
+import { callOf, genreOf } from './items';
+import { SchemaLayoutError } from './layout';
 import { isSvgTag } from './svgShape';
 import type { CallArgs, ItemSpec, LibraryEntry, SchemaDoc } from './types';
 
@@ -29,16 +30,13 @@ function insertOf(value: unknown): ElementBehavior['insert'] {
   return value === 'field' || value === 'group' || value === 'number' || value === 'path' || value === 'point' ? value : undefined;
 }
 
-function qualify(kind: string, key: string): string {
-  if (!key) return '';
-  return key.includes('.') ? key : `${kind}.${key}`;
-}
-
-/** L’unique appel sans position : la base, avec ses arguments. */
+/** L’unique appel sans position : la base, avec ses arguments. Une zone, une forme ou une formation est du contenu. */
 export function inheritedCall(doc: { items?: ItemSpec[] } | undefined): { type: string; args: CallArgs } | null {
-  const items = (doc?.items || []).filter(item => !unwrap(item)).filter(item => {
+  const items = (doc?.items || []).filter(item => {
     const call = callOf(item);
-    return Boolean(call && call.type !== 'svg' && !isSvgTag(call.type));
+    if (!call) return false;
+    const kind = genreOf(call.type);
+    return kind !== 'group' && kind !== 'svg' && kind !== 'zone' && kind !== 'shape' && kind !== 'formation';
   });
   if (items.length !== 1) return null;
   const call = callOf(items[0]);
@@ -48,25 +46,19 @@ export function inheritedCall(doc: { items?: ItemSpec[] } | undefined): { type: 
   return call;
 }
 
-/** Élément visé par un appel. `pitch: nom` reste la syntaxe d’un terrain nommé. */
+/** Élément visé par un appel. L’identifiant est celui du fichier. Un nom court est une erreur. */
 export function resolveCall(
   library: Map<string, LibraryEntry>,
-  call: { type: string; args: CallArgs },
-  genre = 'object'
+  call: { type: string; args: CallArgs }
 ): LibraryEntry | undefined {
-  if (call.type === 'pitch') {
-    const name = call.args.name;
-    if (name === undefined || name === '') return undefined;
-    return library.get(qualify('pitch', String(name)));
-  }
+  if (!call.type || call.type === 'group' || call.type === 'svg' || isSvgTag(call.type)) return undefined;
+  if (/^[\w-]+=[\w.-]+$/.test(call.type)) return undefined;
   if (library.has(call.type)) return library.get(call.type);
-  const qualified = qualify(genre, call.type);
-  if (library.has(qualified)) return library.get(qualified);
-  for (const kind of ['pitch', 'zone', 'formation', 'shape', 'object', 'player', 'arrow']) {
-    const id = qualify(kind, call.type);
-    if (library.has(id)) return library.get(id);
-  }
-  return undefined;
+  const dot = call.type.lastIndexOf('.');
+  const leaf = dot > 0 ? call.type.slice(dot + 1) : call.type;
+  const matches = [...library.keys()].filter(id => id === leaf || id.endsWith(`.${leaf}`));
+  const hint = matches.length === 1 ? `, écrire ${matches[0]}` : '';
+  throw new SchemaLayoutError(`nom inconnu : ${call.type}${hint}`);
 }
 
 function linkedEntry(doc: SchemaDoc, library: Map<string, LibraryEntry>): LibraryEntry | undefined {
@@ -100,17 +92,26 @@ export function frameCall(
   library: Map<string, LibraryEntry>
 ): { id: string; type: string; args: CallArgs; ref: string } | null {
   if (!doc) return null;
-  const items = doc.items || [];
-  for (let index = 0; index < items.length; index += 1) {
-    if (unwrap(items[index])) continue;
-    const call = callOf(items[index]);
-    if (!call || call.type === 'svg' || isSvgTag(call.type)) continue;
-    const entry = resolveCall(library, call);
+  const found = frameCalls(doc.items, library);
+  return found[0] ?? null;
+}
+
+/** Terrains du groupe, sans position. Un second est une erreur. */
+export function frameCalls(
+  items: unknown[] | undefined,
+  library: Map<string, LibraryEntry>
+): { id: string; type: string; args: CallArgs; ref: string; index: number }[] {
+  const found: { id: string; type: string; args: CallArgs; ref: string; index: number }[] = [];
+  const list = items || [];
+  for (let index = 0; index < list.length; index += 1) {
+    const call = callOf(list[index]);
+    if (!call || genreOf(call.type) !== 'pitch' || !library.has(call.type)) continue;
+    const entry = library.get(call.type);
     if (!entry || !behaviorOf(entry.doc, library).frame) continue;
     if (call.args.x !== undefined || call.args.y !== undefined) continue;
-    return { id: entry.id, type: call.type, args: call.args, ref: `items/${index}/${call.type}` };
+    found.push({ id: entry.id, type: call.type, args: call.args, ref: `items/${index}/${call.type}`, index });
   }
-  return null;
+  return found;
 }
 
 /** Enfant positionné dont la cible a `frame` et porte cet identifiant. */
@@ -121,9 +122,8 @@ export function frameSeat(
 ): CallArgs | null {
   if (!doc || !targetId) return null;
   for (const item of doc.items || []) {
-    const wrapped = unwrap(item);
-    const call = callOf(wrapped ? wrapped.item : item);
-    if (!call || (call.args.x === undefined && call.args.y === undefined)) continue;
+    const call = callOf(item);
+    if (!call || genreOf(call.type) === 'group' || (call.args.x === undefined && call.args.y === undefined)) continue;
     const entry = resolveCall(library, call);
     if (!entry || entry.id !== targetId || !behaviorOf(entry.doc, library).frame) continue;
     return call.args;

@@ -1,7 +1,7 @@
-import { isMap, isScalar, isSeq, parseDocument, type Document, type YAMLMap, type YAMLSeq } from 'yaml';
+import { isMap, isScalar, isSeq, parseDocument, YAMLMap, YAMLSeq, type Document } from 'yaml';
 import { mapPath } from './svgGeometry';
-import { isWrapperKey } from './items';
 import { isSvgTag, svgAttrsFromYaml, yamlAttrsFromSvg } from './svgShape';
+import { formatSchema } from './format';
 
 function pathOf(ref: string): (string | number)[] {
   return ref.split('/').map(part => (/^\d+$/.test(part) ? Number(part) : part));
@@ -23,9 +23,6 @@ function nodeAt(doc: Document, ref: string) {
 }
 
 function listAddress(path: (string | number)[]): { seq: (string | number)[]; index: number } | null {
-  if (path.length >= 4 && typeof path.at(-3) === 'number' && isWrapperKey(String(path.at(-2)))) {
-    return { seq: path.slice(0, -3), index: path.at(-3) as number };
-  }
   if (path.length >= 2 && typeof path.at(-2) === 'number') {
     return { seq: path.slice(0, -2), index: path.at(-2) as number };
   }
@@ -154,7 +151,13 @@ export function relocate(
   const edits: Edit[] = [];
   const missing: { ref: string; x: number; y: number }[] = [];
   for (const move of moves) {
-    const node = argsOf(nodeAt(doc, move.ref));
+    const raw = nodeAt(doc, move.ref);
+    if (isScalar(raw) && typeof raw.value === 'string') {
+      const span = scalarRange(raw);
+      if (span) edits.push({ start: span[0], end: span[1], text: `${raw.value}: { x: ${round(move.x)}, y: ${round(move.y)} }` });
+      continue;
+    }
+    const node = argsOf(raw);
     const found = pointEdits(node, move.x, move.y, false);
     if (found) edits.push(...found);
     else if (isMap(node) && !node.has('p') && !node.has('pos') && !node.has('at') && !node.has('to')) missing.push(move);
@@ -652,8 +655,6 @@ function withDash(source: string, start: number): number {
   return at;
 }
 
-const NESTED = ['items', 'shape', 'formation', 'zone'];
-
 /** Référence de l’élément sous le curseur. */
 export function itemAt(source: string, offset: number): string {
   const doc = parseDocument(source);
@@ -663,39 +664,20 @@ export function itemAt(source: string, offset: number): string {
     const span = nodeSpan(node);
     if (span) spans.push({ ref, start: withDash(source, span[0]), end: span[1] });
   };
-  const walkPlain = (items: unknown, path: string, genre: string) => {
-    if (!isSeq(items)) return;
-    items.items.forEach((item, index) => {
-      if (!isMap(item) || item.items.length !== 1 || !isScalar(item.items[0]?.key)) return;
-      const type = String(item.items[0].key.value ?? '');
-      if (!type) return;
-      const ref = `${path}${genre}/${index}/${type}`;
-      add(item, ref);
-      walkCall(item.items[0]?.value, ref);
-    });
-  };
-  const walkCall = (value: unknown, ref: string) => {
-    if (!isMap(value)) return;
-    for (const nested of NESTED) walkPlain(value.get(nested, true), `${ref}/`, nested);
-  };
   const walkItems = (items: unknown, path: string) => {
     if (!isSeq(items)) return;
     items.items.forEach((item, index) => {
+      if (isScalar(item) && typeof item.value === 'string' && item.value.trim()) {
+        add(item, `${path}items/${index}/${item.value.trim()}`);
+        return;
+      }
       if (!isMap(item) || item.items.length !== 1 || !isScalar(item.items[0]?.key)) return;
       const type = String(item.items[0].key.value ?? '');
       if (!type) return;
       const value = item.items[0]?.value;
-      if (isWrapperKey(type) && isMap(value) && value.items.length === 1 && isScalar(value.items[0]?.key)) {
-        const inner = String(value.items[0].key.value ?? '');
-        if (!inner) return;
-        const ref = `${path}items/${index}/${type}/${inner}`;
-        add(item, ref);
-        walkCall(value.items[0]?.value, ref);
-        return;
-      }
       const ref = `${path}items/${index}/${type}`;
       add(item, ref);
-      walkCall(value, ref);
+      if (type === 'group' && isMap(value)) walkItems(value.get('items', true), `${ref}/`);
     });
   };
   walkItems(doc.contents.get('items', true), '');
@@ -730,4 +712,156 @@ export function itemAt(source: string, offset: number): string {
     }
   }
   return best;
+}
+
+export interface GroupFrame {
+  /** Rectangle du groupe, dans le repère du document. */
+  group: { x: number; y: number; w: number; h: number };
+  /** Rectangle du groupe parent. Les parts d’une zone s’y recalculent. */
+  parent: { x: number; y: number; w: number; h: number };
+}
+
+function roundNum(value: number): number {
+  const n = Math.round(value * 1000) / 1000;
+  return Object.is(n, -0) ? 0 : n;
+}
+
+function barePitch(node: unknown): boolean {
+  if (isScalar(node) && typeof node.value === 'string') return node.value.startsWith('pitch.');
+  if (!isMap(node) || node.items.length !== 1 || !isScalar(node.items[0]?.key)) return false;
+  const type = String(node.items[0].key.value ?? '');
+  if (!type.startsWith('pitch.')) return false;
+  const value = node.items[0].value;
+  if (!isMap(value)) return true;
+  return !value.has('x') && !value.has('y');
+}
+
+function retargetZone(args: YAMLMap, frame: GroupFrame) {
+  const x = readNum(args.get('x', true)) ?? 0;
+  const y = readNum(args.get('y', true)) ?? 0;
+  const w = readNum(args.get('w', true)) ?? 1;
+  const h = readNum(args.get('h', true)) ?? 1;
+  const worldX = frame.group.x + x * frame.group.w;
+  const worldY = frame.group.y + y * frame.group.h;
+  const width = frame.parent.w || 1;
+  const height = frame.parent.h || 1;
+  args.set('x', roundNum((worldX - frame.parent.x) / width));
+  args.set('y', roundNum((worldY - frame.parent.y) / height));
+  args.set('w', roundNum(w * frame.group.w / width));
+  args.set('h', roundNum(h * frame.group.h / height));
+  args.set('unit', 'relative');
+}
+
+function offsetChild(node: unknown, gx: number, gy: number, frame: GroupFrame): unknown {
+  if (isScalar(node) && typeof node.value === 'string') {
+    if (!gx && !gy) return node;
+    const args = new YAMLMap();
+    args.set('x', roundNum(gx));
+    args.set('y', roundNum(gy));
+    const item = new YAMLMap();
+    item.set(node.value, args);
+    return item;
+  }
+  if (!isMap(node) || node.items.length !== 1 || !isScalar(node.items[0]?.key)) return node;
+  const type = String(node.items[0].key.value ?? '');
+  if (!isMap(node.items[0].value)) node.items[0].value = new YAMLMap();
+  const args = node.items[0].value as YAMLMap;
+  if (type.startsWith('zone.') && !args.has('r')) {
+    retargetZone(args, frame);
+    return node;
+  }
+  args.set('x', roundNum((readNum(args.get('x', true)) ?? 0) + gx));
+  args.set('y', roundNum((readNum(args.get('y', true)) ?? 0) + gy));
+  return node;
+}
+
+/** Le groupe et son parent ont déjà chacun un terrain. */
+export function groupBlocksUngroup(source: string, ref: string): boolean {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return false;
+  const address = listAddress(pathOf(ref));
+  if (!address) return false;
+  const seq = doc.getIn(address.seq, true);
+  if (!isSeq(seq)) return false;
+  const item = seq.items[address.index];
+  if (!isMap(item)) return false;
+  const body = item.get('group');
+  if (!isMap(body) || !isSeq(body.get('items'))) return false;
+  const inside = (body.get('items') as YAMLSeq).items.some(barePitch);
+  const outside = seq.items.some((node, index) => index !== address.index && barePitch(node));
+  return inside && outside;
+}
+
+function callName(node: unknown): string {
+  if (isScalar(node) && typeof node.value === 'string') return node.value.trim();
+  if (isMap(node) && node.items.length === 1 && isScalar(node.items[0]?.key)) return String(node.items[0].key.value ?? '');
+  return '';
+}
+
+/** Chemins des enfants une fois le groupe défait, dans l’ordre. */
+export function groupChildRefs(source: string, ref: string): string[] {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return [];
+  const address = listAddress(pathOf(ref));
+  if (!address) return [];
+  const seq = doc.getIn(address.seq, true);
+  if (!isSeq(seq) || !isMap(seq.items[address.index])) return [];
+  const body = seq.items[address.index].get('group');
+  if (!isMap(body) || !isSeq(body.get('items'))) return [];
+  return (body.get('items') as YAMLSeq).items.map((child, index) => {
+    const name = callName(child);
+    return name ? [...address.seq, address.index + index, name].join('/') : '';
+  }).filter(Boolean);
+}
+
+/** Plusieurs items de la même liste deviennent un groupe, à la place du premier. */
+export function groupItems(source: string, refs: string[]): { source: string; ref: string } | null {
+  const doc = parseDocument(source);
+  if (doc.errors.length || refs.length < 2) return null;
+  const addresses = refs.map(ref => listAddress(pathOf(ref)));
+  if (addresses.some(item => !item)) return null;
+  const key = addresses[0]!.seq.join('/');
+  if (addresses.some(item => item!.seq.join('/') !== key)) return null;
+  const seq = doc.getIn(addresses[0]!.seq, true);
+  if (!isSeq(seq)) return null;
+  const indexes = [...new Set(addresses.map(item => item!.index))].sort((a, b) => a - b);
+  const nodes = indexes.map(index => seq.items[index]).filter(node => node !== undefined);
+  if (nodes.length < 2) return null;
+  for (let i = indexes.length - 1; i >= 0; i -= 1) seq.items.splice(indexes[i], 1);
+  const body = new YAMLMap();
+  body.set('x', 0);
+  body.set('y', 0);
+  const inner = new YAMLSeq();
+  for (const node of nodes) inner.add(node);
+  body.set('items', inner);
+  const item = new YAMLMap();
+  item.set('group', body);
+  seq.items.splice(indexes[0], 0, item);
+  let text = doc.toString({ collectionStyle: 'any', lineWidth: 0 });
+  if (!text.endsWith('\n')) text += '\n';
+  return { source: formatSchema(text), ref: [...addresses[0]!.seq, indexes[0], 'group'].join('/') };
+}
+
+/** Les enfants reprennent la place du groupe. Le dessin ne bouge pas. */
+export function ungroupItems(source: string, ref: string, frame: GroupFrame): string | null {
+  if (groupBlocksUngroup(source, ref)) return null;
+  const doc = parseDocument(source);
+  if (doc.errors.length) return null;
+  const address = listAddress(pathOf(ref));
+  if (!address) return null;
+  const seq = doc.getIn(address.seq, true);
+  if (!isSeq(seq)) return null;
+  const item = seq.items[address.index];
+  if (!isMap(item)) return null;
+  const body = item.get('group');
+  if (!isMap(body)) return null;
+  const children = body.get('items');
+  if (!isSeq(children)) return null;
+  const gx = readNum(body.get('x', true)) ?? 0;
+  const gy = readNum(body.get('y', true)) ?? 0;
+  const lifted = children.items.map(child => offsetChild(child, gx, gy, frame));
+  seq.items.splice(address.index, 1, ...lifted);
+  let text = doc.toString({ collectionStyle: 'any', lineWidth: 0 });
+  if (!text.endsWith('\n')) text += '\n';
+  return formatSchema(text);
 }

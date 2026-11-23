@@ -25,9 +25,9 @@ const library = new Map<string, LibraryEntry>([
     length: 52.5,
     origin: { x: 34, y: 0 },
     define: { surface: { x: -20.16, w: 40.32, h: 16.5 } },
-    items: [{ svg: { path: 'half-defense.svg' } }, { goal: { x: 0, y: 0 } }]
+    items: [{ svg: { path: 'half-defense.svg' } }, { 'object.goal': { x: 0, y: 0 } }]
   }, [{ when: {}, markup: '<rect/>', viewBox: '-36 -54.5 72 56.5' }]),
-  entry('pitch.half-attack', { items: [{ pitch: { name: 'half-defense', mirror: true } }] }),
+  entry('pitch.half-attack', { items: [{ 'pitch.half-defense': { mirror: true } }] }),
   entry('pitch.full', {
     frame: true,
     box: 'full',
@@ -37,8 +37,8 @@ const library = new Map<string, LibraryEntry>([
     length: 105,
     origin: { x: 34, y: 52.5 },
     items: [
-      { zone: { 'half-defense': { x: 0, y: -52.5 } } },
-      { zone: { 'half-attack': { x: 0, y: 52.5 } } }
+      { 'pitch.half-defense': { x: 0, y: -52.5 } },
+      { 'pitch.half-attack': { x: 0, y: 52.5 } }
     ]
   }),
   entry('object.goal', {}, [{ when: {}, markup: '<rect/>', viewBox: '-3.66 0 7.32 2' }]),
@@ -49,7 +49,7 @@ const library = new Map<string, LibraryEntry>([
     fill: 'parent',
     insert: 'group',
     'inherit-origin': true,
-    items: [{ pitch: 'half-defense' }, { player: { name: 1, x: 0, y: 0.05 } }]
+    items: ['pitch.half-defense', { player: { name: 1, x: 0, y: 0.05 } }]
   })
 ].map(item => [item.id, item]));
 
@@ -63,7 +63,7 @@ const attack = buildScene(library.get('pitch.half-attack')!.doc, library, 0, 0);
 assert.deepEqual(attack.marks.map(mark => [mark.x, mark.y, mark.angle]), [[0, 0, 180]]);
 assert.equal(attack.pitchX, 34);
 assert.equal(attack.pitchY, 52.5);
-assert.match(attack.drawing, /viewBox="-34 -52\.5 68 52\.5"[^>]*><g transform="translate\(0 -52\.5\) scale\(1 -1\)">/);
+assert.match(attack.drawing, /viewBox="-34 -52\.5 68 52\.5"[^>]*><g transform="translate\(0 0\) scale\(1 -1\)"><g transform="translate\(0 -52\.5\) scale\(1 -1\)">/);
 
 const full = goals(library.get('pitch.full')!.doc);
 assert.deepEqual(full, [{ x: 0, y: -52.5, angle: 0 }, { x: 0, y: 52.5, angle: 180 }]);
@@ -73,10 +73,10 @@ const match = buildScene({
   type: 'sample',
   'inherit-origin': true,
   items: [
-    { pitch: 'full' },
-    { zone: { box: { r: 'pitch.half-attack.surface' } } },
-    { formation: { keeper: { team: 'blue', pitch: 'half-defense' } } },
-    { formation: { keeper: { team: 'red', pitch: 'half-attack' } } }
+    'pitch.full',
+    { 'zone.box': { r: 'pitch.half-attack.surface' } },
+    { 'formation.keeper': { team: 'blue', pitch: 'pitch.half-defense' } },
+    { 'formation.keeper': { team: 'red', pitch: 'pitch.half-attack' } }
   ]
 } as SchemaDoc, library, 0, 0);
 const [blue, red] = match.players;
@@ -94,7 +94,7 @@ near(keeper.x, 0, 'formation x');
 near(keeper.y, 2.625, 'formation y');
 
 const exercise = buildScene({
-  items: [{ pitch: 'full' }, { player: { name: 8, team: 'blue', x: 34, y: 8 } }]
+  items: ['pitch.full', { player: { name: 8, team: 'blue', x: 34, y: 8 } }]
 } as SchemaDoc, library, 0, 0);
 const placed = exercise.players[0];
 near(placed.x, 34, 'exercice x');

@@ -5,7 +5,6 @@ import { declaredParams, paramChoices } from './parameters';
 import { svgGeom, svgPaint, svgTags } from './svgShape';
 import type { LibraryEntry, SchemaDoc } from './types';
 
-const GENRES = ['object', 'shape', 'formation', 'zone'] as const;
 const TEST_BODY: JSONSchema = {
   type: 'array',
   description: 'Corps du test. Ces items sont posés quand le paramètre a cette valeur.',
@@ -30,75 +29,38 @@ export function schemaDocument(entries: KnownEntry[]): JSONSchema {
   const library = asLibrary(entries);
   const doc = structuredClone(source) as JSONSchema;
   const definitions = doc.definitions;
-  for (const genre of GENRES) {
-    const names = shortNames(entries, genre);
-    const properties: Record<string, JSONSchema> = {};
-    for (const name of names) properties[name] = callSchema(`${genre}.${name}`, library);
-    for (const tag of svgTags()) properties[tag] = svgSchema(tag);
-    properties.svg = svgFileSchema();
-    if (genre === 'object') {
-      const known = new Map(library.map(entry => [entry.id, entry]));
-      for (const entry of library) {
-        const actor = behaviorOf(entry.doc, known).actor;
-        if (actor === 'player') properties.player = callSchema(entry.id, library);
-        if (actor === 'arrow') {
-          const dot = entry.id.lastIndexOf('.');
-          properties[dot > 0 ? entry.id.slice(dot + 1) : entry.id] = callSchema(entry.id, library);
-        }
-      }
+  const properties: Record<string, JSONSchema> = {};
+  for (const entry of library) properties[entry.id] = callSchema(entry.id, library);
+  for (const tag of svgTags()) properties[tag] = svgSchema(tag);
+  properties.svg = svgFileSchema();
+  properties.group = {
+    type: 'object',
+    description: 'Groupe. x et y décalent le contenu. Le rectangle vient du terrain, sinon de l’emprise.',
+    properties: {
+      x: { type: 'number', description: 'Décalage, dans l’unité de la liste parente.' },
+      y: { type: 'number', description: 'Décalage, dans l’unité de la liste parente.' },
+      unit: { enum: ['meters', 'relative'], description: 'Unité des enfants.' },
+      items: { type: 'array', items: { $ref: '#/definitions/item' } }
     }
-    if (definitions) {
-      definitions[`${genre}Item`] = {
-        type: 'object',
-        minProperties: 1,
-        maxProperties: 1,
-        description: 'La clé est le dernier segment du nom de fichier. ball pour object.ball.yaml.',
-        properties,
-        patternProperties: { '^[\\w-]+=[\\w.-]+$': TEST_BODY },
-        additionalProperties: { $ref: '#/definitions/call' }
-      };
-    }
-  }
-  const known = new Map(library.map(entry => [entry.id, entry]));
-  const pitches = [...new Set(library.filter(entry => behaviorOf(entry.doc, known).insert === 'field').flatMap(entry => {
-    const short = entry.id.startsWith('pitch.') ? entry.id.slice('pitch.'.length) : entry.id;
-    return [short, entry.id];
-  }))].sort((a, b) => a.localeCompare(b, 'fr'));
-  const objectItem = definitions?.objectItem;
-  if (objectItem && typeof objectItem === 'object' && !Array.isArray(objectItem)) {
-    objectItem.properties = objectItem.properties || {};
-    objectItem.properties.zone = { $ref: '#/definitions/zoneItem', description: 'Zone enveloppée. Une seule clé, le type.' };
-    objectItem.properties.formation = { $ref: '#/definitions/formationItem', description: 'Formation enveloppée. Une seule clé, le type.' };
-    objectItem.properties.shape = { $ref: '#/definitions/shapeItem', description: 'Forme enveloppée. Une seule clé, le type.' };
-  }
-  if (objectItem && typeof objectItem === 'object' && !Array.isArray(objectItem) && objectItem.properties && pitches.length) {
-    objectItem.properties.pitch = {
-      description: 'Terrain posé. Un nom court, ou des arguments dont name.',
+  };
+  const ids = library.map(entry => entry.id).sort((a, b) => a.localeCompare(b, 'fr'));
+  if (definitions) {
+    definitions.item = {
+      description: 'Un appel. La clé est l’identifiant de l’élément, le nom de son fichier.',
       oneOf: [
-        { type: 'string', enum: pitches },
+        { type: 'string', enum: ids, description: 'Appel sans paramètre.' },
         {
           type: 'object',
-          properties: {
-            name: { type: 'string', enum: pitches, description: 'Nom du terrain.' },
-            width: { type: 'number', description: 'Largeur, en mètres.' },
-            length: { type: 'number', description: 'Longueur, en mètres.' },
-            margin: { type: 'number', description: 'Marge, en mètres.' },
-            mirror: { type: 'boolean', description: 'Miroir : les deux extrémités s’échangent.' },
-            rotate: { type: 'number', enum: [180], description: 'Demi-tour autour du centre.' }
-          }
+          minProperties: 1,
+          maxProperties: 1,
+          properties,
+          patternProperties: { '^[\\w-]+=[\\w.-]+$': TEST_BODY },
+          additionalProperties: false
         }
       ]
     };
   }
   return doc;
-}
-
-function shortNames(entries: Pick<LibraryEntry, 'id' | 'type'>[], genre: string): string[] {
-  const names = entries
-    .filter(entry => entry.type === genre || entry.id.startsWith(`${genre}.`))
-    .map(entry => entry.id.startsWith(`${genre}.`) ? entry.id.slice(genre.length + 1) : entry.id)
-    .filter(name => name && !name.includes('.'));
-  return [...new Set(names)].sort((a, b) => a.localeCompare(b, 'fr'));
 }
 
 function svgFileSchema(): JSONSchema {
@@ -200,11 +162,7 @@ function callSchema(id: string, library: LibraryEntry[]): JSONSchema {
           mirror: { type: 'boolean', description: 'Miroir : les deux extrémités s’échangent.' },
           rotate: { type: 'number', enum: [180], description: 'Demi-tour autour du centre.' },
           fill: { type: 'string', description: 'Couleur du lavis.' },
-          alpha: { type: 'number', description: 'Transparence du lavis, de 0 à 1.' },
-          items: { type: 'array', items: { $ref: '#/definitions/objectItem' } },
-          shape: { type: 'array', items: { $ref: '#/definitions/shapeItem' } },
-          formation: { type: 'array', items: { $ref: '#/definitions/formationItem' } },
-          zone: { type: 'array', items: { $ref: '#/definitions/zoneItem' } }
+          alpha: { type: 'number', description: 'Transparence du lavis, de 0 à 1.' }
         }
       }
     ]

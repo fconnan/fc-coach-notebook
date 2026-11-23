@@ -1,6 +1,5 @@
 import { isMap, isScalar, isSeq, Pair, parseDocument, Scalar, visit, YAMLMap, YAMLSeq } from 'yaml';
 import { CATEGORIES } from './layout';
-import { isWrapperKey } from './items';
 
 /** Petits objets géométriques : toujours sur une ligne. */
 const INLINE_MAPS = new Set(['rect', 'pos', 'at', 'box', 'run', 'dribble', 'pass', 'ball', 'margin', 'padding', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path', 'svg', 'defaults']);
@@ -39,31 +38,29 @@ export function formatSchema(source: string): string {
   return next;
 }
 
-/** La clé d’un appel pointé devient son dernier segment : `arrow.run` → `run`. L’enveloppe `zone` reste. */
+/** Un appel sans paramètre s’écrit seul : `- pitch.half-attack`. */
 function canonKeys(node: YAMLMap, path: readonly unknown[]): boolean {
-  let changed = false;
   const parent = path[path.length - 1];
-  if (parent instanceof YAMLSeq && node.items.length === 1) {
-    const name = label(node.items[0]);
-    if (isWrapperKey(name)) {
-      const value = node.items[0].value;
-      if (value instanceof YAMLMap && value.items.length === 1) {
-        const inner = label(value.items[0]);
-        const dot = inner.lastIndexOf('.');
-        if (dot > 0) changed = setKey(value.items[0], inner.slice(dot + 1)) || changed;
-      }
-    } else {
-      const dot = name.lastIndexOf('.');
-      if (dot > 0) changed = setKey(node.items[0], name.slice(dot + 1)) || changed;
-    }
-  }
-  return changed;
+  if (!(parent instanceof YAMLSeq) || node.items.length !== 1) return false;
+  const pair = node.items[0];
+  const value = pair.value;
+  const empty = value == null || (value instanceof YAMLMap && value.items.length === 0);
+  if (!empty) return false;
+  const name = label(pair);
+  if (!name || name.includes('=')) return false;
+  const index = parent.items.indexOf(node);
+  if (index < 0) return false;
+  parent.items[index] = new Scalar(name);
+  return true;
 }
 
 function orderKeys(node: YAMLMap): boolean {
   const rank = (pair: Pair) => {
-    const index = (CATEGORIES as readonly string[]).indexOf(label(pair));
-    return index < 0 ? CATEGORIES.length : index;
+    const key = label(pair);
+    if (key === 'version') return 0;
+    if (key === 'name') return 1;
+    const index = (CATEGORIES as readonly string[]).indexOf(key);
+    return index < 0 ? CATEGORIES.length + 2 : index + 1;
   };
   const items = [...node.items];
   const sorted = items.slice().sort((a, b) => rank(a) - rank(b));

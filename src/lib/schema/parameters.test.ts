@@ -104,7 +104,7 @@ const formed = buildScene({
   type: 'sample',
   width: 20,
   length: 20,
-  items: [{ block: { team: 'red', x: 0, y: 0 } }]
+  items: [{ 'formation.block': { team: 'red', x: 0, y: 0 } }]
 } as SchemaDoc, names, 0, 0);
 const one = formed.players.find(item => item.id.endsWith(':1'));
 const two = formed.players.find(item => item.id.endsWith(':2'));
@@ -174,12 +174,12 @@ const cross = elementScene({
   id: 'sample.temp',
   type: 'sample',
   defaults: [{ pitch: { shape: 'cross' } }],
-  items: [{ pitch: 'rect' }]
+  items: ['pitch.rect']
 } as SchemaDoc, loaded);
 const plain = elementScene({
   id: 'sample.temp',
   type: 'sample',
-  items: [{ pitch: 'rect' }]
+  items: ['pitch.rect']
 } as SchemaDoc, loaded);
 assert.match(cross, /<line x1="10"/);
 assert.equal(plain.includes('<line x1="10"'), false);

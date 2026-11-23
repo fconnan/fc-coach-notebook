@@ -3,7 +3,7 @@ import { parse } from 'yaml';
 import { curvePath } from '../trajectory';
 import { pathAnchors, pathKind, setPathKind } from '../editor/pathEdit';
 import { insertShape } from './assist';
-import { paintShape, readShape, removeItem, removeItems, retagShape, shapeColor, writeShape } from './edit';
+import { groupBlocksUngroup, groupChildRefs, groupItems, itemAt, movePoint, paintShape, readShape, removeItem, removeItems, retagShape, shapeColor, ungroupItems, writeShape } from './edit';
 import { formatSchema } from './format';
 import { fitShape, moveShapeKnot, rotateShape, shapeKnots, translateShape } from '../editor/shapeModel';
 
@@ -86,10 +86,9 @@ assert.match(formatted, /^items:/m);
 assert.match(formatted, /- ball: \{ x: 0\.318, y: 0\.24 \}/);
 assert.match(formatted, /- player: \{ name: 1, team: blue/);
 assert.match(formatted, /- rect: \{/);
-assert.match(formatted, /- run: \{ p: \{ x: 1, y: 2 \}, to: \{ x: 4, y: 2 \} \}/);
+assert.match(formatted, /- arrow\.run: \{ p: \{ x: 1, y: 2 \}, to: \{ x: 4, y: 2 \} \}/);
 assert.match(formatted, /- player: \{ name: 8, team: blue, p: \{ x: 3, y: 13\.2 \} \}/);
 assert.equal(formatted.includes('object:'), false);
-assert.equal(formatted.includes('arrow.run'), false);
 assert.equal(formatSchema(formatted), formatted);
 
 const curved = insertShape(source, 'path', [], { x: 0, y: 0 });
@@ -159,5 +158,51 @@ const caption = 'version: fccn-schema:1\nitems:\n  - text: { x: 1, y: 2, value: 
 const keptText = retagShape(caption, 'items/0/text', 'text', { x: '3', y: '2', fill: '#ffffff' });
 assert.equal((parse(keptText.source) as { items: { text: { value: string; x: number } }[] }).items[0].text.value, 'longueur double');
 assert.equal((parse(keptText.source) as { items: { text: { x: number } }[] }).items[0].text.x, 3);
+
+const pair = 'version: fccn-schema:1\nitems:\n  - player: { name: 2, x: 1, y: 2 }\n  - player: { name: 3, x: 4, y: 5 }\n  - object.cone: { x: 9, y: 9 }\n';
+const grouped = groupItems(pair, ['items/0/player', 'items/1/player']);
+assert.ok(grouped);
+assert.equal(grouped.ref, 'items/0/group');
+assert.deepEqual(groupChildRefs(grouped.source, grouped.ref), ['items/0/player', 'items/1/player']);
+assert.match(grouped.source, /object\.cone: \{ x: 9, y: 9 \}/);
+const same = ungroupItems(grouped.source, grouped.ref, {
+  group: { x: 0, y: 0, w: 10, h: 10 },
+  parent: { x: 0, y: 0, w: 10, h: 10 }
+});
+assert.ok(same);
+const opened = parse(same) as { items: Array<{ player?: { x: number; y: number }; 'object.cone'?: { x: number } }> };
+assert.equal(opened.items[0].player?.x, 1);
+assert.equal(opened.items[0].player?.y, 2);
+assert.equal(opened.items[1].player?.x, 4);
+assert.equal(opened.items[2]['object.cone']?.x, 9);
+
+const boxed = 'version: fccn-schema:1\nitems:\n  - group:\n      x: 3\n      y: 4\n      items:\n        - player: { name: 2, x: 1, y: 2 }\n        - zone.rect: { title: duo }\n';
+const cursor = boxed.indexOf('name: 2');
+assert.equal(itemAt(boxed, cursor), 'items/0/group/items/0/player');
+const lifted = ungroupItems(boxed, 'items/0/group', {
+  group: { x: 10, y: 20, w: 40, h: 10 },
+  parent: { x: 0, y: 0, w: 80, h: 40 }
+});
+assert.ok(lifted);
+const flat = parse(lifted) as { items: [{ player: { x: number; y: number } }, { 'zone.rect': { x: number; y: number; w: number; h: number } }] };
+assert.equal(flat.items[0].player.x, 4);
+assert.equal(flat.items[0].player.y, 6);
+assert.equal(flat.items[1]['zone.rect'].x, 0.125);
+assert.equal(flat.items[1]['zone.rect'].y, 0.5);
+assert.equal(flat.items[1]['zone.rect'].w, 0.5);
+assert.equal(flat.items[1]['zone.rect'].h, 0.25);
+
+const doubled = 'version: fccn-schema:1\nitems:\n  - pitch.full\n  - group:\n      items:\n        - pitch.half-attack\n';
+assert.equal(groupBlocksUngroup(doubled, 'items/1/group'), true);
+assert.equal(ungroupItems(doubled, 'items/1/group', {
+  group: { x: 0, y: 0, w: 1, h: 1 },
+  parent: { x: 0, y: 0, w: 1, h: 1 }
+}), null);
+
+const bare = 'version: fccn-schema:1\nitems:\n  - group:\n      x: 2\n      y: 3\n      items:\n        - pitch.half-attack\n';
+const shiftedGroup = movePoint(bare, 'items/0/group', 8, 9);
+assert.match(shiftedGroup, /x: 8/);
+assert.match(shiftedGroup, /y: 9/);
+assert.match(shiftedGroup, /pitch\.half-attack\n/);
 
 console.log('draw ok');

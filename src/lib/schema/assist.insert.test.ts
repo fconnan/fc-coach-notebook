@@ -15,25 +15,25 @@ const ball: LibraryEntry = {
 };
 
 const next = insertElement(source, ball, []);
-const doc = parse(next) as { items: Array<{ ball: { x: number; y: number } }> };
+const doc = parse(next) as { items: Array<{ 'object.ball': { x: number; y: number } }> };
 assert.equal(doc.items.length, 1);
-assert.equal(typeof doc.items[0].ball.x, 'number');
-assert.equal(typeof doc.items[0].ball.y, 'number');
-assert.match(next, /^items:\n  - ball: /m);
+assert.equal(typeof doc.items[0]['object.ball'].x, 'number');
+assert.equal(typeof doc.items[0]['object.ball'].y, 'number');
+assert.match(next, /^items:\n  - object\.ball: /m);
 
 const again = insertElement(next, ball, []);
 const both = parse(again) as { items: unknown[] };
 assert.equal(both.items.length, 2);
 
-const placed = parse(next) as { pitch?: string; items: Array<{ ball: { x: number; y: number } }> };
+const placed = parse(next) as { pitch?: string; items: Array<{ 'object.ball': { x: number; y: number } }> };
 assert.equal(placed.pitch, undefined);
-assert.equal(placed.items[0].ball.y, 0);
+assert.equal(placed.items[0]['object.ball'].y, 0);
 
 const seen = parse(insertElement(source, ball, [], { x: -2, y: 2 })) as {
-  items: Array<{ ball: { x: number; y: number } }>;
+  items: Array<{ 'object.ball': { x: number; y: number } }>;
 };
-assert.equal(seen.items[0].ball.x, -2);
-assert.equal(seen.items[0].ball.y, 2);
+assert.equal(seen.items[0]['object.ball'].x, -2);
+assert.equal(seen.items[0]['object.ball'].y, 2);
 
 const pitch: LibraryEntry = {
   id: 'pitch.rect',
@@ -44,23 +44,23 @@ const pitch: LibraryEntry = {
   doc: { frame: true, box: 'full', insert: 'field', width: 20, length: 20 },
   svgs: []
 };
-const onRect = parse(insertElement('version: fccn-schema:1\nitems:\n  - pitch: rect\n', ball, [pitch])) as {
-  items: Array<{ pitch?: string; ball?: { x: number; y: number } }>;
+const onRect = parse(insertElement('version: fccn-schema:1\nitems:\n  - pitch.rect\n', ball, [pitch])) as {
+  items: Array<string | { 'object.ball'?: { x: number; y: number } }>;
 };
-assert.equal(onRect.items[0].pitch, 'rect');
-assert.equal(onRect.items[1].ball?.x, 8.5);
-assert.equal(onRect.items[1].ball?.y, 10);
+assert.equal(onRect.items[0], 'pitch.rect');
+assert.equal((onRect.items[1] as { 'object.ball': { x: number; y: number } })['object.ball'].x, 8.5);
+assert.equal((onRect.items[1] as { 'object.ball': { x: number; y: number } })['object.ball'].y, 10);
 
-const field = parse(insertElement(source, pitch, [])) as { pitch?: string; items: Array<{ pitch: string }> };
+const field = parse(insertElement(source, pitch, [])) as { pitch?: string; items: string[] };
 assert.equal(field.pitch, undefined);
-assert.equal(field.items[0].pitch, 'rect');
+assert.equal(field.items[0], 'pitch.rect');
 
 const sole: LibraryEntry = { ...pitch, name: 'full', doc: { unique: true, insert: 'field' } };
-const swapped = parse(insertElement('version: fccn-schema:1\nitems:\n  - pitch: rect\n  - pitch: half\n  - ball: { x: 1, y: 2 }\n', sole, [])) as {
-  items: Array<{ pitch?: string; ball?: { x: number } }>;
+const swapped = parse(insertElement('version: fccn-schema:1\nitems:\n  - pitch.rect\n  - pitch.half\n  - object.ball: { x: 1, y: 2 }\n', sole, [])) as {
+  items: Array<string | { 'object.ball'?: { x: number } }>;
 };
-assert.equal(swapped.items.filter(item => item.pitch).map(item => item.pitch).join(','), 'full');
-assert.equal(swapped.items.find(item => item.ball)?.ball?.x, 1);
+assert.deepEqual(swapped.items.filter(item => item === 'pitch.rect' || item === 'pitch.half'), ['pitch.rect']);
+assert.equal(swapped.items.find(item => typeof item === 'object' && item['object.ball'])?.['object.ball']?.x, 1);
 
 const offered = folderEntries([
   { id: 'player', name: 'player', type: 'player', dir: 'elements/players', file: 'player.yaml', doc: {}, svgs: [] },

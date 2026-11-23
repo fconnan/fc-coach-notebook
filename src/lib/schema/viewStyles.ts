@@ -14,6 +14,10 @@ export type ToolbarCall = Record<string, Record<string, string | number>>;
 
 export interface ToolbarCategory {
   name: string;
+  /** Sans items, la catégorie prend chaque élément `prefix.*`. */
+  prefix?: string;
+  /** Chaque item est décliné pour toutes les valeurs de ces paramètres. */
+  vary?: string[];
   items: ToolbarCall[];
 }
 
@@ -62,22 +66,47 @@ function readCall(item: unknown): ToolbarCall | null {
   return { [keys[0]]: body };
 }
 
+function readVary(value: unknown): string[] | null {
+  const source = typeof value === 'string' ? [value] : value;
+  if (!Array.isArray(source) || !source.length) return null;
+  const names: string[] = [];
+  for (const item of source) {
+    if (typeof item !== 'string' || !ARG_KEY.test(item) || names.includes(item)) return null;
+    names.push(item);
+  }
+  return names;
+}
+
 function readToolbar(value: unknown): ToolbarCategory[] | null {
   if (!Array.isArray(value)) return null;
   const toolbar: ToolbarCategory[] = [];
   for (const category of value) {
     if (!category || typeof category !== 'object' || Array.isArray(category)) return null;
     const raw = category as Record<string, unknown>;
-    if (typeof raw.name !== 'string' || !Array.isArray(raw.items)) return null;
+    if (Object.keys(raw).some(key => key !== 'name' && key !== 'prefix' && key !== 'vary' && key !== 'items')) return null;
+    if (typeof raw.name !== 'string') return null;
     const name = readLabel(raw.name);
     if (name === null) return null;
+    let prefix: string | undefined;
+    if (raw.prefix !== undefined) {
+      if (typeof raw.prefix !== 'string' || !ID.test(raw.prefix)) return null;
+      prefix = raw.prefix;
+    }
+    let vary: string[] | undefined;
+    if (raw.vary !== undefined) {
+      const names = readVary(raw.vary);
+      if (!names) return null;
+      vary = names;
+    }
+    const source = raw.items === undefined ? [] : raw.items;
+    if (!Array.isArray(source)) return null;
     const items: ToolbarCall[] = [];
-    for (const item of raw.items) {
+    for (const item of source) {
       const call = readCall(item);
       if (!call) return null;
       items.push(call);
     }
-    toolbar.push({ name, items });
+    toolbar.push({ name, ...(prefix ? { prefix } : {}), ...(vary ? { vary } : {}), items });
   }
   return toolbar;
 }
@@ -115,6 +144,18 @@ export function formatSettings(settings: AppSettings): string {
   for (const category of settings.toolbar) {
     const cat = new YAMLMap();
     cat.set('name', category.name);
+    if (category.prefix) cat.set('prefix', category.prefix);
+    if (category.vary?.length === 1) cat.set('vary', category.vary[0]);
+    else if (category.vary?.length) {
+      const vary = new YAMLSeq();
+      vary.flow = true;
+      for (const name of category.vary) vary.add(name);
+      cat.set('vary', vary);
+    }
+    if (!category.items.length) {
+      toolbar.add(cat);
+      continue;
+    }
     const items = new YAMLSeq();
     for (const item of category.items) {
       const key = Object.keys(item)[0];
@@ -162,6 +203,8 @@ function copySettings(value: AppSettings): AppSettings {
     params,
     toolbar: value.toolbar.map(category => ({
       name: category.name,
+      ...(category.prefix ? { prefix: category.prefix } : {}),
+      ...(category.vary?.length ? { vary: [...category.vary] } : {}),
       items: category.items.map(item => {
         const key = Object.keys(item)[0];
         return { [key]: { ...item[key] } };

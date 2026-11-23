@@ -65,7 +65,7 @@ export interface SchemaDoc {
   boundary?: string;
   /** Parties nommées, en mètres. Vient de `define`. */
   define?: Record<string, MarkPart>;
-  /** Objets posés. Une zone, une formation ou une forme est enveloppée : `{ zone: { rect: … } }`. */
+  /** Objets posés. Un appel s’écrit avec l’identifiant du fichier, par exemple `zone.rect`. */
   items?: ItemSpec[];
   phases?: PhaseSpec[];
   /** Paramètres déclarés et leur valeur. Une entrée, une clé. */

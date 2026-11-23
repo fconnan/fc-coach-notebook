@@ -4,19 +4,29 @@
     y,
     canAdd = false,
     canRemove = false,
+    canGroup = false,
+    canUngroup = false,
+    ungroupTitle = '',
     onadd,
     onremove,
     ondelete,
-    onclone
+    onclone,
+    ongroup,
+    onungroup
   }: {
     x: number;
     y: number;
     canAdd?: boolean;
     canRemove?: boolean;
+    canGroup?: boolean;
+    canUngroup?: boolean;
+    ungroupTitle?: string;
     onadd: () => void;
     onremove: () => void;
     ondelete: () => void;
     onclone: () => void;
+    ongroup: () => void;
+    onungroup: () => void;
   } = $props();
 
   let node = $state<HTMLDivElement | null>(null);
@@ -42,6 +52,12 @@
   {/if}
   <button type="button" role="menuitem" onclick={ondelete}>Supprimer</button>
   <button type="button" role="menuitem" onclick={onclone}>Clone</button>
+  {#if canGroup}
+    <button type="button" role="menuitem" onclick={ongroup}>Grouper</button>
+  {/if}
+  {#if canUngroup}
+    <button type="button" role="menuitem" onclick={onungroup} title={ungroupTitle || undefined} disabled={Boolean(ungroupTitle)}>Dégrouper</button>
+  {/if}
 </div>
 
 <style>
@@ -67,5 +83,6 @@
     text-align: left;
     cursor: pointer;
   }
-  button:hover { background: var(--color-neutral-secondary-medium); }
+  button:hover:not(:disabled) { background: var(--color-neutral-secondary-medium); }
+  button:disabled { color: var(--color-body); cursor: default; }
 </style>

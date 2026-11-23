@@ -1,88 +1,76 @@
+import { isSvgTag } from './svgShape';
 import type { CallArgs, ItemSpec } from './types';
 
 export const GENRES = ['zone', 'formation', 'shape', 'object'] as const;
 export type Genre = typeof GENRES[number];
-export const WRAPPERS = ['zone', 'formation', 'shape'] as const;
-export type Wrapper = typeof WRAPPERS[number];
-
-const TEST_KEY = /^[\w-]+=[\w.-]+$/;
 
 export interface GenreHit {
   genre: Genre;
   item: ItemSpec;
   index: number;
-  /** Chemin YAML de l’appel, par exemple `items/3/zone/rect`. */
+  /** Chemin YAML de l’appel, par exemple `items/3/zone.rect`. */
   ref: string;
 }
 
-/** La clé unique d’un item est l’identifiant pointé. Une valeur vide vaut {}. */
-export function callOf(item: ItemSpec | undefined): { type: string; args: CallArgs } | null {
+/** Un item texte est un appel sans paramètre. Une valeur vide vaut {}. */
+export function callOf(item: unknown): { type: string; args: CallArgs } | null {
+  if (typeof item === 'string') {
+    const type = item.trim();
+    return type ? { type, args: {} } : null;
+  }
   if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
   const keys = Object.keys(item);
   if (keys.length !== 1) return null;
   const type = keys[0];
-  const value = item[type];
+  const value = (item as Record<string, unknown>)[type];
   if (value == null) return { type, args: {} };
   if (typeof value === 'string' || typeof value === 'number') return { type, args: { name: value } };
   if (typeof value === 'object' && !Array.isArray(value)) return { type, args: value as CallArgs };
   return null;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+/** Genre porté par le préfixe. `player` n’a pas de point : `player.yaml` existe. */
+export function genreOf(type: string): Genre | 'pitch' | 'player' | 'arrow' | 'group' | 'svg' | '' {
+  if (!type) return '';
+  if (type === 'group') return 'group';
+  if (type === 'svg' || isSvgTag(type)) return 'svg';
+  if (type === 'player') return 'player';
+  const head = type.split('.')[0];
+  if (
+    head === 'zone' || head === 'formation' || head === 'shape' || head === 'object'
+    || head === 'pitch' || head === 'arrow' || head === 'player'
+  ) return head;
+  return '';
 }
 
-export function isWrapperKey(key: string): key is Wrapper {
-  return (WRAPPERS as readonly string[]).includes(key);
+function asItem(item: unknown, call: { type: string }): ItemSpec {
+  if (typeof item === 'string') return { [call.type]: {} };
+  return item as ItemSpec;
 }
 
-/** `- zone: { rect: … }` : le genre enveloppe un seul appel. */
-export function unwrap(item: ItemSpec | undefined): { genre: Wrapper; item: ItemSpec } | null {
-  if (!isRecord(item)) return null;
-  const keys = Object.keys(item);
-  if (keys.length !== 1 || !isWrapperKey(keys[0])) return null;
-  const value = item[keys[0]];
-  if (!isRecord(value) || Array.isArray(value)) return null;
-  const inner = Object.keys(value);
-  if (inner.length !== 1 || TEST_KEY.test(inner[0])) return null;
-  return { genre: keys[0], item: value as ItemSpec };
-}
-
-/** Une liste d’appels. `shape: token` est un paramètre, pas une liste. */
-function listOf(value: unknown): ItemSpec[] {
+function listOf(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-/** Appels de `items`, plus les listes `zone`, `formation` et `shape` encore nichées dans un appel. */
+/** Appels de `items`. Le genre se lit sur le préfixe de l’identifiant. */
 export function genreHits(
-  node: { items?: ItemSpec[]; zone?: ItemSpec[]; formation?: ItemSpec[]; shape?: ItemSpec[] } | null | undefined,
+  node: { items?: unknown[] } | null | undefined,
   base = ''
 ): GenreHit[] {
   const out: GenreHit[] = [];
   const prefix = base && !base.endsWith('/') ? `${base}/` : base;
   listOf(node?.items).forEach((item, index) => {
-    if (!isRecord(item)) return;
-    const wrapped = unwrap(item);
-    if (wrapped) {
-      const type = Object.keys(wrapped.item)[0] || '';
-      out.push({
-        genre: wrapped.genre,
-        item: wrapped.item,
-        index,
-        ref: `${prefix}items/${index}/${wrapped.genre}/${type}`
-      });
-      return;
-    }
-    const type = Object.keys(item)[0] || '';
-    out.push({ genre: 'object', item, index, ref: `${prefix}items/${index}/${type}` });
-  });
-  for (const genre of ['zone', 'formation', 'shape'] as const) {
-    listOf(node?.[genre]).forEach((item, index) => {
-      if (!isRecord(item)) return;
-      const type = Object.keys(item)[0] || '';
-      out.push({ genre, item, index, ref: `${prefix}${genre}/${index}/${type}` });
+    const call = callOf(item);
+    if (!call) return;
+    const kind = genreOf(call.type);
+    const genre: Genre = kind === 'zone' || kind === 'formation' || kind === 'shape' ? kind : 'object';
+    out.push({
+      genre,
+      item: asItem(item, call),
+      index,
+      ref: `${prefix}items/${index}/${call.type}`
     });
-  }
+  });
   return out;
 }
 
@@ -95,7 +83,12 @@ export function hitsByGenre(
   return grouped;
 }
 
-/** Entrées de `items` qui ne sont pas une zone, une formation ou une forme enveloppée. */
-export function plainItems(items: ItemSpec[] | undefined): ItemSpec[] {
-  return listOf(items).filter(item => !unwrap(item));
+/** Entrées de `items`, textes compris. */
+export function plainItems(items: unknown[] | undefined): ItemSpec[] {
+  const out: ItemSpec[] = [];
+  for (const item of listOf(items)) {
+    const call = callOf(item);
+    if (call) out.push(asItem(item, call));
+  }
+  return out;
 }

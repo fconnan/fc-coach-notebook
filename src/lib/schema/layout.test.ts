@@ -77,14 +77,13 @@ assert.throws(
 
 const zone = `version: fccn-schema:1
 items:
-  - zone:
-      rect: { x: 4, y: 5, w: 6, h: 7 }
+  - zone.rect: { x: 4, y: 5, w: 6, h: 7 }
 `;
-assert.equal(itemAt(zone, zone.indexOf('rect')), 'items/0/zone/rect');
-const moved = movePoint(zone, 'items/0/zone/rect', 8, 9);
+assert.equal(itemAt(zone, zone.indexOf('zone.rect')), 'items/0/zone.rect');
+const moved = movePoint(zone, 'items/0/zone.rect', 8, 9);
 assert.match(moved, /x: 8/);
 assert.match(moved, /y: 9/);
-assert.match(moved, /zone:/);
+assert.match(moved, /zone\.rect:/);
 
 assert.equal(instanceSetting('min-size', { 'min-size': '5%' }, [{ player: { 'min-size': '8%' } }], ['player']), '5%');
 assert.equal(instanceSetting('min-size', {}, [{ player: { 'min-size': '8%' } }, { player: { 'min-size': '3%' } }], ['player']), '3%');
@@ -109,9 +108,9 @@ const library = new Map<string, LibraryEntry>([
       penalty: { y: 11 },
       cercle: { y: 52.5, radius: 9.15 }
     },
-    items: [{ goal: { x: 0, y: 0 } }]
+    items: [{ 'object.goal': { x: 0, y: 0 } }]
   }, [{ when: {}, markup: '<rect/>', viewBox: '-36 -54.5 72 56.5' }]),
-  entry('pitch.half-attack', { items: [{ pitch: { name: 'half-defense', mirror: true } }] }),
+  entry('pitch.half-attack', { items: [{ 'pitch.half-defense': { mirror: true } }] }),
   entry('pitch.full', {
     frame: true,
     box: 'full',
@@ -121,8 +120,8 @@ const library = new Map<string, LibraryEntry>([
     length: 105,
     origin: { x: 34, y: 52.5 },
     items: [
-      { zone: { 'half-defense': { x: 0, y: -52.5 } } },
-      { zone: { 'half-attack': { x: 0, y: 52.5 } } }
+      { 'pitch.half-defense': { x: 0, y: -52.5 } },
+      { 'pitch.half-attack': { x: 0, y: 52.5 } }
     ]
   }),
   entry('object.goal', {}, [{ when: {}, markup: '<rect/>', viewBox: '-3.66 0 7.32 2' }]),
@@ -137,7 +136,7 @@ const library = new Map<string, LibraryEntry>([
 ].map(item => [item.id, item]));
 
 const attack = buildScene({
-  items: [{ pitch: 'half-attack' }, { zone: { box: { r: 'pitch.half-attack.surface' } } }]
+  items: ['pitch.half-attack', { 'zone.box': { r: 'pitch.half-attack.surface' } }]
 } as SchemaDoc, library, 0, 0);
 const surface = attack.zones[0];
 assert.ok(surface, 'surface reprise du terrain miroir');

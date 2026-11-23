@@ -229,7 +229,7 @@ export async function loadLibrary(dataRoot: string, skip = ''): Promise<LibraryE
     const link = !own.length ? inheritOf(raw.doc) : null;
     const base = link ? resolveRaw(link.type, raws) : undefined;
     let assets: SvgAsset[];
-    if (base && base.id !== raw.id) {
+    if (base && base.id !== raw.id && !link?.type.startsWith('pitch.')) {
       const inherited = await assetsOf(base);
       const params = itemParams(link?.args || {}, new Set([...declaredKeys(base.doc), ...declaredKeys(raw.doc)]));
       assets = inherited.map(asset => stamp(

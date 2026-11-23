@@ -32,6 +32,7 @@
   let browseDir = $state('elements');
   let pending = $state<LibraryEntry | null>(null);
   let pendingArgs = $state<Record<string, string>>({});
+  let varyText = $state('');
   let draft = $state<AppSettings>({ params: {}, toolbar: [] });
   let draftParams = $state<ParamSession>({});
   let saving = $state(false);
@@ -41,6 +42,8 @@
   function copyCategory(category: ToolbarCategory): ToolbarCategory {
     return {
       name: category.name,
+      ...(category.prefix ? { prefix: category.prefix } : {}),
+      ...(category.vary?.length ? { vary: [...category.vary] } : {}),
       items: category.items.map(item => {
         const key = Object.keys(item)[0];
         return { [key]: { ...item[key] } };
@@ -54,9 +57,24 @@
     return { params: next, toolbar: categories.map(copyCategory) };
   }
 
+  function varyNames(names: string[]): string[] {
+    const seen = new Set<string>();
+    const next: string[] = [];
+    for (const name of names) {
+      if (!/^[\w-]+$/.test(name) || seen.has(name)) continue;
+      seen.add(name);
+      next.push(name);
+    }
+    return next;
+  }
+
   function tidy(category: ToolbarCategory): ToolbarCategory {
+    const prefix = category.prefix?.trim() || '';
+    const vary = varyNames(category.vary || []);
     return {
       name: category.name.trim() || 'Catégorie',
+      ...(prefix ? { prefix } : {}),
+      ...(vary.length ? { vary } : {}),
       items: category.items.map(item => {
         const key = Object.keys(item)[0];
         const body = { ...item[key] };
@@ -119,6 +137,7 @@
     categoryNew = false;
     categoryIndex = index;
     categoryDraft = copyCategory(draft.toolbar[index]);
+    varyText = (categoryDraft.vary || []).join(', ');
     browse = false;
     pending = null;
   }
@@ -130,6 +149,7 @@
     categoryNew = true;
     categoryIndex = next.length - 1;
     categoryDraft = copyCategory(created);
+    varyText = '';
     browse = false;
     pending = null;
   }
@@ -152,15 +172,46 @@
     categoryDraft = { ...categoryDraft, name: value };
   }
 
+  function setPrefix(value: string) {
+    if (!categoryDraft) return;
+    const prefix = value.trim();
+    const next = { ...categoryDraft };
+    if (prefix) next.prefix = prefix;
+    else delete next.prefix;
+    categoryDraft = next;
+  }
+
+  function setVary(value: string) {
+    if (!categoryDraft) return;
+    varyText = value;
+    const vary = varyNames(value.split(',').map(name => name.trim()).filter(Boolean));
+    const next = { ...categoryDraft };
+    if (vary.length) next.vary = vary;
+    else delete next.vary;
+    categoryDraft = next;
+  }
+
   function writeItems(items: ToolbarCall[]) {
     if (!categoryDraft) return;
     categoryDraft = { ...categoryDraft, items };
   }
 
+  /** La liste éditée. Vide avec un préfixe, elle reprend d'abord tous les `prefix.*`. */
+  function listedItems(): ToolbarCall[] {
+    if (!categoryDraft) return [];
+    if (categoryDraft.items.length && categoryTiles.length === categoryDraft.items.length) return categoryDraft.items;
+    if (!categoryTiles.length) return categoryDraft.items;
+    return categoryTiles.map(tile => {
+      const body: Record<string, string | number> = { ...tile.args };
+      if (tile.name) body.name = tile.name;
+      return { [tile.element]: body };
+    });
+  }
+
   function moveItem(index: number, delta: number) {
     if (!categoryDraft) return;
     const target = index + delta;
-    const items = [...categoryDraft.items];
+    const items = [...listedItems()];
     if (target < 0 || target >= items.length) return;
     const [item] = items.splice(index, 1);
     items.splice(target, 0, item);
@@ -169,12 +220,12 @@
 
   function removeItem(index: number) {
     if (!categoryDraft) return;
-    writeItems(categoryDraft.items.filter((_, at) => at !== index));
+    writeItems(listedItems().filter((_, at) => at !== index));
   }
 
   function setItemName(index: number, value: string) {
     if (!categoryDraft) return;
-    writeItems(categoryDraft.items.map((item, at) => {
+    writeItems(listedItems().map((item, at) => {
       if (at !== index) return item;
       const key = Object.keys(item)[0];
       const body = { ...item[key] };
@@ -206,7 +257,7 @@
     if (!categoryDraft) return;
     const body: Record<string, string | number> = {};
     for (const [key, value] of Object.entries(args)) if (value) body[key] = value;
-    writeItems([...categoryDraft.items, { [entry.id]: body }]);
+    writeItems([...listedItems(), { [entry.id]: body }]);
     pending = null;
     browse = false;
   }
@@ -347,9 +398,21 @@
       <Label>Nom
         <input class="field mt-1" value={categoryDraft.name} oninput={(event) => renameCategory(event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : '')} />
       </Label>
+      <Label>Préfixe
+        <input class="field mt-1" value={categoryDraft.prefix || ''} placeholder="arrow" oninput={(event) => setPrefix(event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : '')} />
+      </Label>
+      <Label>Varier
+        <input class="field mt-1" value={varyText} placeholder="team, shape" oninput={(event) => setVary(event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : '')} />
+      </Label>
       <div class="bar">
         <button type="button" class="tool" onclick={openBrowse}>Ajouter un élément</button>
+        {#if categoryDraft.prefix && categoryDraft.items.length}
+          <button type="button" class="tool" onclick={() => writeItems([])}>Tous les {categoryDraft.prefix}.*</button>
+        {/if}
       </div>
+      {#if !categoryDraft.items.length && (categoryDraft.prefix || categoryDraft.vary?.length)}
+        <p class="text-sm">Liste vide{#if categoryDraft.prefix}: tous les {categoryDraft.prefix}.*{/if}{#if categoryDraft.vary?.length}, pour chaque {categoryDraft.vary.join(' × ')}{/if}.</p>
+      {/if}
       {#if categoryTiles.length}
         <div class="icons">
           {#each categoryTiles as tile, index (`${tile.element}:${index}`)}
@@ -527,14 +590,22 @@
   .icon.pick { cursor: pointer; }
   .icon.pick:hover { border-color: var(--color-default-medium); }
   .glyph {
+    position: relative;
     display: flex;
     width: 100%;
     height: 4rem;
     align-items: center;
     justify-content: center;
+    overflow: hidden;
     background: #166534;
   }
-  .glyph :global(svg) { display: block; width: 100%; height: 100%; }
+  .glyph :global(svg) {
+    position: absolute;
+    inset: 0.45rem;
+    display: block;
+    width: calc(100% - 0.9rem);
+    height: calc(100% - 0.9rem);
+  }
   .caption {
     width: 100%;
     border: 0;

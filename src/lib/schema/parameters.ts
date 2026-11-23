@@ -1,7 +1,7 @@
 import { parseDocument } from 'yaml';
 import { behaviorOf } from './behavior';
 import { formatSchema } from './format';
-import { GENRES, genreHits, plainItems } from './items';
+import { callOf, plainItems } from './items';
 import type { CallArgs, ItemSpec, LibraryEntry, SchemaDoc, SvgAsset } from './types';
 
 const DRAWINGS = new Set(['circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'path']);
@@ -57,17 +57,10 @@ export function testOf(item: ItemSpec | undefined): { key: string; value: string
   return { key: matched[1], value: matched[2], raw: keys[0] };
 }
 
-function readCall(item: ItemSpec | undefined): ReadCall | null {
-  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-  const keys = Object.keys(item);
-  if (keys.length !== 1) return null;
-  const type = keys[0];
-  if (TEST_KEY.test(type)) return null;
-  const value = item[type];
-  if (value == null) return { type, args: {} };
-  if (typeof value === 'string' || typeof value === 'number') return { type, args: { name: value } };
-  if (typeof value === 'object' && !Array.isArray(value)) return { type, args: value as Record<string, unknown> };
-  return null;
+function readCall(item: unknown): ReadCall | null {
+  const call = callOf(item);
+  if (!call || TEST_KEY.test(call.type)) return null;
+  return { type: call.type, args: call.args as Record<string, unknown> };
 }
 
 function asLibrary(library: LibraryEntry[] | Map<string, LibraryEntry>): Map<string, LibraryEntry> {
@@ -83,34 +76,8 @@ function textArgs(args: CallArgs | Record<string, unknown> | undefined): Record<
   return out;
 }
 
-function listsOf(doc: { items?: ItemSpec[]; shape?: ItemSpec[]; formation?: ItemSpec[]; zone?: ItemSpec[] }): Array<[string, ItemSpec[] | undefined]> {
-  const grouped = genreHits(doc).reduce((bucket, hit) => {
-    bucket[hit.genre].push(hit.item);
-    return bucket;
-  }, { zone: [] as ItemSpec[], formation: [] as ItemSpec[], shape: [] as ItemSpec[], object: [] as ItemSpec[] });
-  return GENRES.map(genre => [genre, grouped[genre]]);
-}
-
-function findEntry(type: string, library: Map<string, LibraryEntry>, genre = ''): LibraryEntry | undefined {
-  if (!type) return undefined;
-  const direct = library.get(type);
-  if (direct) return direct;
-  if (!type.includes('.')) {
-    const qualified = genre ? library.get(`${genre}.${type}`) : undefined;
-    if (qualified) return qualified;
-    const object = library.get(`object.${type}`);
-    if (object) return object;
-    const pitch = library.get(`pitch.${type}`);
-    if (pitch) return pitch;
-  }
-  const leaf = leafOf(type);
-  const matches = [...library.values()].filter(entry => entry.id === leaf || entry.name === leaf || entry.id.endsWith(`.${leaf}`));
-  if (matches.length === 1) return matches[0];
-  if (genre) {
-    const same = matches.filter(entry => entry.type === genre);
-    if (same.length === 1) return same[0];
-  }
-  return undefined;
+function findEntry(type: string, library: Map<string, LibraryEntry>, _genre = ''): LibraryEntry | undefined {
+  return type ? library.get(type) : undefined;
 }
 
 /** Un seul appel sans position : l’élément hérite de sa base. */
@@ -176,7 +143,7 @@ export function paramChoices(entry: LibraryEntry | undefined, library: LibraryEn
   const names = asLibrary(library);
   const bucket = new Map<string, string[]>();
   for (const step of lineage(entry, names).reverse()) {
-    for (const [, items] of listsOf(step.doc)) collectTests(items, bucket);
+    collectTests(step.doc.items, bucket);
     for (const item of step.doc.defaults || []) {
       const test = testOf(item as ItemSpec);
       if (!test) continue;
@@ -209,6 +176,8 @@ function matchKeys(entry: LibraryEntry | undefined, callType: string, library: M
     push(leafOf(step.id));
   }
   push(callType);
+  const head = callType.split('.')[0] || '';
+  if (head !== callType) push(head);
   return keys;
 }
 
@@ -381,7 +350,7 @@ export function documentChoices(doc: SchemaDoc, library: LibraryEntry[] | Map<st
   };
 
   const visit = (source: SchemaDoc) => {
-    for (const [genre, items] of listsOf(source)) visitItems(source, genre, items);
+    visitItems(source, '', source.items);
   };
   visit(doc);
   return [...rows.values()];
