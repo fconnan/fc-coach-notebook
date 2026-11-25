@@ -5,12 +5,14 @@
   import { refreshSession } from '$lib/storage/cloudClient';
   import { idbDel } from '$lib/storage/idb';
   import { startAutosave } from '$lib/storage/session';
+  import { installDialogFrames } from '$lib/components/layout/dialogFrame';
   import { installAddress } from '$lib/workspace/address';
   import { restoreWorkspace, startWorkspaceAutosave } from '$lib/workspace/state';
 
   let { children } = $props();
 
   onMount(() => {
+    const stopFrames = installDialogFrames();
     const blockPageZoom = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey) event.preventDefault();
     };
@@ -31,6 +33,7 @@
       startAutosave();
       startWorkspaceAutosave();
     })();
+    return () => stopFrames();
   });
 
 </script>

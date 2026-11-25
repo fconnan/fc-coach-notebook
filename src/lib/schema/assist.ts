@@ -159,6 +159,13 @@ function meters(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+/** Géométrie d’une zone posée, en mètres. `x`/`y` est le centre, comme le rectangle. */
+function zoneBody(x: number, y: number, viewSpan = 0): Record<string, unknown> {
+  const seen = viewSpan > 0 ? viewSpan : 10;
+  const span = meters(seen * 0.12);
+  return { x: meters(x), y: meters(y), w: span, h: meters(span * 0.7), unit: 'meters' };
+}
+
 /** Géométrie d’un tracé, en mètres. `x`/`y` est le centre. `span` est le petit côté visible. */
 function shapeBody(kind: string, x: number, y: number, viewSpan = 0): Record<string, unknown> {
   const seen = viewSpan > 0 ? viewSpan : 10;
@@ -241,10 +248,19 @@ export function insertElement(
   source: string,
   entry: LibraryEntry,
   library: LibraryEntry[],
-  view?: { x: number; y: number } | null,
+  view?: { x: number; y: number; span?: number } | null,
   args?: Record<string, string | number>
 ): string {
   const behavior = behaviorOf(entry.doc, libraryMap([entry, ...library]));
+  if (genreOf(entry.id) === 'zone') {
+    const at = dropAt(source, library, view);
+    const body = { ...zoneBody(at.x, at.y, view?.span || 0), ...givenArgs(args) };
+    return rewrite(source, doc => {
+      const key = placedKey();
+      ensureList(doc, key);
+      doc.addIn([key], { [entry.id]: body });
+    });
+  }
   if (behavior.insert === 'field') {
     return rewrite(source, doc => {
       const key = placedKey();

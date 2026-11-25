@@ -3,21 +3,27 @@
   import ItemContextMenu from './ItemContextMenu.svelte';
   import { schemaFrame, spanCamera, type Camera } from '$lib/editor/board';
   import { insertAnchor, nearestPoint, nearestSegment, pathAnchors, pathHint, pathKind, removeAnchor, setPathKind, stampPath } from '$lib/editor/pathEdit';
+  import { SNAP_PX, boxPoints, snapShift, type SnapGuide, type SnapPoint } from '$lib/editor/snap';
   import { bindShapeControls, holdRotateCursor, pointerAngle, shapeAngle } from '$lib/editor/shapeHandles';
   import { fitShape, rotateShape, shapeCenter, translateShape, type FittedShape, type ShapeAttrs } from '$lib/editor/shapeModel';
   import { ratioBox, type FitMode } from '$lib/schema/fit';
   import { readShape } from '$lib/schema/edit';
+  import { genreOf } from '$lib/schema/items';
+  import { readStyle, type ShapeStyle } from '$lib/schema/shapeStyle';
+  import type { LibraryEntry } from '$lib/schema/types';
   import AnimationBar from './AnimationBar.svelte';
   import { type ObjectTools } from './ObjectBar.svelte';
   import DrawingBoard from './DrawingBoard.svelte';
   import { ballRadius, ballTransform, playerTokenRadius } from '$lib/schema/ball';
   import { crispStrokes } from '$lib/schema/crisp';
+  import { mapPath } from '$lib/schema/svgGeometry';
   import { chrome } from '$lib/schema/scene';
+  import { chooseTarget } from '$lib/schema/order';
   import { refreshUpright } from '$lib/schema/upright';
   import { curvePath, type Point } from '$lib/trajectory';
   import { frameOfSize, stretchSvg } from '$lib/schema/stretch';
   import { readSchema } from '$lib/schema/layout';
-  import { groupBlocksUngroup, groupChildRefs } from '$lib/schema/edit';
+  import { groupBlocksUngroup, groupChildRefs, groupHasBox } from '$lib/schema/edit';
   import { draftOf, type TrajectoryDraft } from '$lib/schema/arrowDraft';
   import { liveElementPreview, liveExercisePreview, loadExercisePreview, type ExercisePreview, type TrajectoryOverlay } from '$lib/schema/preview';
   import { viewSession } from '$lib/schema/viewStyles';
@@ -48,12 +54,16 @@
     onlook = undefined as ((point: { x: number; y: number; span?: number }) => void) | undefined,
     onfooter = undefined as ((bar: Snippet | undefined) => void) | undefined,
     onshape = undefined as ((ref: string, attrs: Record<string, string>, tag?: string) => void) | undefined,
-    onpaint = undefined as ((ref: string, name: 'fill' | 'stroke', value: string) => void) | undefined,
+    onstyle = undefined as ((ref: string, style: ShapeStyle) => void) | undefined,
+    onstyles = undefined as (() => void) | undefined,
+    library = [] as LibraryEntry[],
     onforget = undefined as ((ref: string | string[]) => void) | undefined,
     onclone = undefined as ((ref: string) => void) | undefined,
+    onclones = undefined as ((refs: string[]) => string[]) | undefined,
     ongroup = undefined as ((refs: string[]) => void) | undefined,
     onungroup = undefined as ((ref: string, frame: { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } }) => void) | undefined,
     onparam = undefined as ((ref: string, key: string, value: string) => void) | undefined,
+    onlock = undefined as ((ref: string, locked: boolean) => void) | undefined,
     choicesOf = undefined as ((element: string) => { key: string; names: string[] }[]) | undefined,
     objectTools = $bindable<ObjectTools | null>(null),
     fitHome = $bindable(true),
@@ -83,16 +93,23 @@
     /** Publie la barre d’animation pour qu’elle se place sous la zone de dessin. */
     onfooter?: (bar: Snippet | undefined) => void;
     onshape?: (ref: string, attrs: Record<string, string>, tag?: string) => void;
-    onpaint?: (ref: string, name: 'fill' | 'stroke', value: string) => void;
+    onstyle?: (ref: string, style: ShapeStyle) => void;
+    /** Clic droit sur le fond : styles écrits dans le schéma. */
+    onstyles?: () => void;
+    library?: LibraryEntry[];
     onforget?: (ref: string | string[]) => void;
     onclone?: (ref: string) => void;
+    /** Copie chaque item. Renvoie les références des copies, dans l’ordre reçu. */
+    onclones?: (refs: string[]) => string[];
     ongroup?: (refs: string[]) => void;
     onungroup?: (ref: string, frame: { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } }) => void;
     /** Écrit ou retire un paramètre de l’item. Une valeur vide retire l’argument. */
     onparam?: (ref: string, key: string, value: string) => void;
+    /** Écrit le verrou de sélection. `locked` est l’état voulu. */
+    onlock?: (ref: string, locked: boolean) => void;
     /** Valeurs proposées pour l’élément cliqué. */
     choicesOf?: (element: string) => { key: string; names: string[] }[];
-    /** Actions de l’objet sélectionné, affichées dans la barre du schéma. */
+    /** Propriétés internes de l’objet sélectionné, lues par la barre sous les éléments. */
     objectTools?: ObjectTools | null;
     fitHome?: boolean;
     fitZoom?: () => void;
@@ -115,8 +132,11 @@
   type Member = {
     ref: string;
     arrow: boolean;
+    zone?: boolean;
     x: number;
     y: number;
+    w?: number;
+    h?: number;
     ox: number;
     oy: number;
     sx: number;
@@ -141,13 +161,13 @@
     sx: number;
     sy: number;
     relative: boolean;
-    mode: 'move' | 'rotate' | 'resize' | 'knot' | 'band' | 'box' | 'group';
+    mode: 'move' | 'rotate' | 'resize' | 'knot' | 'band' | 'box' | 'group' | 'zone';
     gx?: number;
     gy?: number;
     edge?: string;
     box?: { minX: number; minY: number; maxX: number; maxY: number };
     fitted?: {
-      kind: 'shape' | 'player' | 'ball' | 'mark';
+      kind: 'shape' | 'player' | 'ball' | 'mark' | 'zone';
       node: SVGGraphicsElement;
       tag: string;
       attrs: ShapeAttrs;
@@ -180,6 +200,16 @@
     spun?: ShapeAttrs;
     /** Repère écran → attributs, figé au début de l’étirement. */
     plane?: DOMMatrix | null;
+    /** Zones de la même liste, figées au début du redimensionnement. */
+    mates?: { ref: string; x: number; y: number; w: number; h: number; relative: boolean }[];
+    /** Points figés au début du geste, en pixels d’écran. */
+    snap?: {
+      moving: SnapPoint[];
+      targets: SnapPoint[];
+      axes: { x: boolean; y: boolean };
+      /** Le bord tiré suit le pointeur. Un déplacement translate les points. */
+      track: 'pointer' | 'delta';
+    };
   } | null = null;
   /** Sélection du dessin. Le premier est celui que le YAML suit. */
   let marks = $state<string[]>([]);
@@ -351,6 +381,203 @@
       if (base == null) node.setAttribute('data-base-transform', node.getAttribute('transform') || '');
       const saved = node.getAttribute('data-base-transform') || '';
       node.setAttribute('transform', `translate(${dx} ${dy}) ${saved}`.trim());
+    }
+  }
+
+  /** Mémorise la boîte d’un dessin par rapport à la zone, une seule fois pour le geste. */
+  function pinBox(node: SVGElement, zx: number, zy: number, zw: number, zh: number) {
+    if (node.hasAttribute('data-home-x')) return;
+    node.setAttribute('data-home-x', node.getAttribute('x') || '0');
+    node.setAttribute('data-home-y', node.getAttribute('y') || '0');
+    node.setAttribute('data-home-w', node.getAttribute('width') || '0');
+    node.setAttribute('data-home-h', node.getAttribute('height') || '0');
+    node.setAttribute('data-home-zx', String(zx));
+    node.setAttribute('data-home-zy', String(zy));
+    node.setAttribute('data-home-zw', String(zw || 1));
+    node.setAttribute('data-home-zh', String(zh || 1));
+  }
+
+  function drawnNumber(node: Element, name: string): number | null {
+    const raw = node.getAttribute(name);
+    if (raw == null || raw.includes('%')) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : null;
+  }
+
+  /** Étend la géométrie. Le contour, les pointillés et le texte gardent leur taille. */
+  function scaleDrawn(root: Element, sx: number, sy: number) {
+    const put = (node: Element, name: string, value: number) => {
+      node.setAttribute(name, String(Math.round(value * 10000) / 10000));
+    };
+    for (const node of [root, ...root.querySelectorAll('*')]) {
+      for (const name of node.getAttributeNames()) {
+        if (name.startsWith('data-crisp-')) node.removeAttribute(name);
+      }
+      const x = drawnNumber(node, 'x');
+      const y = drawnNumber(node, 'y');
+      const width = drawnNumber(node, 'width');
+      const height = drawnNumber(node, 'height');
+      if (x != null) put(node, 'x', x * sx);
+      if (y != null) put(node, 'y', y * sy);
+      if (width != null) put(node, 'width', width * sx);
+      if (height != null) put(node, 'height', height * sy);
+      for (const [name, factor] of [['cx', sx], ['cy', sy], ['rx', sx], ['ry', sy], ['x1', sx], ['y1', sy], ['x2', sx], ['y2', sy]] as const) {
+        const value = drawnNumber(node, name);
+        if (value != null) put(node, name, value * factor);
+      }
+      const points = node.getAttribute('points');
+      if (points) {
+        const values = points.trim().split(/[\s,]+/).map(Number);
+        const pairs: string[] = [];
+        for (let i = 0; i + 1 < values.length; i += 2) {
+          if (!Number.isFinite(values[i]) || !Number.isFinite(values[i + 1])) continue;
+          pairs.push(`${Math.round(values[i] * sx * 10000) / 10000},${Math.round(values[i + 1] * sy * 10000) / 10000}`);
+        }
+        if (pairs.length) node.setAttribute('points', pairs.join(' '));
+      }
+      const path = node.getAttribute('d');
+      if (path) {
+        try { node.setAttribute('d', mapPath(path, (value) => value * sx, (value) => value * sy)); } catch { /* tracé illisible */ }
+      }
+    }
+  }
+
+  /**
+   * Le viewport d’un svg imbriqué est figé après sa première mise en page :
+   * changer width ensuite ne change pas ce qu’on voit. On le recrée.
+   */
+  function retargetDrawing(node: SVGElement, x: number, y: number, w: number, h: number) {
+    if (!(w > 0) || !(h > 0)) return;
+    if (!node.hasAttribute('data-home-html')) {
+      node.setAttribute('data-home-html', node.innerHTML);
+      node.setAttribute('data-home-vb', node.getAttribute('viewBox') || `0 0 ${node.getAttribute('data-home-w') || w} ${node.getAttribute('data-home-h') || h}`);
+    }
+    const html = node.getAttribute('data-home-html') || '';
+    const parts = (node.getAttribute('data-home-vb') || '').trim().split(/[\s,]+/).map(Number);
+    const minX = parts[0] || 0;
+    const minY = parts[1] || 0;
+    const vw = parts[2] || Number(node.getAttribute('data-home-w')) || w;
+    const vh = parts[3] || Number(node.getAttribute('data-home-h')) || h;
+    const fresh = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    for (const attr of node.attributes) {
+      if (attr.name === 'x' || attr.name === 'y' || attr.name === 'width' || attr.name === 'height' || attr.name === 'viewBox') continue;
+      fresh.setAttribute(attr.name, attr.value);
+    }
+    fresh.setAttribute('x', String(x));
+    fresh.setAttribute('y', String(y));
+    fresh.setAttribute('width', String(w));
+    fresh.setAttribute('height', String(h));
+    fresh.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    const wrap = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    const sx = w / vw;
+    const sy = h / vh;
+    wrap.setAttribute('transform', `translate(${-minX * sx} ${-minY * sy})`);
+    wrap.innerHTML = html;
+    scaleDrawn(wrap, sx, sy);
+    fresh.appendChild(wrap);
+    node.replaceWith(fresh);
+  }
+
+  /** Replace la boîte selon sa part de la zone. Un rectangle de zone est en y montant, un dessin est en y écran. */
+  function scaleBox(node: SVGElement, length: number, world: boolean, x: number, y: number, w: number, h: number) {
+    const hx = Number(node.getAttribute('data-home-x'));
+    const hy = Number(node.getAttribute('data-home-y'));
+    const hw = Number(node.getAttribute('data-home-w'));
+    const hh = Number(node.getAttribute('data-home-h'));
+    const zx = Number(node.getAttribute('data-home-zx'));
+    const zy = Number(node.getAttribute('data-home-zy'));
+    const zw = Number(node.getAttribute('data-home-zw')) || 1;
+    const zh = Number(node.getAttribute('data-home-zh')) || 1;
+    const worldY = world ? hy : length - (hy + hh);
+    const nx = x + ((hx - zx) / zw) * w;
+    const ny = y + ((worldY - zy) / zh) * h;
+    const nw = (hw / zw) * w;
+    const nh = (hh / zh) * h;
+    const screenY = length - (ny + nh);
+    if (!world && node instanceof SVGSVGElement) {
+      retargetDrawing(node, nx, screenY, nw, nh);
+      return;
+    }
+    node.setAttribute('x', String(nx));
+    node.setAttribute('y', String(world ? ny : screenY));
+    node.setAttribute('width', String(nw));
+    node.setAttribute('height', String(nh));
+  }
+
+  /** Déplace le rectangle de zone, son dessin, et les sous-zones qui en dépendent. */
+  function paintZone(ref: string, x: number, y: number, w: number, h: number) {
+    const sheet = sheetEl;
+    const root = sheet?.querySelector('svg');
+    const zone = sheet?.querySelector(`[data-kind="zone"][data-pick="${CSS.escape(ref)}"]`);
+    if (!sheet || !(zone instanceof SVGGraphicsElement) || !(root instanceof SVGSVGElement)) return;
+    const length = Number(root.dataset.length || 0);
+    const prev = boxAttrs(zone);
+    zone.setAttribute('x', String(x));
+    zone.setAttribute('y', String(y));
+    zone.setAttribute('width', String(w));
+    zone.setAttribute('height', String(h));
+    const paint = (node: SVGElement, world: boolean) => {
+      pinBox(node, prev.x, prev.y, prev.w, prev.h);
+      scaleBox(node, length, world, x, y, w, h);
+    };
+    for (const field of sheet.querySelectorAll(`[data-field="${CSS.escape(ref)}"]`)) {
+      if (!(field instanceof SVGElement) || field === zone || !field.hasAttribute('width')) continue;
+      paint(field, false);
+    }
+    const prefix = `${ref}/`;
+    for (const node of sheet.querySelectorAll('[data-pick], [data-field]')) {
+      if (!(node instanceof SVGElement) || node === zone || node.closest('#svg-selection')) continue;
+      const id = node.getAttribute('data-pick') || node.getAttribute('data-field') || '';
+      if (!id.startsWith(prefix) || !node.hasAttribute('width')) continue;
+      paint(node, node.getAttribute('data-kind') === 'zone');
+    }
+    syncBorders(ref);
+  }
+
+  function phaseOf(start: number, dash: string): string {
+    const parts = dash.trim().split(/[\s,]+/).map(Number).filter(part => Number.isFinite(part) && part > 0);
+    if (!parts.length) return '';
+    const pattern = parts.length % 2 === 1 ? [...parts, ...parts] : parts;
+    const period = pattern.reduce((sum, part) => sum + part, 0);
+    if (!(period > 0)) return '';
+    const rest = start % period;
+    const value = Math.round((rest < 0 ? rest + period : rest) * 10000) / 10000;
+    return String(Object.is(value, -0) ? 0 : value);
+  }
+
+  /** Le contour suit le rectangle pendant le glisser. Son pointillé reste calé sur l’axe. */
+  function syncBorders(ref: string) {
+    const drawn = sheetEl?.querySelector(`svg[data-field="${CSS.escape(ref)}"]`);
+    if (!(drawn instanceof SVGSVGElement)) return;
+    const x = Number(drawn.getAttribute('x') || 0);
+    const y = Number(drawn.getAttribute('y') || 0);
+    const w = Number(drawn.getAttribute('width') || 0);
+    const h = Number(drawn.getAttribute('height') || 0);
+    const put = (node: SVGLineElement, name: string, value: number) => {
+      node.removeAttribute(`data-crisp-${name}`);
+      node.setAttribute(name, String(Math.round(value * 10000) / 10000));
+    };
+    for (const node of sheetEl?.querySelectorAll(`line[data-border="1"][data-field="${CSS.escape(ref)}"]`) ?? []) {
+      if (!(node instanceof SVGLineElement)) continue;
+      const edge = node.getAttribute('data-edge');
+      const dash = node.getAttribute('stroke-dasharray') || '';
+      if (edge === 'w' || edge === 'e') {
+        const px = edge === 'w' ? x : x + w;
+        put(node, 'x1', px);
+        put(node, 'x2', px);
+        put(node, 'y1', y);
+        put(node, 'y2', y + h);
+        const phase = phaseOf(y, dash);
+        if (phase) node.setAttribute('stroke-dashoffset', phase);
+      } else if (edge === 'n' || edge === 's') {
+        const py = edge === 'n' ? y : y + h;
+        put(node, 'y1', py);
+        put(node, 'y2', py);
+        put(node, 'x1', x);
+        put(node, 'x2', x + w);
+        const phase = phaseOf(x, dash);
+        if (phase) node.setAttribute('stroke-dashoffset', phase);
+      }
     }
   }
 
@@ -584,10 +811,39 @@
     ghost.setAttribute('d', curvePath(knotPoints(group)));
   }
 
+  /** Objets sous le pointeur, du dessus vers le dessous. */
+  function objectHits(event: { clientX: number; clientY: number }): { ref: string; node: Element; z: number }[] {
+    const root = sheetEl;
+    if (!root) return [];
+    const seen = new Set<string>();
+    const found: { ref: string; node: Element; z: number }[] = [];
+    for (const el of document.elementsFromPoint(event.clientX, event.clientY)) {
+      if (!(el instanceof Element) || !root.contains(el) || el.closest('#svg-selection')) continue;
+      const ref = hitRef(el);
+      if (!ref || seen.has(ref)) continue;
+      const node = root.querySelector(`[data-kind="zone"][data-pick="${CSS.escape(ref)}"]`)
+        || root.querySelector(`[data-pick="${CSS.escape(ref)}"]`)
+        || root.querySelector(`[data-field="${CSS.escape(ref)}"]`)
+        || root.querySelector(`[data-zone="${CSS.escape(ref)}"]`);
+      if (!(node instanceof Element)) continue;
+      seen.add(ref);
+      const z = Number(node.getAttribute('data-z') || 0);
+      found.push({ ref, node, z: Number.isFinite(z) ? z : 0 });
+    }
+    return found;
+  }
+
+  function focusBoard() {
+    const board = sheetEl;
+    if (!board || document.activeElement === board) return;
+    board.focus({ preventScroll: true });
+  }
+
   function down(event: PointerEvent) {
     if (!editable || event.button !== 0) return;
     itemMenu = null;
     pinned = '';
+    focusBoard();
     const target = event.target instanceof Element ? event.target : null;
     const grip = target?.closest('[data-box-handle]');
     if (grip instanceof SVGElement && marks.length === 1) {
@@ -650,13 +906,11 @@
       startBlock(event);
       return;
     }
-    const aim = curveAim(target);
-    const node = aim?.closest('[data-fixed]') && !aim.closest('[data-pick]')
-      ? null
-      : aim?.closest('[data-pick], [data-ref]');
-    let ref = node?.getAttribute('data-pick') || node?.getAttribute('data-ref') || '';
+    const open = objectHits(event).find(hit => !hit.node.closest('[data-locked]'));
+    const node = open?.node ?? null;
+    let ref = open?.ref || '';
     if (event.detail < 2) ref = outerGroup(ref);
-    const drawn = aim?.closest('[data-kind="svg"]');
+    const drawn = node?.closest('[data-kind="svg"]') ?? curveAim(target)?.closest('[data-kind="svg"]');
     const grouped = !!ref && marks.includes(ref) && marks.length > 1;
     if (drawn instanceof SVGGraphicsElement && ref && drawn.getAttribute('data-pick') === ref && !grouped) {
       event.preventDefault();
@@ -764,6 +1018,22 @@
       shapes: [],
       art: ''
     };
+    const zoneHost = sheetEl?.querySelector(`[data-kind="zone"][data-pick="${CSS.escape(ref)}"]`);
+    if (zoneHost instanceof SVGElement && !rotating && !resizing && !(marks.includes(ref) && marks.length > 1)) {
+      drag.mode = 'zone';
+      drag.canMove = true;
+      drag.ax = Number(zoneHost.getAttribute('x') || 0);
+      drag.ay = Number(zoneHost.getAttribute('y') || 0);
+      drag.mw = Number(zoneHost.getAttribute('width') || 0);
+      drag.mh = Number(zoneHost.getAttribute('height') || 0);
+      drag.relative = zoneHost.getAttribute('data-rel') === '1';
+      drag.ox = Number(zoneHost.getAttribute('data-ox') || 0);
+      drag.oy = Number(zoneHost.getAttribute('data-oy') || 0);
+      drag.sx = Number(zoneHost.getAttribute('data-sx') || 0);
+      drag.sy = Number(zoneHost.getAttribute('data-sy') || 0);
+      primary = ref;
+      marks = [ref];
+    }
     const host = sheetEl?.querySelector(`[data-kind="group"][data-pick="${CSS.escape(ref)}"]`);
     if (host instanceof SVGElement && !rotating && !resizing) {
       drag.mode = 'group';
@@ -776,7 +1046,7 @@
       primary = ref;
       marks = [ref];
     }
-    const block = !rotating && !resizing && drag.mode !== 'group' && marks.includes(ref) && marks.length > 1 ? collectBlock(marks) : null;
+    const block = !rotating && !resizing && drag.mode !== 'group' && drag.mode !== 'zone' && marks.includes(ref) && marks.length > 1 ? collectBlock(marks) : null;
     if (block && (block.members.length || block.shapes.length)) {
       drag.mode = 'move';
       drag.canMove = true;
@@ -788,6 +1058,7 @@
       marks = [ref];
     }
     if (drag.mode === 'rotate') holdSpin();
+    if (drag.mode === 'zone' || drag.mode === 'group' || (drag.mode === 'move' && drag.canMove)) armSnap(drag, movingRefs(drag));
     onpick?.(ref, false);
   }
 
@@ -800,6 +1071,24 @@
   function memberOf(ref: string): Member | null {
     const root = sheetEl;
     if (!root) return null;
+    const zone = root.querySelector(`[data-kind="zone"][data-pick="${CSS.escape(ref)}"]`);
+    if (zone instanceof SVGElement) {
+      return {
+        ref,
+        arrow: false,
+        zone: true,
+        x: Number(zone.getAttribute('x') || 0),
+        y: Number(zone.getAttribute('y') || 0),
+        w: Number(zone.getAttribute('width') || 0),
+        h: Number(zone.getAttribute('height') || 0),
+        ox: Number(zone.getAttribute('data-ox') || 0),
+        oy: Number(zone.getAttribute('data-oy') || 0),
+        sx: Number(zone.getAttribute('data-sx') || 0),
+        sy: Number(zone.getAttribute('data-sy') || 0),
+        relative: zone.getAttribute('data-rel') === '1',
+        spots: []
+      };
+    }
     const arrow = root.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(ref)}"]`);
     if (arrow) {
       const knots = root.querySelector(`[data-knots="${CSS.escape(ref)}"]`);
@@ -900,6 +1189,7 @@
       shapes: block.shapes,
       art: ballIn(block.members)
     };
+    if (drag) armSnap(drag, movingRefs(drag));
   }
 
   function ballIn(members: Member[]): string {
@@ -1005,9 +1295,11 @@
     return size / 2;
   }
 
-  /** Ligne `pitch` ou `zone` : le dessin porte `data-field`, le rectangle de zone `data-zone`. */
+  /** Terrain ou groupe : cadre sans poignées. Une zone est un objet, avec les siennes. */
   function fieldRef(ref: string): boolean {
-    return /(?:^|\/)(?:pitch|zone|group)(?:\/|\.|$)/.test(ref);
+    const name = ref.split('/').pop() || '';
+    if (name === 'group' && groupHasBox(source || '', ref)) return false;
+    return name === 'group' || name.startsWith('pitch');
   }
 
   function fieldNodes(root: ParentNode, ref: string): SVGGraphicsElement[] {
@@ -1079,7 +1371,7 @@
     return flip(next);
   }
 
-  function nodePoint(node: SVGGraphicsElement, event: PointerEvent, frozen?: DOMMatrix | null): { x: number; y: number } | null {
+  function nodePoint(node: SVGGraphicsElement, event: { clientX: number; clientY: number }, frozen?: DOMMatrix | null): { x: number; y: number } | null {
     const matrix = frozen ?? node.getScreenCTM()?.inverse();
     if (!matrix) return null;
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix);
@@ -1101,6 +1393,65 @@
     return host;
   }
 
+  /** Zones de la même liste. Leur bord commun suit pendant le glisser. */
+  function zoneMates(ref: string): { ref: string; x: number; y: number; w: number; h: number; relative: boolean }[] {
+    const sheet = sheetEl;
+    if (!sheet) return [];
+    const parent = (item: string) => item.split('/').slice(0, -2).join('/');
+    const key = parent(ref);
+    const mates: { ref: string; x: number; y: number; w: number; h: number; relative: boolean }[] = [];
+    for (const node of sheet.querySelectorAll('[data-kind="zone"][data-pick]')) {
+      if (!(node instanceof SVGGraphicsElement)) continue;
+      const id = node.getAttribute('data-pick') || '';
+      if (!id || id === ref || parent(id) !== key) continue;
+      const box = boxAttrs(node);
+      if (!(box.w > 0) || !(box.h > 0)) continue;
+      mates.push({ ref: id, x: box.x, y: box.y, w: box.w, h: box.h, relative: node.getAttribute('data-rel') === '1' });
+    }
+    return mates;
+  }
+
+  /** La voisine qui partageait le bord tiré s’étend pendant le geste. L’autre côté reste en place. */
+  function followMates(
+    current: NonNullable<typeof drag>,
+    next: { minX: number; minY: number; maxX: number; maxY: number }
+  ) {
+    const mates = current.mates;
+    const start = current.box;
+    const host = current.fitted?.node;
+    if (!mates?.length || !start || !(host instanceof SVGGraphicsElement)) return;
+    const relative = host.getAttribute('data-rel') === '1';
+    const span = (name: string) => Math.abs(Number(host.getAttribute(name) || 0));
+    const tolX = relative ? 0.001 * (span('data-sx') || 1) : 0.001;
+    const tolY = relative ? 0.001 * (span('data-sy') || 1) : 0.001;
+    const near = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol;
+    const touch = (a0: number, a1: number, b0: number, b1: number, tol: number) => Math.min(a1, b1) - Math.max(a0, b0) > tol;
+    const leftMoved = Math.abs(start.minX - next.minX) > 1e-4;
+    const rightMoved = Math.abs(start.maxX - next.maxX) > 1e-4;
+    const bottomMoved = Math.abs(start.minY - next.minY) > 1e-4;
+    const topMoved = Math.abs(start.maxY - next.maxY) > 1e-4;
+    for (const mate of mates) {
+      if (mate.relative !== relative) continue;
+      let left = mate.x;
+      let right = mate.x + mate.w;
+      let bottom = mate.y;
+      let top = mate.y + mate.h;
+      const touchY = touch(bottom, top, start.minY, start.maxY, tolY);
+      const touchX = touch(left, right, start.minX, start.maxX, tolX);
+      if (rightMoved && touchY && near(left, start.maxX, tolX)) left = next.maxX;
+      if (leftMoved && touchY && near(right, start.minX, tolX)) right = next.minX;
+      if (topMoved && touchX && near(bottom, start.maxY, tolY)) bottom = next.maxY;
+      if (bottomMoved && touchX && near(top, start.minY, tolY)) top = next.minY;
+      const same = near(left, mate.x, 1e-4) && near(right, mate.x + mate.w, 1e-4) && near(bottom, mate.y, 1e-4) && near(top, mate.y + mate.h, 1e-4);
+      if (same) continue;
+      if (!(right - left > tolX) || !(top - bottom > tolY)) {
+        paintZone(mate.ref, mate.x, mate.y, mate.w, mate.h);
+        continue;
+      }
+      paintZone(mate.ref, left, bottom, right - left, top - bottom);
+    }
+  }
+
   function applyBox(
     current: NonNullable<typeof drag>,
     next: { minX: number; minY: number; maxX: number; maxY: number }
@@ -1118,6 +1469,11 @@
     }
     const cx = (next.minX + next.maxX) / 2;
     const cy = (next.minY + next.maxY) / 2;
+    if (fitted.kind === 'zone') {
+      paintZone(current.ref, next.minX, next.minY, next.maxX - next.minX, next.maxY - next.minY);
+      followMates(current, next);
+      return null;
+    }
     if (fitted.kind === 'shape') {
       let anchorX = start.minX;
       let anchorY = start.maxY;
@@ -1155,6 +1511,233 @@
     return null;
   }
 
+  const EDGE_POINTS: Record<string, number[]> = {
+    n: [0, 1, 2],
+    s: [6, 7, 8],
+    e: [2, 5, 8],
+    w: [0, 3, 6],
+    ne: [2],
+    nw: [0],
+    se: [8],
+    sw: [6]
+  };
+
+  function screenOf(node: SVGGraphicsElement, x: number, y: number): SnapPoint | null {
+    const ctm = node.getScreenCTM();
+    if (!ctm) return null;
+    const point = new DOMPoint(x, y).matrixTransform(ctm);
+    return { x: point.x, y: point.y };
+  }
+
+  /** Neuf points du cadre, dans l’ordre de `boxPoints`, puis rien si le cadre manque. */
+  function framePoints(node: SVGGraphicsElement): SnapPoint[] {
+    const box = ownBox(node);
+    if (!box) return [];
+    const points: SnapPoint[] = [];
+    for (const point of boxPoints(box.x, box.y, box.width, box.height)) {
+      const screen = screenOf(node, point.x, point.y);
+      if (screen) points.push(screen);
+    }
+    return points.length === 9 ? points : [];
+  }
+
+  /** Poignées, centre, et sommets d’un chemin. */
+  function nodePoints(node: SVGGraphicsElement, ref: string): { frame: SnapPoint[]; all: SnapPoint[] } {
+    const frame = framePoints(node);
+    const all = [...frame];
+    const shape = source ? readShape(source, ref) : null;
+    const d = shape?.tag === 'path' ? shape.attrs.d || '' : node.tagName.toLowerCase() === 'path' ? node.getAttribute('d') || '' : '';
+    if (d) {
+      for (const anchor of pathAnchors(d)) {
+        const screen = screenOf(node, anchor.x, anchor.y);
+        if (screen) all.push(screen);
+      }
+    }
+    return { frame, all };
+  }
+
+  function held(ref: string, skip: Set<string>): boolean {
+    for (const item of skip) {
+      if (ref === item || ref.startsWith(`${item}/`)) return true;
+    }
+    return false;
+  }
+
+  function isPitch(ref: string): boolean {
+    return /(?:^|\/)pitch(?:\.|\/|$)/.test(ref);
+  }
+
+  /** Le dessin du terrain, pas l’étiquette qui porte le même ref. */
+  function pitchNode(root: ParentNode, ref: string): SVGGraphicsElement | null {
+    const drawn = [...root.querySelectorAll(`[data-field="${CSS.escape(ref)}"]`)]
+      .find((node): node is SVGGraphicsElement => node instanceof SVGGraphicsElement && node.tagName.toLowerCase() === 'svg');
+    return drawn ?? null;
+  }
+
+  /** Rectangle de la ligne du terrain. Le dessin complet inclut le but, qui dépasse cette ligne. */
+  function outlinePoints(node: SVGGraphicsElement): SnapPoint[] | null {
+    let best: SVGRectElement | null = null;
+    let area = 0;
+    for (const item of node.querySelectorAll('rect')) {
+      if (!(item instanceof SVGRectElement)) continue;
+      const w = Number(item.getAttribute('width'));
+      const h = Number(item.getAttribute('height'));
+      if (!(w > 0) || !(h > 0) || w * h <= area) continue;
+      area = w * h;
+      best = item;
+    }
+    if (!best) return null;
+    const x = Number(best.getAttribute('x') || 0);
+    const y = Number(best.getAttribute('y') || 0);
+    const w = Number(best.getAttribute('width'));
+    const h = Number(best.getAttribute('height'));
+    const points: SnapPoint[] = [];
+    for (const point of boxPoints(x, y, w, h)) {
+      const screen = screenOf(best, point.x, point.y);
+      if (screen) points.push(screen);
+    }
+    return points.length === 9 ? points : null;
+  }
+
+  /** Points cibles : objets sélectionnables, sans l’objet déplacé ni ses enfants, plus le cadre du terrain. */
+  function snapTargets(skip: Set<string>): SnapPoint[] {
+    const root = sheetEl;
+    if (!root) return [];
+    const chosen = new Map<string, SVGGraphicsElement>();
+    for (const node of root.querySelectorAll('[data-pick]')) {
+      if (!(node instanceof SVGGraphicsElement)) continue;
+      if (node.closest('#svg-selection, #svg-snap, #svg-edit')) continue;
+      const ref = node.getAttribute('data-pick') || '';
+      if (!ref || held(ref, skip) || chosen.has(ref)) continue;
+      const graphic = graphicOf(root, ref);
+      if (graphic) chosen.set(ref, graphic);
+    }
+    for (const [ref] of chosen) {
+      if (!isPitch(ref)) continue;
+      const drawn = pitchNode(root, ref);
+      if (drawn) chosen.set(ref, drawn);
+    }
+    for (const node of root.querySelectorAll('[data-field]')) {
+      if (!(node instanceof SVGGraphicsElement) || node.tagName.toLowerCase() !== 'svg') continue;
+      const ref = node.getAttribute('data-field') || '';
+      if (!ref || held(ref, skip) || !isPitch(ref) || chosen.has(ref)) continue;
+      chosen.set(ref, node);
+    }
+    const points: SnapPoint[] = [];
+    for (const [ref, node] of chosen) {
+      const frame = isPitch(ref) ? outlinePoints(node) : null;
+      points.push(...(frame ?? nodePoints(node, ref).all));
+    }
+    return points;
+  }
+
+  function movingRefs(current: NonNullable<typeof drag>): string[] {
+    if (current.members.length || current.shapes.length) {
+      return [...current.members.map(item => item.ref), ...current.shapes.map(item => item.ref)];
+    }
+    return current.ref ? [current.ref] : [];
+  }
+
+  function armSnap(current: NonNullable<typeof drag>, refs: string[], edge?: string) {
+    const moving: SnapPoint[] = [];
+    const indexes = edge ? EDGE_POINTS[edge] : null;
+    for (const ref of refs) {
+      const node = sheetEl ? graphicOf(sheetEl, ref) : null;
+      if (!node) continue;
+      const points = nodePoints(node, ref);
+      if (!indexes) {
+        moving.push(...points.all);
+        continue;
+      }
+      for (const index of indexes) {
+        const point = points.frame[index];
+        if (point) moving.push(point);
+      }
+    }
+    const corner = edge === 'ne' || edge === 'nw' || edge === 'se' || edge === 'sw';
+    current.snap = {
+      moving,
+      targets: snapTargets(new Set(refs)),
+      axes: !edge || corner
+        ? { x: true, y: true }
+        : { x: edge.includes('e') || edge.includes('w'), y: edge.includes('n') || edge.includes('s') },
+      track: edge ? 'pointer' : 'delta'
+    };
+  }
+
+  function paintSnap(guides: SnapGuide[]) {
+    const root = sheetEl?.querySelector('svg');
+    if (!(root instanceof SVGSVGElement)) return;
+    let host = root.querySelector('#svg-snap');
+    if (!guides.length) {
+      host?.remove();
+      return;
+    }
+    const into = root.getScreenCTM()?.inverse();
+    if (!into) return;
+    if (!(host instanceof SVGGElement)) {
+      host = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      host.id = 'svg-snap';
+      root.appendChild(host);
+    }
+    host.replaceChildren();
+    host.setAttribute('pointer-events', 'none');
+    root.appendChild(host);
+    for (const guide of guides) {
+      let from = guide.from;
+      let to = guide.to;
+      if (Math.abs(to - from) < 1) {
+        from -= 12;
+        to += 12;
+      }
+      const start = guide.axis === 'x' ? new DOMPoint(guide.at, from) : new DOMPoint(from, guide.at);
+      const end = guide.axis === 'x' ? new DOMPoint(guide.at, to) : new DOMPoint(to, guide.at);
+      const a = start.matrixTransform(into);
+      const b = end.matrixTransform(into);
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      line.setAttribute('x1', String(a.x));
+      line.setAttribute('y1', String(a.y));
+      line.setAttribute('x2', String(b.x));
+      line.setAttribute('y2', String(b.y));
+      line.setAttribute('stroke', '#facc15');
+      line.setAttribute('stroke-width', '1');
+      line.setAttribute('vector-effect', 'non-scaling-stroke');
+      line.setAttribute('pointer-events', 'none');
+      host.appendChild(line);
+    }
+  }
+
+  function clearSnap() {
+    sheetEl?.querySelector('#svg-snap')?.remove();
+  }
+
+  function raiseSnap() {
+    const host = sheetEl?.querySelector('#svg-snap');
+    host?.parentElement?.appendChild(host);
+  }
+
+  /** Pointeur décalé de l’aimant. Alt le laisse tel quel. */
+  function snapPointer(event: PointerEvent, current: NonNullable<typeof drag>): { clientX: number; clientY: number } {
+    const raw = { clientX: event.clientX, clientY: event.clientY };
+    const snap = current.snap;
+    if (!snap || event.altKey) {
+      clearSnap();
+      return raw;
+    }
+    const dx = event.clientX - current.startX;
+    const dy = event.clientY - current.startY;
+    const moving = snap.moving.map(point => ({
+      x: snap.track === 'pointer' && snap.axes.x ? event.clientX : point.x + (snap.axes.x ? dx : 0),
+      y: snap.track === 'pointer' && snap.axes.y ? event.clientY : point.y + (snap.axes.y ? dy : 0)
+    }));
+    const shift = snapShift(moving, snap.targets, SNAP_PX, snap.axes);
+    paintSnap(shift.guides);
+    return {
+      clientX: event.clientX + (snap.axes.x ? shift.dx : 0),
+      clientY: event.clientY + (snap.axes.y ? shift.dy : 0)
+    };
+  }
+
   function startBox(event: PointerEvent, edge: string, ref: string) {
     const root = sheetEl;
     const graphic = root ? graphicOf(root, ref) : null;
@@ -1167,7 +1750,7 @@
       ? { minX: local.x, minY: local.y, maxX: local.x + local.width, maxY: local.y + local.height }
       : worldBoxOf(graphic);
     if (!box) return;
-    const kind = graphic.hasAttribute('data-ball') ? 'ball' : kindAttr === 'svg' ? 'shape' : kindAttr === 'player' ? 'player' : 'mark';
+    const kind = graphic.hasAttribute('data-ball') ? 'ball' : kindAttr === 'svg' ? 'shape' : kindAttr === 'player' ? 'player' : kindAttr === 'zone' ? 'zone' : 'mark';
     const read = kind === 'shape' && source ? readShape(source, ref) : null;
     const attrs = read?.attrs ?? {};
     let ux = 1;
@@ -1200,9 +1783,11 @@
       members: [], shapes: [], art: '',
       edge,
       box,
+      mates: kind === 'zone' ? zoneMates(ref) : undefined,
       plane: kind === 'shape' ? graphic.getScreenCTM()?.inverse() ?? null : null,
       fitted: { kind, node: graphic, tag: read?.tag || graphic.tagName.toLowerCase(), attrs, ux, uy, fit }
     };
+    if (drag) armSnap(drag, [ref], edge);
   }
 
   /** Cercle dessiné : toujours étirable, jamais déformable. Un autre tracé est déformable, sauf `data-fit` explicite. Le reste suit data-fit, absent vaut none. */
@@ -1230,7 +1815,8 @@
   ): { minX: number; minY: number; maxX: number; maxY: number } | null {
     if (!current.box || !current.edge) return current.box ?? null;
     const lock = current.fitted?.tag === 'circle' || current.fitted?.fit !== 'free';
-    if (current.fitted?.kind === 'shape') return localSized(current.box, current.edge, world, lock);
+    // Le cadre est retourné : « n » est le petit y, « s » le grand y.
+    if (current.fitted?.kind === 'shape' || current.fitted?.kind === 'zone') return localSized(current.box, current.edge, world, lock);
     return lock ? ratioBox(current.box, current.edge, world) : resizedBox(current.box, current.edge, world);
   }
 
@@ -1381,6 +1967,7 @@
         placeStem(group, midX, frameY + frameH, midX, frameY + frameH / 2 + along / sy, space, hitRadius);
       }
       root.appendChild(group);
+      raiseSnap();
       return;
     }
     const fit = rootScreen || root.createSVGMatrix();
@@ -1414,6 +2001,7 @@
     }
     paintFrame(group, minX - pad, minY - pad, maxX - minX + pad * 2, maxY - minY + pad * 2, marks.length > 1, handles, space);
     root.appendChild(group);
+    raiseSnap();
   }
 
   /** Tige du milieu du côté jusqu'au bouton, à la même distance du centre que les coins. */
@@ -1470,9 +2058,9 @@
     const found: string[] = [];
     const root = sheetEl;
     if (!root) return found;
-    for (const node of root.querySelectorAll('[data-pick]')) {
-      const ref = node.getAttribute('data-pick') || '';
-      if (!ref || found.includes(ref) || node.closest('[data-fixed]')) continue;
+    for (const node of root.querySelectorAll('[data-pick], [data-field]')) {
+      const ref = node.getAttribute('data-pick') || node.getAttribute('data-field') || '';
+      if (!ref || found.includes(ref) || node.closest('[data-locked]') || node.closest('#svg-selection')) continue;
       const box = node.getBoundingClientRect();
       if (box.width < 1 && box.height < 1) continue;
       if (box.right < left || box.left > right || box.bottom < top || box.top > bottom) continue;
@@ -1613,7 +2201,8 @@
         current.moved = true;
         grabbing = true;
       }
-      const world = current.fitted?.kind === 'shape' ? nodePoint(current.fitted.node, event, current.plane) : worldAt(event);
+      const pointer = snapPointer(event, current);
+      const world = current.fitted?.kind === 'shape' ? nodePoint(current.fitted.node, pointer, current.plane) : worldAt(pointer);
       if (!world || !current.box || !current.edge) return;
       const next = nextBox(current, world);
       if (next) applyBox(current, next);
@@ -1653,13 +2242,20 @@
       current.moved = true;
       grabbing = true;
     }
-    const world = worldAt(event);
+    const pointer = snapPointer(event, current);
+    const world = worldAt(pointer);
     if (!world) return;
+    if (current.mode === 'zone') {
+      paintZone(current.ref, current.ax + world.x - current.worldX, current.ay + world.y - current.worldY, current.mw, current.mh);
+      placeSelection();
+      return;
+    }
     if (current.members.length || current.shapes.length) {
       const dx = world.x - current.worldX;
       const dy = world.y - current.worldY;
       for (const member of current.members) {
-        if (member.arrow) slideArrow(member, dx, dy);
+        if (member.zone) paintZone(member.ref, member.x + dx, member.y + dy, member.w || 0, member.h || 0);
+        else if (member.arrow) slideArrow(member, dx, dy);
         else shift(member.ref, member.x + dx, member.y + dy, false);
         if (member.ref === current.art) placeBallArt(member.x + dx, member.y + dy);
       }
@@ -1685,10 +2281,12 @@
     try {
       if (sheetEl?.hasPointerCapture(event.pointerId)) sheetEl.releasePointerCapture(event.pointerId);
     } catch { /* le pointeur n’est plus actif */ }
+    const pointer = current?.moved && current.snap ? snapPointer(event, current) : event;
+    clearSnap();
     if (!current) return;
     if (current.mode === 'box') {
       if (current.moved && current.box && current.edge && current.fitted) {
-        const world = current.fitted.kind === 'shape' ? nodePoint(current.fitted.node, event, current.plane) : worldAt(event);
+        const world = current.fitted.kind === 'shape' ? nodePoint(current.fitted.node, pointer, current.plane) : worldAt(pointer);
         const next = world ? nextBox(current, world) : current.box;
         if (!next) return;
         const shaped = applyBox(current, next);
@@ -1699,6 +2297,25 @@
             marks = [nextRef];
           }
           onshape?.(current.ref, shaped.attrs, shaped.tag);
+        }
+        else if (current.fitted.kind === 'zone') {
+          const node = current.fitted.node;
+          const ox = Number(node.getAttribute('data-ox') || 0);
+          const oy = Number(node.getAttribute('data-oy') || 0);
+          const sx = Number(node.getAttribute('data-sx') || 0);
+          const sy = Number(node.getAttribute('data-sy') || 0);
+          const rel = node.getAttribute('data-rel') === '1';
+          const part = (value: number, origin: number, span: number) => rel ? (span ? (value - origin) / span : 0) : value - origin;
+          const edge = current.edge || '';
+          const across = edge.includes('e') || edge.includes('w');
+          const along = edge.includes('n') || edge.includes('s');
+          onresize?.(
+            current.ref,
+            across ? part(next.maxX, ox, sx) - part(next.minX, ox, sx) : null,
+            along ? part(next.maxY, oy, sy) - part(next.minY, oy, sy) : null,
+            part((next.minX + next.maxX) / 2, ox, sx),
+            part((next.minY + next.maxY) / 2, oy, sy)
+          );
         }
         else if (current.fitted.kind !== 'shape') {
           const across = current.edge.includes('e') || current.edge.includes('w');
@@ -1728,10 +2345,10 @@
       return;
     }
     if (!current.moved) {
-      onpick?.(current.ref, true);
+      onpick?.(current.ref, false);
       return;
     }
-    const world = worldAt(event);
+    const world = worldAt(pointer);
     if (current.mode === 'knot') {
       if (!world) return;
       const stored = storedAt(current.ref, world);
@@ -1757,6 +2374,16 @@
       return;
     }
     if (!world) return;
+    if (current.mode === 'zone') {
+      const dx = world.x - current.worldX;
+      const dy = world.y - current.worldY;
+      const cx = current.ax + dx + current.mw / 2;
+      const cy = current.ay + dy + current.mh / 2;
+      const x = current.relative ? (current.sx ? (cx - current.ox) / current.sx : 0) : cx - current.ox;
+      const y = current.relative ? (current.sy ? (cy - current.oy) / current.sy : 0) : cy - current.oy;
+      onmove?.(current.ref, x, y);
+      return;
+    }
     if (current.mode === 'group') {
       const dx = world.x - current.worldX;
       const dy = world.y - current.worldY;
@@ -1789,10 +2416,12 @@
             dy: member.relative ? (member.sy ? dy / member.sy : 0) : dy
           });
         } else {
+          const px = member.x + dx + (member.zone ? (member.w || 0) / 2 : 0);
+          const py = member.y + dy + (member.zone ? (member.h || 0) / 2 : 0);
           moves.push({
             ref: member.ref,
-            x: member.relative ? (member.sx ? (member.x + dx - member.ox) / member.sx : 0) : member.x + dx - member.ox,
-            y: member.relative ? (member.sy ? (member.y + dy - member.oy) / member.sy : 0) : member.y + dy - member.oy
+            x: member.relative ? (member.sx ? (px - member.ox) / member.sx : 0) : px - member.ox,
+            y: member.relative ? (member.sy ? (py - member.oy) / member.sy : 0) : py - member.oy
           });
         }
       }
@@ -1844,21 +2473,39 @@
     return Object.is(n, -0) ? 0 : n;
   }
 
+  function typing(event: KeyboardEvent): boolean {
+    const target = event.target;
+    if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"], .monaco-editor')) return true;
+    const dialog = [...document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"]')].find(node => !node.contains(sheetEl));
+    return Boolean(dialog);
+  }
+
   function dropSelection(event: KeyboardEvent) {
     if (event.key === 'Escape' && itemMenu) {
       itemMenu = null;
       return;
     }
-    if (event.key !== 'Delete' || !editable || !marks.length) return;
-    const target = event.target;
-    if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"], .monaco-editor')) return;
+    if (!editable || typing(event)) return;
+    if (event.key === 'Delete') {
+      if (!marks.length) return;
+      event.preventDefault();
+      const refs = [...marks];
+      pinned = '';
+      primary = selected;
+      marks = [];
+      onpick?.('');
+      onforget?.(refs);
+      return;
+    }
+    if (event.key !== 'c' && event.key !== 'C') return;
+    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || !marks.length) return;
     event.preventDefault();
-    const refs = [...marks];
-    pinned = '';
-    primary = selected;
-    marks = [];
-    onpick?.('');
-    onforget?.(refs);
+    const created = onclones?.([...marks]) || [];
+    if (!created.length) return;
+    const focus = created[created.length - 1];
+    pinned = focus;
+    primary = focus;
+    marks = created;
   }
 
   /** L’anneau d’un joueur porte le `data-pick`. Les paramètres sont sur le groupe. */
@@ -1876,8 +2523,8 @@
     const curve = target.closest('[data-curve-hit]')?.getAttribute('data-for');
     if (curve) return curve;
     if (target.closest('[data-shape-ui]') && boundShape?.ref) return boundShape.ref;
-    const node = target.closest('[data-pick], [data-ref], [data-zone]');
-    const picked = node?.getAttribute('data-pick') || node?.getAttribute('data-ref') || node?.getAttribute('data-zone') || '';
+    const node = target.closest('[data-pick], [data-ref], [data-zone], [data-field]');
+    const picked = node?.getAttribute('data-pick') || node?.getAttribute('data-ref') || node?.getAttribute('data-zone') || node?.getAttribute('data-field') || '';
     if (picked) return picked;
     const knots = target.closest('[data-knots]')?.getAttribute('data-knots') || '';
     if (knots) return knots;
@@ -1935,6 +2582,7 @@
     remove: number | null;
     arrowAdd: boolean;
     arrowRemove: boolean;
+    background: boolean;
   };
 
   let itemMenu = $state<ItemMenu | null>(null);
@@ -1949,11 +2597,14 @@
   function openItemMenu(event: MouseEvent) {
     if (!editable) return;
     const target = event.target instanceof Element ? event.target : null;
-    let ref = hitRef(target);
+    const hits = objectHits(event);
+    let ref = chooseTarget(hits.map(hit => ({ ref: hit.ref, z: hit.z })), selected || '');
     if (event.detail < 2) ref = outerGroup(ref);
     event.preventDefault();
     if (!ref) {
-      itemMenu = null;
+      itemMenu = onstyles
+        ? { x: event.clientX, y: event.clientY, ref: '', add: null, remove: null, arrowAdd: false, arrowRemove: false, background: true }
+        : null;
       return;
     }
     event.stopPropagation();
@@ -1979,7 +2630,7 @@
       arrowAdd = points.length >= 2;
       arrowRemove = !!host && host.querySelectorAll('[data-role="via"]').length > 0;
     }
-    itemMenu = { x: event.clientX, y: event.clientY, ref, add, remove, arrowAdd, arrowRemove };
+    itemMenu = { x: event.clientX, y: event.clientY, ref, add, remove, arrowAdd, arrowRemove, background: false };
   }
 
   function addMenuNode() {
@@ -2037,8 +2688,10 @@
   $effect(() => {
     const menu = itemMenu;
     if (!menu) return;
+    const text = untrack(() => source || '');
+    const layer = sheetEl?.closest('dialog') ?? document.body;
     const app = mount(ItemContextMenu, {
-      target: document.body,
+      target: layer,
       props: {
         x: menu.x,
         y: menu.y,
@@ -2049,12 +2702,24 @@
         ondelete: deleteMenuItem,
         onclone: cloneMenuItem,
         canGroup: sameList(marks),
-        canUngroup: marks.length === 1 && marks[0].endsWith('/group'),
-        ungroupTitle: marks.length === 1 && groupBlocksUngroup(source || '', marks[0]) ? 'le groupe parent a déjà un terrain' : '',
+        canUngroup: marks.length === 1 && marks[0].endsWith('/group') && !groupHasBox(text, marks[0]),
+        ungroupTitle: marks.length === 1 && groupBlocksUngroup(text, marks[0]) ? 'le groupe parent a déjà un terrain' : '',
         ongroup: () => {
           const refs = [...marks];
           itemMenu = null;
           ongroup?.(refs);
+        },
+        background: menu.background,
+        onstyles: () => {
+          itemMenu = null;
+          onstyles?.();
+        },
+        lockLabel: menu.background || !menu.ref ? '' : selectionLocked(menu.ref) ? 'Débloquer la sélection' : 'Bloquer la sélection',
+        onlock: () => {
+          const ref = menu.ref;
+          const locked = selectionLocked(ref);
+          itemMenu = null;
+          onlock?.(ref, !locked);
         },
         onungroup: () => {
           const ref = marks[0] || '';
@@ -2070,8 +2735,23 @@
         }
       }
     });
-    return () => { void unmount(app); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      itemMenu = null;
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      void unmount(app);
+    };
   });
+
+  function selectionLocked(ref: string): boolean {
+    const node = sheetEl?.querySelector(`[data-pick="${CSS.escape(ref)}"], [data-field="${CSS.escape(ref)}"], [data-zone="${CSS.escape(ref)}"]`);
+    return Boolean(node?.closest('[data-locked]'));
+  }
 
   function pickAt(event: MouseEvent) {
     if (!editable) return;
@@ -2091,12 +2771,15 @@
     const viaCount = group ? group.querySelectorAll('[data-role="via"]').length : 0;
     const motif = arrowNode?.getAttribute('data-motif') || 'none';
     const shape = drawn ? {
-      fill: drawn.attrs.fill || '',
-      stroke: drawn.attrs.stroke || '',
       kind,
       canAdd: kind != null && anchors.length >= 2,
       canRemove: kind != null && anchors.length > 2
     } : null;
+    const label = ref.split('/').filter(Boolean).pop() || '';
+    const markup = genreOf(label) === 'zone'
+      ? (library.find(entry => entry.id === label)?.svgs.map(asset => asset.markup).join('\n') || '')
+      : '';
+    const style = readStyle(text, ref, markup);
     const arrow = arrowNode ? {
       wave: motif === 'sine' || motif === 'zigzag',
       waveValue: numberAttr(arrowNode, 'data-wave', 0.7),
@@ -2104,20 +2787,20 @@
       canAdd: points.length >= 2,
       canRemove: viaCount > 0
     } : null;
-    const label = ref.split('/').filter(Boolean).pop() || '';
-    if (!label && !sections.length && !shape && !arrow) return null;
+    if (!label && !sections.length && !shape && !style && !arrow) return null;
     const pathLike = drawn?.tag === 'path' && kind != null;
     return {
       kind: label,
       sections,
       shape,
+      style,
       arrow,
       setParam: (key, value) => {
         const section = paramSections(ref).find(item => item.key === key);
         if (!section || value === section.current) return;
         onparam?.(ref, key, value);
       },
-      paint: (name, value) => onpaint?.(ref, name, value),
+      restyle: (next) => onstyle?.(ref, next),
       setKind: (next) => {
         const current = readShape(source || '', ref);
         if (!current) return;
@@ -2260,7 +2943,22 @@
       onEdit: (attrs, commit) => {
         placeSelection();
         if (commit) onshape?.(ref, attrs);
-      }
+      },
+      points: () => nodePoints(node, ref).all,
+      snap: (pointer, start, moving) => {
+        if (pointer.altKey) {
+          clearSnap();
+          return { clientX: pointer.clientX, clientY: pointer.clientY };
+        }
+        const shifted = moving.map(point => ({
+          x: point.x + pointer.clientX - start.clientX,
+          y: point.y + pointer.clientY - start.clientY
+        }));
+        const magnet = snapShift(shifted, snapTargets(new Set([ref])), SNAP_PX);
+        paintSnap(magnet.guides);
+        return { clientX: pointer.clientX + magnet.dx, clientY: pointer.clientY + magnet.dy };
+      },
+      snapEnd: () => clearSnap()
     });
     boundShape = { ref, node, grab: controls.grab, refresh: controls.refresh, dispose: controls.dispose };
     placeSelection();

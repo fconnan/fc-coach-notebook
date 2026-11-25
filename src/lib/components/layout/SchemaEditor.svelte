@@ -1,17 +1,25 @@
 <script lang="ts">
   import { onDestroy, untrack, type Snippet } from 'svelte';
+  import { get } from 'svelte/store';
   import { parse } from 'yaml';
   import { readSchema } from '$lib/schema/layout';
   import { insertElement, insertShape, pitchOfSource } from '$lib/schema/assist';
-  import { addVia, clearArg, cloneItem, groupChildRefs, groupItems, itemAt, itemOffset, moveKnot, movePoint, paintShape, relocate, removeItems, removeVia, retagShape, setAngle, setArg, setSize, setTravel, ungroupItems, writeShape, type KnotRole } from '$lib/schema/edit';
+  import { addVia, clearArg, cloneItem, groupChildRefs, groupItems, groupSchema, inlineGroup, itemAt, itemOffset, moveKnot, movePoint, readArg, relocate, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, setAngle, setArg, setSize, setTravel, ungroupItems, writeShape, writeStyle, type KnotRole } from '$lib/schema/edit';
+  import { refreshLibrary } from '$lib/schema/preview';
+  import { directoryNameIssue } from '$lib/workspace/model';
+  import { rememberLibraryFile } from '$lib/workspace/state';
+  import type ElementEditDialogComponent from './ElementEditDialog.svelte';
   import { DRAW_SHAPES } from '$lib/editor/drawShapes';
   import { callDefaults, documentChoices, paramChoices, writeDefaults } from '$lib/schema/parameters';
   import type { LibraryEntry } from '$lib/schema/types';
   import { toolbarTiles } from '$lib/schema/toolbar';
-  import { clearSettings, publishSettings, settings, settingsAsk } from '$lib/schema/viewStyles';
+  import { styleKind, styleWrites, type ShapeStyle } from '$lib/schema/shapeStyle';
+  import { clearSettings, publishSettings, settings, settingsAsk, storeSettings } from '$lib/schema/viewStyles';
   import { behaviorOf } from '$lib/schema/behavior';
+  import { genreOf } from '$lib/schema/items';
   import { libraryFor, paramChoicePreview } from '$lib/schema/scene';
   import ChoiceDialog, { type ChoiceTile } from './ChoiceDialog.svelte';
+  import ShapeStyleDialog from './ShapeStyleDialog.svelte';
   import DrawTools from './DrawTools.svelte';
   import ObjectBar, { type ObjectTools } from './ObjectBar.svelte';
   import StyleDialog from './StyleDialog.svelte';
@@ -29,6 +37,7 @@
     exerciseId = '',
     element = false,
     elementId = '',
+    bare = false,
     onchange
   }: {
     source: string;
@@ -38,9 +47,12 @@
     exerciseId?: string;
     element?: boolean;
     elementId?: string;
+    /** Édition d’un élément dans une boîte : Monaco et l’aperçu, sans les barres d’éléments, de propriétés et d’animation. */
+    bare?: boolean;
     onchange: (text: string) => void;
   } = $props();
 
+  let root = $state<HTMLDivElement | null>(null);
   let host = $state<HTMLDivElement | null>(null);
   let editorReady = $state(false);
   let fault = $state('');
@@ -52,7 +64,17 @@
   let fitZoom = $state<(() => void) | undefined>(undefined);
   let animation = $state<Snippet | undefined>();
   let fileStylesOpen = $state(false);
+  let styleOpen = $state(false);
+  let styleRef = $state('');
   let objectTools = $state<ObjectTools | null>(null);
+  const propertyTools = $derived(objectTools?.kind ? objectTools : null);
+  const canModify = $derived.by(() => {
+    source;
+    return Boolean(picked && canEdit(picked));
+  });
+  let pinnedLibrary = $state<LibraryEntry[] | null>(null);
+  let libraryOverride = $state<LibraryEntry[] | null>(null);
+  const shownLibrary = $derived(pinnedLibrary === library && libraryOverride ? libraryOverride : library);
 
   type YamlEditor = {
     setValue(value: string): void;
@@ -82,13 +104,13 @@
 
   const currentPitch = $derived(pitchOfSource(source));
   const pickerCategory = $derived(picker === null ? null : $settings.toolbar[picker] || null);
-  const pickerTiles = $derived(pickerCategory ? toolbarTiles(pickerCategory, library).filter(tile => tile.entry) : []);
+  const pickerTiles = $derived(pickerCategory ? toolbarTiles(pickerCategory, shownLibrary).filter(tile => tile.entry) : []);
   const pickerTitle = $derived(pickerCategory?.name || 'Éléments');
   const elementChoices = $derived<ChoiceTile[]>(pickerTiles.map((tile, index) => ({
     id: String(index),
     label: tile.label,
     preview: tile.preview,
-    current: Boolean(tile.entry && behaviorOf(tile.entry.doc, new Map(library.map(item => [item.id, item]))).frame && tile.entry.id === currentPitch)
+    current: Boolean(tile.entry && behaviorOf(tile.entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && tile.entry.id === currentPitch)
   })));
   const curves: { id: 'smooth' | 'line' | 'free'; label: string }[] = [
     { id: 'smooth', label: 'Courbe' },
@@ -98,8 +120,7 @@
   const paramTiles = $derived.by((): ChoiceTile[] => {
     const key = paramKey;
     if (!key || !picked || !objectTools) return [];
-    const map = libraryFor('', library);
-    if (key === 'fill' || key === 'stroke') return [];
+    const map = libraryFor('', shownLibrary);
     if (key === 'curve' && objectTools.shape?.kind) {
       const kind = objectTools.shape.kind;
       return curves.map(item => ({
@@ -130,19 +151,22 @@
       return null;
     }
   });
-  const fileChoices = $derived(parsedDoc ? documentChoices(parsedDoc, library, elementId) : []);
+  const fileChoices = $derived(parsedDoc ? documentChoices(parsedDoc, shownLibrary, elementId) : []);
   const fileSelected = $derived(callDefaults(parsedDoc));
 
-  const defaultChoices = $derived(library.flatMap(entry => {
+  const defaultChoices = $derived(shownLibrary.flatMap(entry => {
     const own = (entry.doc.parameters || []).some(item => item && typeof item === 'object' && !Array.isArray(item) && Object.keys(item).length > 0);
     if (!own) return [];
-    return paramChoices(entry, library).map(choice => ({ element: entry.id, key: choice.key, names: choice.names }));
+    return paramChoices(entry, shownLibrary).map(choice => ({ element: entry.id, key: choice.key, names: choice.names }));
   }));
   $effect(() => {
-    publishSettings(defaultChoices, library);
+    if (bare) return;
+    publishSettings(defaultChoices, shownLibrary);
   });
 
-  onDestroy(() => clearSettings());
+  onDestroy(() => {
+    if (!bare) clearSettings();
+  });
 
   function pickFileStyle(element: string, key: string, value: string) {
     if ((fileSelected[element]?.[key] || '') === value) return;
@@ -150,8 +174,8 @@
   }
 
   function choicesOf(element: string) {
-    const entry = library.find(item => item.id === element);
-    return entry ? paramChoices(entry, library) : [];
+    const entry = shownLibrary.find(item => item.id === element);
+    return entry ? paramChoices(entry, shownLibrary) : [];
   }
 
   function takeAnimation(bar: Snippet | undefined) {
@@ -240,8 +264,173 @@
     picked = children[0] || '';
   }
 
+  function near(value: number, target: number): boolean {
+    return Math.abs(value - target) < 0.0005;
+  }
+
+  function zoneRef(ref: string): boolean {
+    return genreOf(ref.split('/').pop() || '') === 'zone';
+  }
+
+  /** Une zone qui recouvre son parent omet le centre (0,5) et la taille (1). */
+  function tidyZone(source: string, ref: string, values: { x?: number | null; y?: number | null; w?: number | null; h?: number | null }): string {
+    if (!zoneRef(ref) || readArg(source, ref, 'unit') === 'meters') return source;
+    const width = values.w ?? readNumArg(source, ref, 'w') ?? 1;
+    const height = values.h ?? readNumArg(source, ref, 'h') ?? 1;
+    let next = source;
+    if (values.x != null && near(width, 1) && near(values.x, 0.5)) next = clearArg(next, ref, 'x');
+    if (values.y != null && near(height, 1) && near(values.y, 0.5)) next = clearArg(next, ref, 'y');
+    if (values.w != null && near(values.w, 1)) next = clearArg(next, ref, 'w');
+    if (values.h != null && near(values.h, 1)) next = clearArg(next, ref, 'h');
+    return next;
+  }
+
+  function readNumArg(source: string, ref: string, key: string): number | null {
+    const raw = readArg(source, ref, key);
+    if (raw == null || raw === '') return null;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : null;
+  }
+
+  let ElementEditDialog = $state<typeof ElementEditDialogComponent | null>(null);
+  let editOpen = $state(false);
+  let editRef = $state('');
+  let editId = $state('');
+  let editFile = $state('');
+  let editKind = $state<'file' | 'group'>('file');
+  let editDraft = $state('');
+
+  function canEdit(ref: string): boolean {
+    const id = ref.split('/').filter(Boolean).pop() || '';
+    if (!id) return false;
+    if (id === 'group') return groupSchema(yamlEditor?.getValue() || '', ref) != null;
+    const entry = shownLibrary.find(item => item.id === id);
+    return Boolean(entry?.doc.items?.length);
+  }
+
+  function openEdit(ref: string) {
+    const id = ref.split('/').filter(Boolean).pop() || '';
+    if (id === 'group') {
+      const text = groupSchema(yamlEditor?.getValue() || '', ref);
+      if (!text) return;
+      editKind = 'group';
+      editRef = ref;
+      editId = 'groupe';
+      editFile = '';
+      editDraft = text;
+      editOpen = true;
+      if (!ElementEditDialog) void import('./ElementEditDialog.svelte').then(mod => ElementEditDialog = mod.default);
+      return;
+    }
+    const entry = shownLibrary.find(item => item.id === id);
+    if (!entry?.doc.items?.length) return;
+    editKind = 'file';
+    editRef = ref;
+    editId = id;
+    editFile = entry.file;
+    editDraft = '';
+    editOpen = true;
+    if (!ElementEditDialog) void import('./ElementEditDialog.svelte').then(mod => ElementEditDialog = mod.default);
+  }
+
+  function applyGroup(text: string) {
+    const editor = yamlEditor;
+    const ref = editRef;
+    if (!editor || !ref) return;
+    editOpen = false;
+    commitYaml(replaceGroup(editor.getValue(), ref, text));
+    revealItem(ref, false);
+  }
+
+  async function reloadLibrary() {
+    refreshLibrary();
+    const response = await fetch('/api/schema?part=library');
+    if (!response.ok) return;
+    const body = await response.json() as { library?: LibraryEntry[] };
+    if (!Array.isArray(body.library)) return;
+    pinnedLibrary = library;
+    libraryOverride = body.library;
+  }
+
+  function variantFile(current: string, stem: string): string {
+    const slash = current.lastIndexOf('/');
+    const dir = slash < 0 ? '' : current.slice(0, slash);
+    return [dir, `${stem}.yaml`].filter(Boolean).join('/');
+  }
+
+  function variantIssue(stem: string, nextFile: string): string | null {
+    const issue = directoryNameIssue(stem, 'fichier');
+    if (issue) return issue;
+    if (!stem.includes('.')) return 'Le nom est un chemin pointé, par exemple zone.columns-3-large.';
+    if (shownLibrary.some(item => item.id === stem || item.file === nextFile)) return 'Ce fichier existe déjà.';
+    return null;
+  }
+
+  async function saveOriginal(text: string): Promise<string | null> {
+    const response = await fetch('/api/elements', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ file: editFile, source: text })
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      return body.error || 'Échec de l’enregistrement';
+    }
+    await reloadLibrary();
+    editOpen = false;
+    return null;
+  }
+
+  async function saveVariant(name: string, text: string): Promise<string | null> {
+    const stem = name.trim().replace(/\.ya?ml$/i, '');
+    const nextFile = variantFile(editFile, stem);
+    const issue = variantIssue(stem, nextFile);
+    if (issue) return issue;
+    const response = await fetch('/api/elements', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ file: nextFile, source: text, create: true })
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      return response.status === 409 ? 'Ce fichier existe déjà.' : (body.error || 'Échec de l’enregistrement');
+    }
+    rememberLibraryFile(nextFile);
+    await reloadLibrary();
+    const editor = yamlEditor;
+    const ref = editRef;
+    if (editor && ref) {
+      editOpen = false;
+      commitYaml(renameCall(editor.getValue(), ref, stem));
+      revealItem(ref.replace(/[^/]+$/, stem), false);
+    }
+    return null;
+  }
+
+  function embedEdited(text: string) {
+    const editor = yamlEditor;
+    const ref = editRef;
+    if (!editor || !ref) return;
+    editOpen = false;
+    commitYaml(inlineGroup(editor.getValue(), ref, text));
+    revealItem(ref.replace(/[^/]+$/, 'group'), false);
+  }
+
+  function lockItem(ref: string, locked: boolean) {
+    const editor = yamlEditor;
+    if (!editor || !ref) return;
+    const pitch = genreOf(ref.split('/').pop() || '') === 'pitch';
+    const current = editor.getValue();
+    const next = pitch
+      ? (locked ? clearArg(current, ref, 'locked') : setArg(current, ref, 'locked', 'false'))
+      : (locked ? setArg(current, ref, 'locked', 'true') : clearArg(current, ref, 'locked'));
+    writeItem(ref, next, false);
+  }
+
   function moveItemAt(ref: string, x: number, y: number) {
-    writeMove(movePoint(yamlEditor?.getValue() || '', ref, x, y), ref);
+    const editor = yamlEditor;
+    const next = tidyZone(movePoint(editor?.getValue() || '', ref, x, y), ref, { x, y });
+    writeMove(next, ref);
   }
 
   function moveMany(
@@ -252,6 +441,7 @@
     const editor = yamlEditor;
     if (!editor) return;
     let next = relocate(editor.getValue(), moves, slides);
+    for (const move of moves) next = tidyZone(next, move.ref, { x: move.x, y: move.y });
     for (const shape of shapes) next = writeShape(next, shape.ref, shape.attrs);
     const ref = moves[0]?.ref || slides[0]?.ref || shapes[0]?.ref || '';
     writeMove(next, ref);
@@ -298,7 +488,10 @@
     const model = editor?.getModel();
     if (!editor || !model) return;
     const current = editor.getValue();
-    const next = setSize(current, ref, w, h, x, y);
+    let next = setSize(current, ref, w, h, x, y);
+    if (zoneRef(ref) && readArg(next, ref, 'unit') !== 'meters') next = setArg(next, ref, 'unit', 'relative');
+    next = resizeJoined(current, ref, next);
+    next = tidyZone(next, ref, { w, h, x, y });
     if (next !== current) commitYaml(next);
     revealItem(ref, true);
   }
@@ -321,33 +514,28 @@
     const entry = tile?.entry;
     if (!tile || !entry) return;
     picker = null;
-    if (behaviorOf(entry.doc, new Map(library.map(item => [item.id, item]))).frame && entry.id === currentPitch) return;
-    assist(() => insertElement(source, entry, library, look, tile.args));
+    if (behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && entry.id === currentPitch) return;
+    assist(() => insertElement(source, entry, shownLibrary, look, tile.args));
   }
 
-  let draftColor = $state('#f59e0b');
-
-  function colorHex(key: string, value: string): string {
-    if (/^#[0-9a-fA-F]{6}$/.test(value)) return value;
-    return key === 'stroke' ? '#b45309' : '#f59e0b';
-  }
-
-  function openParam(key: string) {
-    if (key === 'fill' || key === 'stroke') draftColor = colorHex(key, objectTools?.shape?.[key] || '');
+  function openParam(key: string, ref = picked) {
+    if (key === 'style') {
+      styleRef = ref || picked;
+      styleOpen = true;
+      return;
+    }
     paramKey = key;
   }
 
-  const colorPreview = $derived.by(() => {
-    if ((paramKey !== 'fill' && paramKey !== 'stroke') || !picked) return '';
-    return paramChoicePreview(source, libraryFor('', library), picked, paramKey, draftColor);
-  });
+  function applyStyle(ref: string, next: ShapeStyle) {
+    const kind = styleKind(ref);
+    if (!kind) return;
+    const current = yamlEditor?.getValue() || source;
+    commitYaml(writeStyle(current, ref, styleWrites(kind, next)));
+  }
 
-  function confirmColor() {
-    const key = paramKey;
-    paramKey = null;
-    if (key !== 'fill' && key !== 'stroke') return;
-    const current = objectTools?.shape?.[key] || '';
-    if (current.toLowerCase() !== draftColor.toLowerCase()) objectTools?.paint(key, draftColor);
+  function storeNamed(next: ShapeStyle[]): Promise<boolean> {
+    return storeSettings({ ...get(settings), styles: next });
   }
 
   function pickParam(value: string) {
@@ -364,7 +552,7 @@
 
   function drawShape(kind: string) {
     try {
-      const next = insertShape(source, kind, library, look);
+      const next = insertShape(source, kind, shownLibrary, look);
       const doc = parse(next) as { items?: unknown[] };
       const index = Math.max(0, (doc.items?.length || 1) - 1);
       const ref = `items/${index}/${kind}`;
@@ -377,19 +565,51 @@
     }
   }
 
-  function paintDrawn(ref: string, name: 'fill' | 'stroke', value: string) {
-    const current = yamlEditor?.getValue() || source;
-    writeItem(ref, paintShape(current, ref, name, value), false);
+  function listIndex(ref: string): number {
+    const index = Number(ref.split('/').at(-2));
+    return Number.isInteger(index) ? index : -1;
+  }
+
+  function listKey(ref: string): string {
+    return ref.split('/').slice(0, -2).join('/');
+  }
+
+  /** Décale une copie déjà créée quand un item est inséré devant elle, dans la même liste. */
+  function bumpClone(ref: string, at: number): string {
+    const index = listIndex(ref);
+    if (index <= at) return ref;
+    const parts = ref.split('/');
+    parts[parts.length - 2] = String(index + 1);
+    return parts.join('/');
+  }
+
+  function cloneRefs(refs: string[]): string[] {
+    const editor = yamlEditor;
+    let current = editor?.getValue() || source;
+    const ordered = [...new Set(refs)].filter(Boolean).sort((a, b) => listIndex(b) - listIndex(a));
+    const created: string[] = [];
+    for (const ref of ordered) {
+      const cloned = cloneItem(current, ref);
+      if (!cloned) continue;
+      current = cloned.source;
+      const key = listKey(ref);
+      const at = listIndex(ref);
+      for (let i = 0; i < created.length; i++) {
+        if (listKey(created[i]) === key) created[i] = bumpClone(created[i], at);
+      }
+      created.push(cloned.ref);
+    }
+    if (!created.length) return [];
+    fault = '';
+    writeYaml(current);
+    const focus = created[created.length - 1];
+    picked = focus;
+    revealItem(focus, false);
+    return created;
   }
 
   function cloneDrawn(ref: string) {
-    const current = yamlEditor?.getValue() || source;
-    const cloned = cloneItem(current, ref);
-    if (!cloned) return;
-    fault = '';
-    writeYaml(cloned.source);
-    picked = cloned.ref;
-    revealItem(cloned.ref, false);
+    cloneRefs([ref]);
   }
 
   function forgetDrawn(ref: string | string[]) {
@@ -408,6 +628,12 @@
   }
 
   function onPickerKey(event: KeyboardEvent) {
+    const own = root?.closest('dialog') ?? null;
+    const open = [...document.querySelectorAll('dialog[open]')];
+    const top = event.target instanceof Node ? open.filter(node => node.contains(event.target)).at(-1) ?? null : null;
+    if (own) {
+      if (top !== own) return;
+    } else if (open.length || [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].length) return;
     if (event.key === 'Escape') {
       picker = null;
       paramKey = null;
@@ -429,11 +655,9 @@
     const key = paramKey;
     if (!key) return;
     const tools = objectTools;
-    const known = key === 'fill' || key === 'stroke'
-      ? Boolean(tools?.shape)
-      : key === 'curve'
-        ? Boolean(tools?.shape?.kind)
-        : Boolean(tools?.sections.some(section => section.key === key));
+    const known = key === 'curve'
+      ? Boolean(tools?.shape?.kind)
+      : Boolean(tools?.sections.some(section => section.key === key));
     if (!known) paramKey = null;
   });
 
@@ -442,7 +666,8 @@
     const node = host;
     if (!node) return;
     const initial = untrack(() => source);
-    const entries = untrack(() => library);
+    const entries = untrack(() => shownLibrary);
+    const address = bare ? `file:///clone/${elementId || 'part'}.yaml` : undefined;
     let cancel = false;
     let cursor: { dispose(): void } | null = null;
     let editor: YamlEditor | null = null;
@@ -450,7 +675,7 @@
       try {
         const monaco = await import('$lib/schema/monaco');
         if (cancel) return;
-        editor = monaco.mountYaml(node, initial, entries, (text) => emit(text));
+        editor = monaco.mountYaml(node, initial, entries, (text) => emit(text), address);
         yamlEditor = editor;
         cursor = editor.onDidChangeCursorPosition(followYaml);
         followYaml();
@@ -472,9 +697,22 @@
 
 <svelte:window onkeydown={onPickerKey} />
 
-<div class="flex h-full min-h-0 flex-col">
+{#snippet propertyBar()}
+  {#if propertyTools}
+    <ObjectBar tools={propertyTools} editable={canModify} onedit={() => { if (picked) openEdit(picked); }} onopen={(key) => openParam(key)} />
+  {/if}
+{/snippet}
+<div class="flex h-full min-h-0 flex-col" bind:this={root}>
 {#if fault}<p class="fault">{fault}</p>{/if}
-<SplitPane view={element ? 'element-yaml' : 'exercise-schema'} class="min-h-0 flex-1">
+{#snippet board()}
+  {#if loaded}
+    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:fitHome bind:fitZoom bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onstyles={bare ? undefined : () => fileStylesOpen = true} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onparam={paramItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} />
+  {:else}
+    <div class="flex h-full items-center justify-center text-body"><LoadingIcon /></div>
+  {/if}
+{/snippet}
+{#if bare}
+<SplitPane view="element-yaml" class="min-h-0 flex-1">
   {#snippet left()}
   <div class="panel editor">
     <RawWait ready={editorReady} error={fault}>
@@ -484,6 +722,29 @@
   {/snippet}
   {#snippet right()}
   <DrawingStage class="schema-stage">
+    {#snippet draw()}
+      <DrawTools part="draw" shapes={DRAW_SHAPES} oninsert={drawShape} />
+    {/snippet}
+    {#snippet zoom()}
+      {#if !fitHome}
+        <button type="button" class="zoom" title="Voir tous les objets" onclick={() => fitZoom?.()}>Zoom 100%</button>
+      {/if}
+    {/snippet}
+    {@render board()}
+  </DrawingStage>
+  {/snippet}
+</SplitPane>
+{:else}
+<SplitPane view={element ? 'element-yaml' : 'exercise-schema'} class="min-h-0 flex-1">
+  {#snippet left()}
+  <div class="panel editor">
+    <RawWait ready={editorReady} error={fault}>
+      <div class="monaco" bind:this={host}></div>
+    </RawWait>
+  </div>
+  {/snippet}
+  {#snippet right()}
+  <DrawingStage class="schema-stage" context={propertyTools ? propertyBar : undefined}>
     {#snippet top()}
       {#if loaded}
         {#if $settings.toolbar.length}
@@ -500,24 +761,23 @@
     {#snippet draw()}
       <DrawTools part="draw" shapes={DRAW_SHAPES} oninsert={drawShape} />
     {/snippet}
-    {#snippet context()}
-      {#if objectTools}<ObjectBar tools={objectTools} onopen={openParam} />{/if}
-    {/snippet}
-    {#snippet page()}
-      <DrawTools part="page" {fitHome} onzoom={fitZoom} onstyles={() => fileStylesOpen = true} />
+    {#snippet zoom()}
+      {#if !fitHome}
+        <button type="button" class="zoom" title="Voir tous les objets" onclick={() => fitZoom?.()}>Zoom 100%</button>
+      {/if}
     {/snippet}
     {#snippet bottom()}
       {#if animation}{@render animation()}{/if}
     {/snippet}
-    {#if loaded}
-      <SchemaPreview {at} {exerciseId} {element} {elementId} {source} editable selected={picked} bind:fitHome bind:fitZoom bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onpaint={paintDrawn} onforget={forgetDrawn} onclone={cloneDrawn} onparam={paramItem} ongroup={groupDrawn} onungroup={ungroupDrawn} />
-    {:else}
-      <div class="flex h-full items-center justify-center text-body"><LoadingIcon /></div>
-    {/if}
+    {@render board()}
   </DrawingStage>
   {/snippet}
 </SplitPane>
+{/if}
 </div>
+{#if ElementEditDialog}
+  <ElementEditDialog bind:open={editOpen} id={editId} file={editFile} kind={editKind} draft={editDraft} library={shownLibrary} onoriginal={saveOriginal} onvariant={saveVariant} onembed={embedEdited} onapply={applyGroup} />
+{/if}
 <ChoiceDialog
   open={picker !== null}
   title={pickerTitle}
@@ -527,19 +787,23 @@
 />
 <ChoiceDialog
   open={paramKey !== null}
-  title={paramKey === 'fill' ? 'Remplissage' : paramKey === 'stroke' ? 'Contour' : paramKey || ''}
+  title={paramKey || ''}
   choices={paramTiles}
-  color={paramKey === 'fill' || paramKey === 'stroke' ? draftColor : undefined}
-  preview={colorPreview}
-  oncolor={paramKey === 'fill' || paramKey === 'stroke' ? (value) => draftColor = value : undefined}
-  onconfirm={paramKey === 'fill' || paramKey === 'stroke' ? confirmColor : undefined}
   onchoose={pickParam}
   oncancel={() => paramKey = null}
 />
 
+<ShapeStyleDialog
+  bind:open={styleOpen}
+  style={objectTools?.style}
+  styles={$settings.styles}
+  onok={(next) => { if (styleRef) applyStyle(styleRef, next); }}
+  onstore={storeNamed}
+/>
+
 <StyleDialog
   bind:open={fileStylesOpen}
-  title="Styles"
+  title="Styles du schéma"
   choices={fileChoices}
   selected={fileSelected}
   onpick={pickFileStyle}
@@ -564,17 +828,33 @@
     border-radius: var(--radius-base);
     background: var(--color-neutral-primary);
   }
-  .tool {
-    border: 1px solid var(--color-default-medium);
-    border-radius: 0.3rem;
-    background: var(--bg-subtle);
-    padding: 0 0.45rem;
-    min-height: 1.35rem;
-    font-size: 0.75rem;
-    line-height: 1.2;
+  .tool, .zoom {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 1.9rem;
+    border: 1px solid color-mix(in srgb, var(--color-heading) 12%, transparent);
+    border-radius: 999px;
+    background: var(--color-neutral-primary);
+    padding: 0 0.8rem;
     color: var(--color-heading);
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    line-height: 1;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    cursor: pointer;
+    transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
   }
-  .tool:hover { border-color: var(--color-default-strong); background: var(--hover-bg); }
+  .tool:hover, .zoom:hover {
+    border-color: #166534;
+    box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12);
+    transform: translateY(-1px);
+  }
+  .zoom {
+    color: #14532d;
+    background: rgba(255, 255, 255, 0.94);
+  }
   :global(.schema-stage .schema) {
     display: flex;
     flex-direction: column;

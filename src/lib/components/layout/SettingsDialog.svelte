@@ -4,13 +4,16 @@
   import { paramChoices, type ParamChoice, type ParamSession } from '$lib/schema/parameters';
   import { toolbarTiles } from '$lib/schema/toolbar';
   import type { LibraryEntry } from '$lib/schema/types';
+  import type { ShapeStyle } from '$lib/schema/shapeStyle';
   import type { AppSettings, ToolbarCall, ToolbarCategory } from '$lib/schema/viewStyles';
+  import StyleSwatch from './StyleSwatch.svelte';
 
   let {
     open = $bindable(false),
     choices,
     selected,
     toolbar,
+    styles,
     library,
     onapply,
     onsave
@@ -19,8 +22,7 @@
     choices: ParamChoice[];
     selected: ParamSession;
     toolbar: ToolbarCategory[];
-    library: LibraryEntry[];
-    onapply: (next: AppSettings) => void;
+    styles: ShapeStyle[];
     onsave: (next: AppSettings) => Promise<boolean>;
   } = $props();
 
@@ -33,7 +35,7 @@
   let pending = $state<LibraryEntry | null>(null);
   let pendingArgs = $state<Record<string, string>>({});
   let varyText = $state('');
-  let draft = $state<AppSettings>({ params: {}, toolbar: [] });
+  let draft = $state<AppSettings>({ params: {}, toolbar: [], styles: [] });
   let draftParams = $state<ParamSession>({});
   let saving = $state(false);
   let fault = $state('');
@@ -51,10 +53,10 @@
     };
   }
 
-  function copySettings(params: ParamSession, categories: readonly ToolbarCategory[]): AppSettings {
+  function copySettings(params: ParamSession, categories: readonly ToolbarCategory[], named: readonly ShapeStyle[]): AppSettings {
     const next: ParamSession = {};
     for (const [element, bag] of Object.entries(params)) next[element] = { ...bag };
-    return { params: next, toolbar: categories.map(copyCategory) };
+    return { params: next, toolbar: categories.map(copyCategory), styles: named.map(style => ({ ...style })) };
   }
 
   function varyNames(names: string[]): string[] {
@@ -299,8 +301,12 @@
     pending = null;
   }
 
+  function removeStyle(index: number) {
+    draft = { ...draft, styles: draft.styles.filter((_, at) => at !== index) };
+  }
+
   function snapshot(): AppSettings {
-    return copySettings(draft.params, draft.toolbar);
+    return copySettings(draft.params, draft.toolbar, draft.styles);
   }
 
   function confirm() {
@@ -332,9 +338,8 @@
   }
 
   $effect(() => {
-    if (open && !openedOnce) draft = copySettings(selected, toolbar);
+    if (open && !openedOnce) draft = copySettings(selected, toolbar, styles);
     openedOnce = open;
-    if (open) return;
     categoryIndex = null;
     categoryDraft = null;
     categoryNew = false;
@@ -381,6 +386,21 @@
     </section>
     {#if fault}<p class="text-sm text-red-700">{fault}</p>{/if}
   </div>
+    <section class="flex flex-col gap-2">
+      <h4 class="text-sm font-semibold">Styles</h4>
+      {#if draft.styles.length}
+        <div class="cats">
+          {#each draft.styles as style, index (index)}
+            <div class="cat">
+              <StyleSwatch {style} />
+              <button type="button" class="tool" aria-label="Supprimer" onclick={() => removeStyle(index)}>×</button>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="text-sm">Aucun style enregistré.</p>
+      {/if}
+    </section>
   {#snippet footer()}
     <Button color="alternative" disabled={saving} onclick={() => open = false}>Annuler</Button>
     <Button color="brand" disabled={saving} onclick={confirm}>OK</Button>

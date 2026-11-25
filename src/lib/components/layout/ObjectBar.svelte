@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { PathKind } from '$lib/editor/pathEdit';
+  import type { ShapeStyle } from '$lib/schema/shapeStyle';
+  import StyleSwatch from './StyleSwatch.svelte';
 
   export type ObjectSection = { key: string; names: string[]; current: string };
   export type ObjectTools = {
@@ -7,12 +9,11 @@
     kind: string;
     sections: ObjectSection[];
     shape: {
-      fill: string;
-      stroke: string;
       kind: PathKind | null;
       canAdd: boolean;
       canRemove: boolean;
     } | null;
+    style: ShapeStyle | null;
     arrow: {
       wave: boolean;
       waveValue: number;
@@ -21,7 +22,7 @@
       canRemove: boolean;
     } | null;
     setParam: (key: string, value: string) => void;
-    paint: (name: 'fill' | 'stroke', value: string) => void;
+    restyle: (style: ShapeStyle) => void;
     setKind: (kind: PathKind) => void;
     addPoint: () => void;
     removePoint: () => void;
@@ -29,7 +30,17 @@
     tune: (key: 'wave' | 'amp', value: number) => void;
   };
 
-  let { tools, onopen }: { tools: ObjectTools; onopen?: (key: string) => void } = $props();
+  let {
+    tools,
+    editable = false,
+    onopen,
+    onedit
+  }: {
+    tools: ObjectTools;
+    editable?: boolean;
+    onopen?: (key: string) => void;
+    onedit?: () => void;
+  } = $props();
 
   function label(section: ObjectSection): string {
     return `${section.key}: ${section.current || 'Défaut'}`;
@@ -41,22 +52,20 @@
     return 'Courbe';
   }
 
-  function swatch(value: string): string {
-    return /^#[0-9a-fA-F]{6}$/.test(value) ? value : 'transparent';
-  }
 </script>
 
 <div class="object">
   {#if tools.kind}<span class="kind">{tools.kind}</span>{/if}
+  {#if editable}
+    <button type="button" onclick={onedit}>Modifier…</button>
+  {/if}
+  {#if tools.style}
+    <button type="button" class="field" onclick={() => onopen?.('style')}>
+      <span>Style</span>
+      <StyleSwatch style={tools.style} />
+    </button>
+  {/if}
   {#if tools.shape}
-    <button type="button" class="field" onclick={() => onopen?.('fill')}>
-      <span>Remplissage</span>
-      <span class="swatch" style:background={swatch(tools.shape.fill)}></span>
-    </button>
-    <button type="button" class="field" onclick={() => onopen?.('stroke')}>
-      <span>Contour</span>
-      <span class="swatch" style:background={swatch(tools.shape.stroke)}></span>
-    </button>
     {#if tools.shape.kind}
       <button type="button" onclick={() => onopen?.('curve')}>curve: {curveName(tools.shape.kind)}</button>
     {/if}
@@ -114,12 +123,6 @@
     align-items: center;
     gap: 0.3rem;
     padding: 0 0.35rem;
-  }
-  .swatch {
-    width: 1.2rem;
-    height: 1.05rem;
-    border: 1px solid var(--color-default-medium);
-    background: transparent;
   }
   input[type='range'] {
     width: 5.5rem;

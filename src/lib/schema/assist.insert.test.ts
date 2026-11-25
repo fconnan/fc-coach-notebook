@@ -83,4 +83,22 @@ const worn = parse(insertElement(source, player, [], null, { team: 'red', name: 
 assert.equal(worn.items[0].player.team, 'red');
 assert.equal(worn.items[0].player.name, 1);
 
+const wash: LibraryEntry = {
+  id: 'zone.rect',
+  name: 'rect',
+  type: 'zone',
+  dir: 'elements/zones',
+  file: 'zone.rect.yaml',
+  doc: { units: 'fill', box: 'full', wash: true, insert: 'group', id: 'zone.rect', type: 'zone' },
+  svgs: []
+};
+const dropped = parse(insertElement(source, wash, [], { x: -2, y: 2, span: 10 })) as {
+  items: Array<{ 'zone.rect': { x: number; y: number; w: number; h: number; unit: string } }>;
+};
+assert.equal(dropped.items[0]['zone.rect'].x, -2);
+assert.equal(dropped.items[0]['zone.rect'].y, 2);
+assert.equal(dropped.items[0]['zone.rect'].w, 1.2);
+assert.equal(dropped.items[0]['zone.rect'].h, 0.84);
+assert.equal(dropped.items[0]['zone.rect'].unit, 'meters');
+
 console.log('assist insert ok');

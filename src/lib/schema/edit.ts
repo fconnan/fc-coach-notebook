@@ -1,7 +1,9 @@
-import { isMap, isScalar, isSeq, parseDocument, YAMLMap, YAMLSeq, type Document } from 'yaml';
+import { Document, isMap, isScalar, isSeq, parse, parseDocument, YAMLMap, YAMLSeq } from 'yaml';
+import { genreOf } from './items';
 import { mapPath } from './svgGeometry';
 import { isSvgTag, svgAttrsFromYaml, yamlAttrsFromSvg } from './svgShape';
 import { formatSchema } from './format';
+import type { CallArgs } from './types';
 
 function pathOf(ref: string): (string | number)[] {
   return ref.split('/').map(part => (/^\d+$/.test(part) ? Number(part) : part));
@@ -19,7 +21,14 @@ function storedPath(doc: Document, ref: string): (string | number)[] {
 }
 
 function nodeAt(doc: Document, ref: string) {
-  return doc.getIn(storedPath(doc, ref), true);
+  const path = storedPath(doc, ref);
+  const found = doc.getIn(path, true);
+  if (found !== undefined) return found;
+  const name = path.at(-1);
+  if (typeof name !== 'string') return found;
+  const parent = doc.getIn(path.slice(0, -1), true);
+  if (isScalar(parent) && parent.value === name) return parent;
+  return found;
 }
 
 function listAddress(path: (string | number)[]): { seq: (string | number)[]; index: number } | null {
@@ -352,7 +361,13 @@ function startOf(node: unknown): number | null {
 function writeToken(source: string, ref: string, key: string, token: string): string {
   const doc = parseDocument(source);
   if (doc.errors.length) return source;
-  const node = argsOf(nodeAt(doc, ref));
+  const raw = nodeAt(doc, ref);
+  if (isScalar(raw) && typeof raw.value === 'string') {
+    const span = scalarRange(raw);
+    if (!span) return source;
+    return source.slice(0, span[0]) + `${raw.value}: { ${key}: ${token} }` + source.slice(span[1]);
+  }
+  const node = argsOf(raw);
   if (!isMap(node) || !node.range) return source;
   const existing = scalarRange(node.get(key, true));
   if (existing) return splice(source, [{ start: existing[0], end: existing[1], text: token }]);
@@ -486,6 +501,45 @@ export function writeShape(source: string, ref: string, attrs: Record<string, st
   return next;
 }
 
+/** Écrit le style d’un tracé ou d’une zone. Une valeur nulle retire la clé. */
+export function writeStyle(source: string, ref: string, entries: { key: string; value: string | null }[]): string {
+  const wanted = entries.filter(entry => /^[\w-]+$/.test(entry.key));
+  if (!wanted.length) return source;
+  const doc = parseDocument(source);
+  if (doc.errors.length) return source;
+  const raw = nodeAt(doc, ref);
+  const filled = wanted.filter(entry => entry.value != null);
+  if (isScalar(raw) && typeof raw.value === 'string') {
+    if (!filled.length) return source;
+    const span = scalarRange(raw);
+    if (!span) return source;
+    const body = filled.map(entry => `${entry.key}: ${entry.value}`).join(', ');
+    return source.slice(0, span[0]) + `${raw.value}: { ${body} }` + source.slice(span[1]);
+  }
+  const map = argsOf(raw);
+  if (!isMap(map)) return source;
+  const edits: Edit[] = [];
+  const missing: string[] = [];
+  for (const entry of wanted) {
+    const current = map.get(entry.key, true);
+    if (entry.value == null) {
+      if (!current) continue;
+      const pair = map.items.find(item => isScalar(item.key) && String(item.key.value ?? '') === entry.key);
+      const keyStart = pair ? startOf(pair.key) : null;
+      const valueSpan = pair ? nodeSpan(pair.value) : null;
+      if (keyStart == null || !valueSpan) continue;
+      edits.push(cutRange(source, keyStart, valueSpan[1]));
+      continue;
+    }
+    const span = current ? ownSpan(current) : null;
+    if (span) edits.push({ start: span[0], end: span[1], text: entry.value });
+    else if (!current) missing.push(`${entry.key}: ${entry.value}`);
+  }
+  const added = insertKeys(source, map, missing);
+  if (added) edits.push(added);
+  return edits.length ? splice(source, edits) : source;
+}
+
 /** Pose le remplissage ou le contour d’un tracé SVG. */
 export function paintShape(source: string, ref: string, name: 'fill' | 'stroke', value: string): string {
   const tag = ref.split('/').filter(Boolean).pop() || '';
@@ -603,10 +657,196 @@ export function setAngle(source: string, ref: string, angle: number): string {
   return writeScalar(source, ref, 'angle', angle);
 }
 
+/** Texte d’un argument, s’il est écrit sur l’appel. */
+export function readArg(source: string, ref: string, key: string): string | null {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return null;
+  const node = argsOf(nodeAt(doc, ref));
+  if (!isMap(node) || !node.has(key)) return null;
+  const value = node.get(key, true);
+  return isScalar(value) ? String(value.value ?? '') : null;
+}
+
 /** Écrit un argument de l’item. Il l’emporte sur les defaults, la session et la déclaration. */
 export function setArg(source: string, ref: string, key: string, value: string): string {
   if (!/^[\w-]+$/.test(key) || !/^[\w.-]+$/.test(value)) return source;
   return writeToken(source, ref, key, value);
+}
+
+function cutRange(source: string, keyStart: number, valueEnd: number): Edit {
+  let start = keyStart;
+  let end = valueEnd;
+  let after = end;
+  while (after < source.length && /[ \t]/.test(source[after])) after += 1;
+  let before = start;
+  while (before > 0 && /[ \t]/.test(source[before - 1])) before -= 1;
+  if (before > 0 && source[before - 1] === ',') start = before - 1;
+  else if (source[after] === ',') {
+    end = after + 1;
+    if (source[end] === ' ') end += 1;
+  }
+  return { start, end, text: '' };
+}
+
+function insertKeys(source: string, map: YAMLMap, lines: string[]): Edit | null {
+  if (!map.range || !lines.length) return null;
+  const end = map.range[1];
+  if (source[end - 1] === '}') {
+    let at = end - 1;
+    while (at > map.range[0] && /\s/.test(source[at - 1])) at -= 1;
+    return { start: at, end: at, text: `, ${lines.join(', ')} ` };
+  }
+  const indent = source.slice(map.range[0], end).match(/\n([ \t]+)\S/)?.[1] ?? '  ';
+  const at = source[end - 1] === '\n' ? end - 1 : end;
+  return { start: at, end: at, text: `\n${lines.map(line => `${indent}${line}`).join('\n')}` };
+}
+
+const PLACED_KEYS = ['x', 'y', 'w', 'h', 'unit', 'z-index', 'locked', 'rotate', 'mirror', 'fill', 'alpha', 'title'] as const;
+
+/** Change seulement la clé de l’appel. Les arguments restent. */
+export function renameCall(source: string, ref: string, nextId: string): string {
+  if (!/^[\w.-]+$/.test(nextId)) return source;
+  const doc = parseDocument(source);
+  if (doc.errors.length) return source;
+  const path = storedPath(doc, ref);
+  const name = path.at(-1);
+  if (typeof name !== 'string' || name === nextId) return source;
+  const parent = doc.getIn(path.slice(0, -1), true);
+  if (isScalar(parent) && String(parent.value ?? '') === name) {
+    const span = scalarRange(parent);
+    if (!span) return source;
+    return source.slice(0, span[0]) + nextId + source.slice(span[1]);
+  }
+  if (!isMap(parent) || parent.items.length !== 1 || !isScalar(parent.items[0]?.key)) return source;
+  if (String(parent.items[0].key.value ?? '') !== name) return source;
+  const span = scalarRange(parent.items[0].key);
+  if (!span) return source;
+  return source.slice(0, span[0]) + nextId + source.slice(span[1]);
+}
+
+/** Le groupe a un cadre écrit : largeur et hauteur. « Dégrouper » ne le concerne pas. */
+export function groupHasBox(source: string, ref: string): boolean {
+  const w = Number(readArg(source, ref, 'w'));
+  const h = Number(readArg(source, ref, 'h'));
+  return Number.isFinite(w) && Number.isFinite(h);
+}
+
+/** L’appel devient un groupe. Il garde sa place et sa peinture, et reçoit la définition. */
+export function inlineGroup(source: string, ref: string, defSource: string): string {
+  let plain: { settings?: unknown; items?: unknown };
+  try { plain = parse(defSource) as { settings?: unknown; items?: unknown }; }
+  catch { return source; }
+  const doc = parseDocument(source);
+  if (doc.errors.length) return source;
+  const path = storedPath(doc, ref);
+  const name = path.at(-1);
+  if (typeof name !== 'string') return source;
+  const address = listAddress(path);
+  if (!address) return source;
+  const seq = doc.getIn(address.seq, true);
+  if (!isSeq(seq)) return source;
+  const item = seq.items[address.index];
+  let args: YAMLMap | null = null;
+  if (isScalar(item) && String(item.value ?? '') === name) args = new YAMLMap();
+  else if (isMap(item) && item.items.length === 1 && isScalar(item.items[0]?.key) && String(item.items[0].key.value ?? '') === name) {
+    args = isMap(item.items[0].value) ? item.items[0].value as YAMLMap : new YAMLMap();
+  } else return source;
+  const body = new YAMLMap();
+  for (const key of PLACED_KEYS) {
+    const node = args.get(key, true);
+    if (isScalar(node)) body.set(key, node.value);
+  }
+  if (Array.isArray(plain.settings) && plain.settings.length) body.set('settings', plain.settings);
+  if (Array.isArray(plain.items)) body.set('items', plain.items);
+  const next = new YAMLMap();
+  next.set('group', body);
+  seq.items[address.index] = next;
+  let text = doc.toString({ collectionStyle: 'any', lineWidth: 0 });
+  if (!text.endsWith('\n')) text += '\n';
+  return formatSchema(text);
+}
+
+function placedKey(key: string): boolean {
+  return (PLACED_KEYS as readonly string[]).includes(key);
+}
+
+function plainAt(value: unknown, ref: string): unknown {
+  let node = value;
+  for (const part of ref.split('/').filter(Boolean)) {
+    if (!node || typeof node !== 'object') return undefined;
+    if (Array.isArray(node)) {
+      const index = Number(part);
+      if (!Number.isInteger(index)) return undefined;
+      node = node[index];
+      continue;
+    }
+    node = (node as Record<string, unknown>)[part];
+  }
+  return node;
+}
+
+/** Le groupe comme schéma éditable. La place et la peinture restent sur le schéma parent. */
+export function groupSchema(source: string, ref: string): string | null {
+  let root: unknown;
+  try { root = parse(source); }
+  catch { return null; }
+  const body = plainAt(root, ref);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const schema: Record<string, unknown> = { version: 'fccn-schema:1' };
+  for (const [key, value] of Object.entries(body as Record<string, unknown>)) {
+    if (placedKey(key)) continue;
+    schema[key] = value;
+  }
+  if (!Array.isArray(schema.items)) schema.items = [];
+  const next = new Document(schema);
+  let text = next.toString({ collectionStyle: 'any', lineWidth: 0 });
+  if (!text.endsWith('\n')) text += '\n';
+  return formatSchema(text);
+}
+
+/** Remplace la définition du groupe. x, y, w, h et la peinture restent. */
+export function replaceGroup(source: string, ref: string, defSource: string): string {
+  let plain: Record<string, unknown>;
+  try {
+    const parsed = parse(defSource);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return source;
+    plain = parsed as Record<string, unknown>;
+  } catch { return source; }
+  if (!Array.isArray(plain.items)) return source;
+  const doc = parseDocument(source);
+  if (doc.errors.length) return source;
+  const node = nodeAt(doc, ref);
+  if (!isMap(node)) return source;
+  const gone = node.items.flatMap(pair => {
+    if (!isScalar(pair.key)) return [];
+    const key = String(pair.key.value ?? '');
+    return key && !placedKey(key) ? [key] : [];
+  });
+  for (const key of gone) node.delete(key);
+  for (const [key, value] of Object.entries(plain)) {
+    if (key === 'version' || placedKey(key)) continue;
+    node.set(key, value);
+  }
+  let text = doc.toString({ collectionStyle: 'any', lineWidth: 0 });
+  if (!text.endsWith('\n')) text += '\n';
+  return formatSchema(text);
+}
+
+/** Un appel `{ type: { } }` redevient le scalaire `type`. */
+function bareCall(source: string, ref: string): string {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return source;
+  const path = storedPath(doc, ref);
+  const name = path.at(-1);
+  if (typeof name !== 'string') return source;
+  const item = doc.getIn(path.slice(0, -1), true);
+  if (!isMap(item) || item.items.length !== 1) return source;
+  const key = item.items[0]?.key;
+  const value = item.items[0]?.value;
+  if (!isScalar(key) || String(key.value ?? '') !== name || !isMap(value) || value.items.length) return source;
+  const span = nodeSpan(item);
+  if (!span) return source;
+  return source.slice(0, span[0]) + name + source.slice(span[1]);
 }
 
 /** Retire un argument de l’item. La valeur revient aux defaults, puis à la session, puis à la déclaration. */
@@ -616,7 +856,8 @@ export function clearArg(source: string, ref: string, key: string): string {
   if (doc.errors.length) return source;
   const node = argsOf(nodeAt(doc, ref));
   if (!isMap(node)) return source;
-  return removeKey(source, node, key) ?? source;
+  const next = removeKey(source, node, key);
+  return next == null ? source : bareCall(next, ref);
 }
 
 /** Écrit la taille de l’item. Une valeur nulle laisse l’axe inchangé. x et y suivent le centre si le bord opposé reste fixe. */
@@ -629,6 +870,124 @@ export function setSize(source: string, ref: string, w: number | null, h: number
   return next;
 }
 
+const JOIN = 0.001;
+
+interface ZoneBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface ZoneSides {
+  left: number;
+  right: number;
+  bottom: number;
+  top: number;
+}
+
+function joined(a: number, b: number): boolean {
+  return Math.abs(a - b) <= JOIN;
+}
+
+function overlaps(a0: number, a1: number, b0: number, b1: number): boolean {
+  return Math.min(a1, b1) - Math.max(a0, b0) > JOIN;
+}
+
+/** Centre et taille d’une zone. `w` et `h` valent 1, le centre est au milieu, comme `retargetZone`. */
+function zoneBox(args: YAMLMap | null): ZoneBox {
+  const w = args ? readNum(args.get('w', true)) ?? 1 : 1;
+  const h = args ? readNum(args.get('h', true)) ?? 1 : 1;
+  const x = args ? readNum(args.get('x', true)) ?? w / 2 : 0.5;
+  const y = args ? readNum(args.get('y', true)) ?? h / 2 : 0.5;
+  return { x, y, w, h };
+}
+
+function zoneSides(box: ZoneBox): ZoneSides {
+  return {
+    left: box.x - box.w / 2,
+    right: box.x + box.w / 2,
+    bottom: box.y - box.h / 2,
+    top: box.y + box.h / 2
+  };
+}
+
+function zoneUnit(args: YAMLMap | null): string {
+  if (!args) return '';
+  const node = args.get('unit', true);
+  return isScalar(node) ? String(node.value ?? '') : '';
+}
+
+function zoneCall(item: unknown): { name: string; args: YAMLMap | null } | null {
+  if (isScalar(item) && typeof item.value === 'string' && item.value) return { name: item.value, args: null };
+  if (!isMap(item) || item.items.length !== 1 || !isScalar(item.items[0]?.key)) return null;
+  const name = String(item.items[0].key.value ?? '');
+  if (!name) return null;
+  const value = item.items[0].value;
+  return { name, args: isMap(value) ? value : null };
+}
+
+/**
+ * La voisine qui partageait le bord tiré suit. `source` est le schéma avant
+ * le redimensionnement de `ref`, `next` le schéma une fois cette case écrite.
+ * La voisine s’agrandit quand la case rétrécit. Son autre côté reste fixe.
+ */
+export function resizeJoined(source: string, ref: string, next: string): string {
+  const name = ref.split('/').filter(Boolean).pop() || '';
+  if (genreOf(name) !== 'zone') return next;
+  const before = parseDocument(source);
+  const after = parseDocument(next);
+  if (before.errors.length || after.errors.length) return next;
+  const address = listAddress(storedPath(before, ref));
+  if (!address) return next;
+  const previous = before.getIn(address.seq, true);
+  const updated = after.getIn(address.seq, true);
+  if (!isSeq(previous) || !isSeq(updated) || previous.items.length !== updated.items.length) return next;
+  const moved = zoneCall(previous.items[address.index]);
+  const resized = zoneCall(updated.items[address.index]);
+  if (!moved || !resized || moved.name !== name) return next;
+  const was = zoneSides(zoneBox(moved.args));
+  const now = zoneSides(zoneBox(resized.args));
+  const pulled = {
+    left: !joined(was.left, now.left),
+    right: !joined(was.right, now.right),
+    bottom: !joined(was.bottom, now.bottom),
+    top: !joined(was.top, now.top)
+  };
+  if (!pulled.left && !pulled.right && !pulled.bottom && !pulled.top) return next;
+  const ownUnit = zoneUnit(resized.args);
+  let result = next;
+  updated.items.forEach((item, index) => {
+    if (index === address.index) return;
+    const call = zoneCall(item);
+    if (!call || genreOf(call.name) !== 'zone') return;
+    if ((ownUnit === 'meters') !== (zoneUnit(call.args) === 'meters')) return;
+    const old = zoneSides(zoneBox(call.args));
+    let left = old.left;
+    let right = old.right;
+    let bottom = old.bottom;
+    let top = old.top;
+    const touchY = overlaps(old.bottom, old.top, was.bottom, was.top);
+    const touchX = overlaps(old.left, old.right, was.left, was.right);
+    if (pulled.right && touchY && joined(old.left, was.right)) left = now.right;
+    if (pulled.left && touchY && joined(old.right, was.left)) right = now.left;
+    if (pulled.top && touchX && joined(old.bottom, was.top)) bottom = now.top;
+    if (pulled.bottom && touchX && joined(old.top, was.bottom)) top = now.bottom;
+    if (joined(left, old.left) && joined(right, old.right) && joined(bottom, old.bottom) && joined(top, old.top)) return;
+    if (!(right - left > JOIN) || !(top - bottom > JOIN)) return;
+    const sibling = [...address.seq, index, call.name].join('/');
+    result = setSize(
+      result,
+      sibling,
+      joined(left, old.left) && joined(right, old.right) ? null : right - left,
+      joined(bottom, old.bottom) && joined(top, old.top) ? null : top - bottom,
+      joined(left, old.left) && joined(right, old.right) ? null : (left + right) / 2,
+      joined(bottom, old.bottom) && joined(top, old.top) ? null : (bottom + top) / 2
+    );
+  });
+  return result;
+}
+
 /** Position du curseur : l’abscisse de l’item, sinon le début de l’item. */
 export function itemOffset(source: string, ref: string): number | null {
   const doc = parseDocument(source);
@@ -638,6 +997,12 @@ export function itemOffset(source: string, ref: string): number | null {
   const point = node.get('p', true) || node.get('pos', true);
   const x = isMap(point) ? point.get('x', true) : node.has('x') ? node.get('x', true) : null;
   return startOf(x) ?? startOf(node);
+}
+
+function ownSpan(node: unknown): [number, number] | null {
+  if (!node || typeof node !== 'object' || !('range' in node) || !Array.isArray(node.range)) return null;
+  const [start, end] = node.range as number[];
+  return typeof start === 'number' && typeof end === 'number' ? [start, end] : null;
 }
 
 function nodeSpan(node: unknown): [number, number] | null {
@@ -737,10 +1102,10 @@ function barePitch(node: unknown): boolean {
 }
 
 function retargetZone(args: YAMLMap, frame: GroupFrame) {
-  const x = readNum(args.get('x', true)) ?? 0;
-  const y = readNum(args.get('y', true)) ?? 0;
   const w = readNum(args.get('w', true)) ?? 1;
   const h = readNum(args.get('h', true)) ?? 1;
+  const x = readNum(args.get('x', true)) ?? w / 2;
+  const y = readNum(args.get('y', true)) ?? h / 2;
   const worldX = frame.group.x + x * frame.group.w;
   const worldY = frame.group.y + y * frame.group.h;
   const width = frame.parent.w || 1;

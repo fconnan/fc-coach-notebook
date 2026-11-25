@@ -140,6 +140,11 @@
     oncancel();
   }
 
+  function onDialogKey(event: KeyboardEvent) {
+    if (event.key === 'Escape') onKey(event);
+    event.stopPropagation();
+  }
+
   function onVeil() {
     if (dragged) {
       dragged = false;
@@ -150,9 +155,11 @@
 
   function startDrag(event: PointerEvent) {
     if (event.button !== 0) return;
-    const handle = event.currentTarget instanceof HTMLElement ? event.currentTarget : (event.target instanceof Element ? event.target.closest('.head') : null);
+    const raw = event.target;
+    const from = raw instanceof Element ? raw : raw instanceof Node ? raw.parentElement : null;
+    if (from?.closest('button')) return;
+    const handle = event.currentTarget instanceof HTMLElement ? event.currentTarget : from?.closest('.head');
     if (!(handle instanceof HTMLElement)) return;
-    if (event.target instanceof Element && event.target.closest('.close')) return;
     const startX = event.clientX;
     const startY = event.clientY;
     const originX = shiftX;
@@ -178,10 +185,10 @@
 
 {#if open}
   <div class="veil" role="presentation" onclick={onVeil}>
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="choice-title" tabindex="-1" style:transform="translate({shiftX}px, {shiftY}px)" onclick={(event) => event.stopPropagation()} onkeydown={(event) => event.stopPropagation()}>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="choice-title" tabindex="-1" style:transform="translate({shiftX}px, {shiftY}px)" onclick={(event) => event.stopPropagation()} onkeydown={onDialogKey}>
       <header class="head" role="group" aria-label={title} onpointerdown={startDrag}>
         <h2 id="choice-title">{title}</h2>
-        <button type="button" class="close" aria-label="Fermer" onclick={oncancel}>×</button>
+        <button type="button" class="close" aria-label="Fermer" onpointerdown={(event) => event.stopPropagation()} onclick={oncancel}>×</button>
       </header>
       <div class="body">
         {#if onback}

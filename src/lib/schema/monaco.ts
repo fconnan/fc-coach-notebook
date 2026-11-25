@@ -33,21 +33,24 @@ export function mountYaml(
   host: HTMLElement,
   value: string,
   entries: { id: string; type: string; name: string; doc?: SchemaDoc }[],
-  onChange: (text: string) => void
+  onChange: (text: string) => void,
+  modelUri = 'file:///exercise/schema.yaml'
 ) {
   const options = {
     enableSchemaRequest: false,
     format: { enable: false },
     schemas: [{
       uri: 'http://fc-coach-notebook/schema-0.json',
-      fileMatch: ['schema.yaml', '*.yaml', 'file:///exercise/schema.yaml'],
+      fileMatch: ['schema.yaml', '*.yaml', 'file:///exercise/schema.yaml', 'file:///clone/*.yaml'],
       schema: schemaDocument(entries)
     }]
   };
   installFormatter();
   if (!yamlHandle) yamlHandle = configureMonacoYaml(monaco, options);
   else void yamlHandle.update(options);
-  const model = monaco.editor.createModel(value, 'yaml', monaco.Uri.parse('file:///exercise/schema.yaml'));
+  const address = monaco.Uri.parse(modelUri);
+  monaco.editor.getModel(address)?.dispose();
+  const model = monaco.editor.createModel(value, 'yaml', address);
   const editor = monaco.editor.create(host, {
     model,
     automaticLayout: true,

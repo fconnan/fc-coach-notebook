@@ -187,8 +187,8 @@ assert.ok(lifted);
 const flat = parse(lifted) as { items: [{ player: { x: number; y: number } }, { 'zone.rect': { x: number; y: number; w: number; h: number } }] };
 assert.equal(flat.items[0].player.x, 4);
 assert.equal(flat.items[0].player.y, 6);
-assert.equal(flat.items[1]['zone.rect'].x, 0.125);
-assert.equal(flat.items[1]['zone.rect'].y, 0.5);
+assert.equal(flat.items[1]['zone.rect'].x, 0.375);
+assert.equal(flat.items[1]['zone.rect'].y, 0.625);
 assert.equal(flat.items[1]['zone.rect'].w, 0.5);
 assert.equal(flat.items[1]['zone.rect'].h, 0.25);
 

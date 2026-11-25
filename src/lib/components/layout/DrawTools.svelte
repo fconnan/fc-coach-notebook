@@ -8,11 +8,10 @@
     fitHome = true,
     oninsert,
     onfit,
-    onzoom,
-    onstyles
+    onzoom
   }: {
     shapes?: DrawShape[];
-    /** `draw` : tracés. `page` : Styles et Fit Zoom. `all` : la barre unique de l’éditeur SVG. */
+    /** `draw` : tracés. `page` : Fit Zoom. `all` : la barre unique de l’éditeur SVG. */
     part?: 'all' | 'draw' | 'page';
     /** Ajuster le viewBox. Réservé à l’éditeur de fichier SVG. */
     fittable?: boolean;
@@ -21,8 +20,6 @@
     oninsert?: (kind: string) => void;
     onfit?: () => void;
     onzoom?: () => void;
-    /** Ouvre le choix des styles écrits dans le schéma. */
-    onstyles?: () => void;
   } = $props();
 
   const shapesOn = $derived(part !== 'page');
@@ -43,9 +40,6 @@
       </button>
     {/if}
   {/if}
-  {#if pageOn && onstyles}
-    <button type="button" class="styles" title="Styles" onclick={() => onstyles?.()}>Styles</button>
-  {/if}
   {#if pageOn && onzoom && (part === 'page' || !fitHome)}
     <button type="button" class="zoom" title="Zoom pour voir tous les objets" onclick={() => onzoom?.()}>Fit Zoom</button>
   {/if}
@@ -60,7 +54,7 @@
     display: flex;
     flex-shrink: 0;
     align-items: center;
-    gap: 0.12rem 0.28rem;
+    gap: 0.35rem;
     overflow: auto;
     border-bottom: 1px solid var(--color-default-medium);
     background: var(--color-neutral-primary);
@@ -72,37 +66,40 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: 1.35rem;
-    height: 1.35rem;
-    border: 1px solid var(--color-default-medium);
-    border-radius: 0.3rem;
-    background: var(--bg-subtle);
+    width: 1.9rem;
+    height: 1.9rem;
+    border: 1px solid color-mix(in srgb, var(--color-heading) 12%, transparent);
+    border-radius: 0.6rem;
+    background: var(--color-neutral-primary);
     padding: 0;
     color: var(--color-heading);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    cursor: pointer;
+    transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease, color 0.12s ease;
   }
   .tools button:hover:not(:disabled) {
-    border-color: var(--color-default-strong);
-    background: var(--hover-bg);
+    border-color: #166534;
+    color: #14532d;
+    box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12);
+    transform: translateY(-1px);
   }
-  .tools button.styles,
   .tools button.zoom {
     width: auto;
-    height: auto;
-    min-height: 1.35rem;
+    height: 1.9rem;
+    border-radius: 999px;
     margin-left: auto;
-    padding: 0 0.45rem;
+    padding: 0 0.8rem;
     font-size: 0.75rem;
-    line-height: 1.2;
+    font-weight: 600;
+    line-height: 1;
     white-space: nowrap;
   }
-  .tools button.styles + button.zoom { margin-left: 0.28rem; }
   .tools.bare {
     overflow: visible;
     border: 0;
     background: transparent;
     padding: 0;
   }
-  .tools.bare button.styles,
   .tools.bare button.zoom { margin-left: 0; }
   .sep {
     flex-shrink: 0;

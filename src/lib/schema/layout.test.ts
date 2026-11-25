@@ -125,7 +125,7 @@ const library = new Map<string, LibraryEntry>([
     ]
   }),
   entry('object.goal', {}, [{ when: {}, markup: '<rect/>', viewBox: '-3.66 0 7.32 2' }]),
-  entry('zone.box', { wash: true, fill: 'parent', box: 'full', insert: 'group' }),
+  entry('zone.box', { wash: true, units: 'fill', box: 'full', insert: 'group' }),
   entry('player', { actor: 'player', insert: 'number' }, [{
     when: {},
     markup: '<g id="label"/>',

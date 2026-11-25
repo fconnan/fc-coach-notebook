@@ -16,6 +16,45 @@ let savingChoice = false;
 
 export const unsavedAsk = writable(false);
 export const unsavedSaving = writable(false);
+export const refreshAsk = writable(false);
+
+/** Vrai tant qu’un éditeur ouvert a des modifications non enregistrées. */
+export function editorsDirty(): boolean {
+  return gates.some(gate => gate.dirty());
+}
+
+let refreshPending: ((ok: boolean) => void) | null = null;
+let unloadAllowed = false;
+
+/** Laisse passer le prochain rechargement de la page. */
+export function permitUnload() {
+  unloadAllowed = true;
+}
+
+/** Demande si l’actualisation peut effacer les modifications. Vrai sans question s’il n’y en a pas. */
+export function confirmRefreshLoss(): Promise<boolean> {
+  if (!editorsDirty()) return Promise.resolve(true);
+  if (refreshPending) {
+    return new Promise(resolve => {
+      const previous = refreshPending;
+      refreshPending = ok => {
+        previous?.(ok);
+        resolve(ok);
+      };
+    });
+  }
+  refreshAsk.set(true);
+  return new Promise(resolve => {
+    refreshPending = resolve;
+  });
+}
+
+export function chooseRefresh(ok: boolean) {
+  const resolve = refreshPending;
+  refreshPending = null;
+  refreshAsk.set(false);
+  resolve?.(ok);
+}
 
 export function registerEditorGate(gate: EditorGate): () => void {
   gates.push(gate);
@@ -92,7 +131,7 @@ export function confirmLeaveEditors(scope?: EditorGate): Promise<boolean> {
 
 if (browser) {
   window.addEventListener('beforeunload', event => {
-    if (!gates.some(gate => gate.dirty())) return;
+    if (unloadAllowed || !editorsDirty()) return;
     event.preventDefault();
     event.returnValue = '';
   });

@@ -20,7 +20,7 @@
         "additionalProperties": false,
         "properties": {
           "name": { "type": "string", "description": "Titre de l'exercice, ou nom d'une zone." },
-          "units": { "enum": ["meters", "relative"], "description": "Unité des positions quand l'appel n'en donne pas." },
+          "units": { "enum": ["meters", "relative", "fill"], "description": "Unité des positions quand l'appel n'en donne pas. fill : fractions du rectangle parent, 1 vaut 100 %." },
           "width": { "type": "number", "description": "Largeur, en mètres." },
           "length": { "type": "number", "description": "Longueur, en mètres." },
           "margin": { "type": "number", "description": "Marge autour du terrain, en mètres." },
@@ -40,6 +40,7 @@
           "wash": { "type": "boolean", "description": "Peint le rectangle. Une zone qui en contient d'autres ne se peint que posée sur un schéma." },
           "actor": { "enum": ["player", "ball", "arrow"], "description": "Jeton, ballon tenu, ou trait." },
           "insert": { "enum": ["field", "group", "number", "path", "point"], "description": "Forme écrite quand on ajoute l'élément." },
+          "z-index": { "type": "number", "description": "Ordre de dessin. Absent, il vaut 0. Un appel peut le recouvrir." },
           "real-w": { "type": "number", "description": "Largeur réelle du viewBox, en mètres." },
           "real-h": { "type": "number", "description": "Hauteur réelle du viewBox, en mètres." },
           "min-size": { "description": "Minimum lisible, en part du grand côté. 1.6% ou 0." },
@@ -123,7 +124,8 @@
         "min-size": { "description": "Minimum lisible, en part du grand côté. 1.6% ou 0." },
         "stretch-x": { "type": "string", "description": "Bandes horizontales." },
         "stretch-y": { "type": "string", "description": "Bandes verticales." },
-        "upright": { "type": "array", "items": { "type": "string" }, "description": "Parties qui gardent l'horizontale." }
+        "upright": { "type": "array", "items": { "type": "string" }, "description": "Parties qui gardent l'horizontale." },
+        "z-index": { "type": "number", "description": "Ordre de dessin. Absent, il vaut 0." }
       }
     },
     "markPart": {
@@ -282,7 +284,9 @@
             "y": { "type": "number", "description": "Ordonnée. Pour une aire, origine de la boîte." },
             "w": { "type": "number", "description": "Largeur, dans l'unité de l'appel. Pour un objet, les traits gardent leur épaisseur et les motifs se répètent. Absente, une formation ou une zone remplit son parent et un objet garde sa taille." },
             "h": { "type": "number", "description": "Hauteur, dans l'unité de l'appel. Pour un objet, les traits gardent leur épaisseur et les motifs se répètent. Absente, une formation ou une zone remplit son parent et un objet garde sa taille." },
-            "unit": { "enum": ["meters", "relative"], "description": "Unité de cet appel." },
+            "unit": { "enum": ["meters", "relative", "fill"], "description": "Unité de cet appel. fill : fractions du rectangle parent, 1 vaut 100 %." },
+            "locked": { "type": "boolean", "description": "Sélection bloquée. Absent : un terrain l'est, le reste non." },
+            "z-index": { "type": "number", "description": "Ordre de dessin de cette pose. Absent, le réglage de l'élément, puis 0." },
             "margin": { "description": "Marge extérieure au trait.", "allOf": [{ "$ref": "#/definitions/inset" }] },
             "padding": { "description": "Marge intérieure au trait.", "allOf": [{ "$ref": "#/definitions/inset" }] },
             "angle": { "type": "number", "description": "Angle, en degrés." },

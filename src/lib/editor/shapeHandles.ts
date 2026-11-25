@@ -22,6 +22,12 @@ export type ShapeBinding = {
   onSelect?: () => void;
   /** `commit` est faux pendant le geste, vrai au relâchement. */
   onEdit: (attrs: ShapeAttrs, commit: boolean) => void;
+  /** Points de l’objet au début d’une translation, en pixels d’écran. */
+  points?: () => { x: number; y: number }[];
+  /** Décale le pointeur. `moving` sont les points au début du geste. */
+  snap?: (event: PointerEvent, start: PointerEvent, moving: { x: number; y: number }[]) => { clientX: number; clientY: number };
+  /** Retire les repères au relâchement. */
+  snapEnd?: () => void;
 };
 
 function unitOf(root: SVGSVGElement, pixels: number): number {
@@ -36,7 +42,7 @@ function toRoot(node: SVGGraphicsElement, root: SVGSVGElement, x: number, y: num
   return new DOMPoint(x, y).matrixTransform(to.inverse().multiply(from));
 }
 
-function localPoint(node: SVGGraphicsElement, matrix: DOMMatrix, event: PointerEvent): { x: number; y: number } | null {
+function localPoint(node: SVGGraphicsElement, matrix: DOMMatrix, event: { clientX: number; clientY: number }): { x: number; y: number } | null {
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix);
   return { x: point.x, y: point.y };
 }
@@ -50,7 +56,7 @@ function parentPlane(node: SVGGraphicsElement): { matrix: DOMMatrix; yDown: bool
   return { matrix, yDown: yAxis.y > origin.y };
 }
 
-function screenAngle(plane: { matrix: DOMMatrix; yDown: boolean }, cx: number, cy: number, event: PointerEvent): number {
+function screenAngle(plane: { matrix: DOMMatrix; yDown: boolean }, cx: number, cy: number, event: { clientX: number; clientY: number }): number {
   const center = new DOMPoint(cx, cy).matrixTransform(plane.matrix);
   const screen = Math.atan2(event.clientX - center.x, -(event.clientY - center.y)) * 180 / Math.PI;
   return plane.yDown ? screen : -screen;
@@ -71,7 +77,7 @@ export type ShapeControls = {
 };
 
 /** Angle du pointeur autour d’un centre, dans le repère du parent. */
-export function pointerAngle(node: SVGGraphicsElement, x: number, y: number, event: PointerEvent): number | null {
+export function pointerAngle(node: SVGGraphicsElement, x: number, y: number, event: { clientX: number; clientY: number }): number | null {
   const plane = parentPlane(node);
   if (!plane) return null;
   return screenAngle(plane, x, y, event);
@@ -177,7 +183,11 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
     onEdit(next, false);
   };
 
-  const gesture = (event: PointerEvent, update: (pointer: PointerEvent) => ShapeAttrs | null) => {
+  const gesture = (
+    event: PointerEvent,
+    update: (pointer: { clientX: number; clientY: number }) => ShapeAttrs | null,
+    magnet: { x: number; y: number }[] | null
+  ) => {
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
@@ -188,7 +198,8 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
     const move = (pointer: PointerEvent) => {
       if (!moved && Math.hypot(pointer.clientX - event.clientX, pointer.clientY - event.clientY) < 3) return;
       moved = true;
-      const next = update(pointer);
+      const shifted = magnet && binding.snap ? binding.snap(pointer, event, magnet) : pointer;
+      const next = update(shifted);
       if (next) {
         latest = next;
         preview(next);
@@ -197,6 +208,7 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      binding.snapEnd?.();
       if (moved) onEdit(latest, true);
     };
     window.addEventListener('pointermove', move);
@@ -219,7 +231,7 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
       const now = localPoint(node, frozen, pointer);
       if (!now) return null;
       return translateShape(tag, origin, now.x - start.x, now.y - start.y);
-    });
+    }, binding.points?.() ?? []);
   }
 
   function beginKnot(event: PointerEvent, index: number) {
@@ -228,13 +240,18 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
       translateBy(event);
       return;
     }
+    const knots = shapeKnots(tag, attrs);
+    const knot = knots[index];
+    const at = knot ? toRoot(node, root, knot.x, knot.y) : null;
+    const ctm = root.getScreenCTM();
+    const screen = at && ctm ? new DOMPoint(at.x, at.y).matrixTransform(ctm) : null;
     gesture(event, (pointer) => {
       const matrix = node.getScreenCTM()?.inverse();
       if (!matrix) return null;
       const local = localPoint(node, matrix, pointer);
       if (!local) return null;
       return moveShapeKnot(tag, attrs, index, local.x, local.y);
-    });
+    }, screen ? [{ x: screen.x, y: screen.y }] : []);
   }
 
   function beginRotate(event: PointerEvent) {
@@ -257,7 +274,7 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
       const now = pointerAngle(node, center.x, center.y, pointer);
       if (now == null) return null;
       return rotateShape(tag, base, angle + now - origin);
-    });
+    }, null);
   }
 
   function grab(event: PointerEvent) {

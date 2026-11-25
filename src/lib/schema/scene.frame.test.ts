@@ -81,7 +81,7 @@ const cell: LibraryEntry = {
   type: 'zone',
   dir: 'elements/zones',
   file: 'zone.rect.yaml',
-  doc: { fill: 'parent', box: 'full', wash: true, id: 'zone.rect', type: 'zone' },
+  doc: { units: 'fill', box: 'full', wash: true, id: 'zone.rect', type: 'zone' },
   svgs: [{ when: {}, markup: '<rect width="100%" height="100%"/>', viewBox: '0 0 100 100' }]
 };
 const columns: LibraryEntry = {
@@ -91,14 +91,14 @@ const columns: LibraryEntry = {
   dir: 'elements/zones',
   file: 'zone.columns.yaml',
   doc: {
-    fill: 'parent',
+    units: 'fill',
     box: 'full',
     wash: true,
     id: 'zone.columns',
     type: 'zone',
     items: [
-      { 'zone.rect': { x: 0, y: 0, w: 0.5, h: 1 } },
-      { 'zone.rect': { x: 0.5, y: 0, w: 0.5, h: 1 } }
+      { 'zone.rect': { x: 0.25, w: 0.5, h: 1 } },
+      { 'zone.rect': { x: 0.75, w: 0.5, h: 1 } }
     ]
   },
   svgs: []
@@ -130,7 +130,7 @@ const wash: LibraryEntry = {
   type: 'zone',
   dir: 'elements/zones',
   file: 'zone.rect.yaml',
-  doc: { fill: 'parent', box: 'full', wash: true, id: 'zone.rect', type: 'zone' },
+  doc: { units: 'fill', box: 'full', wash: true, id: 'zone.rect', type: 'zone' },
   svgs: [{ when: {}, markup: '<rect width="100%" height="100%"/>', viewBox: '0 0 100 100' }]
 };
 const groupLibrary = new Map<string, LibraryEntry>([[player.id, player], [wash.id, wash], [rect.id, rect], [full.id, full]]);
@@ -173,7 +173,7 @@ const hosted = buildScene({
   items: [{ group: { x: 4, y: 2, items: ['pitch.rect'] } }]
 } as SchemaDoc, groupLibrary, 0, 0);
 assert.match(hosted.drawing, /data-field="items\/0\/group"/);
-assert.match(hosted.drawing, /x="4" y="2" width="20" height="20"/);
+assert.match(hosted.drawing, /x="4" y="-2" width="20" height="20"/);
 
 assert.throws(
   () => buildScene({

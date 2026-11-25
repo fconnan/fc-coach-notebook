@@ -7,6 +7,7 @@
     draw,
     context,
     page,
+    zoom,
     tools,
     extra,
     bottom,
@@ -17,10 +18,12 @@
     top?: Snippet;
     /** Droite de la première barre. Dans le schéma, les boutons de tracé. */
     draw?: Snippet;
-    /** Gauche de la deuxième barre. Actions de l’objet sélectionné. */
+    /** Gauche de la deuxième barre. Propriétés de l’objet sélectionné. */
     context?: Snippet;
-    /** Droite de la deuxième barre. Styles et Fit Zoom. */
+    /** Droite de la deuxième barre. */
     page?: Snippet;
+    /** Bouton posé en haut à droite de la zone dessinée. */
+    zoom?: Snippet;
     /** Barre unique. L’éditeur de fichier SVG s’en sert. */
     tools?: Snippet;
     /** Réglages sous les outils : paramètres SVG, étirement. */
@@ -48,6 +51,7 @@
   {#if extra}{@render extra()}{/if}
   <div class="canvas">
     {#if children}{@render children()}{/if}
+    {#if zoom}<div class="zoom">{@render zoom()}</div>{/if}
   </div>
   {#if bottom}{@render bottom()}{/if}
 </div>
@@ -72,7 +76,7 @@
     min-width: 0;
     border-bottom: 1px solid var(--color-default-medium);
     background: var(--color-neutral-primary);
-    padding: 0.12rem 0.3rem;
+    padding: 0.4rem 0.55rem;
   }
   .zone {
     display: flex;
@@ -94,10 +98,19 @@
     margin-left: auto;
   }
   .canvas {
+    position: relative;
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
   }
+  .zoom {
+    position: absolute;
+    z-index: 5;
+    top: calc(1.35rem + 0.45rem);
+    right: 0.55rem;
+    pointer-events: none;
+  }
+  .zoom :global(button) { pointer-events: auto; }
 </style>

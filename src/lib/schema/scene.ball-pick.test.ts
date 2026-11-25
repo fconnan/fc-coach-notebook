@@ -8,7 +8,7 @@ const ball: LibraryEntry = {
   type: 'object',
   dir: 'elements/objects',
   file: 'object.ball.yaml',
-  doc: { actor: 'ball', insert: 'point' },
+  doc: { actor: 'ball', insert: 'point', 'z-index': 6 },
   svgs: []
 };
 

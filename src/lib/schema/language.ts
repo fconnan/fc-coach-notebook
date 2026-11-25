@@ -39,7 +39,12 @@ export function schemaDocument(entries: KnownEntry[]): JSONSchema {
     properties: {
       x: { type: 'number', description: 'Décalage, dans l’unité de la liste parente.' },
       y: { type: 'number', description: 'Décalage, dans l’unité de la liste parente.' },
-      unit: { enum: ['meters', 'relative'], description: 'Unité des enfants.' },
+      unit: { enum: ['meters', 'relative', 'fill'], description: 'Unité des enfants. fill : fractions du rectangle, 1 vaut 100 %.' },
+      w: { type: 'number', description: 'Largeur. Avec h, le groupe se pose comme l’élément copié.' },
+      h: { type: 'number', description: 'Hauteur. Avec w, le groupe se pose comme l’élément copié.' },
+      locked: { type: 'boolean', description: 'Sélection bloquée. Absent : le groupe ne l’est pas.' },
+      'z-index': { type: 'number', description: 'Ordre de dessin. Absent, il vaut 0.' },
+      settings: { type: 'array', description: 'Réglages de l’élément copié.', items: { type: 'object', additionalProperties: true } },
       items: { type: 'array', items: { $ref: '#/definitions/item' } }
     }
   };

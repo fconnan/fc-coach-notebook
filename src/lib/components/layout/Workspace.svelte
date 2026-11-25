@@ -13,7 +13,8 @@
     deleteSelected, undo, redo, copySelection, cutSelection, pasteClipboard,
     duplicateSelection, showExportDialog, showSaveDialog, showConnections
   } from '$lib/stores/workspace';
-  import { saveDirtyEditors } from '$lib/workspace/editorLeave';
+  import { confirmRefreshLoss, editorsDirty, permitUnload, saveDirtyEditors } from '$lib/workspace/editorLeave';
+  import RefreshLoss from './RefreshLoss.svelte';
   import { quickSave } from '$lib/storage';
 
   function inField(target: HTMLElement): boolean {
@@ -24,8 +25,20 @@
 
   function handleGlobalKeydown(e: KeyboardEvent) {
     const target = e.target as HTMLElement;
-    const isInput = inField(target);
     const mod = e.ctrlKey || e.metaKey;
+    if (e.key === 'F5' || (mod && e.key.toLowerCase() === 'r')) {
+      if (!editorsDirty()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      void (async () => {
+        if (!(await confirmRefreshLoss())) return;
+        permitUnload();
+        location.reload();
+      })();
+      return;
+    }
+    const isInput = inField(target);
 
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault();
@@ -48,6 +61,7 @@
       return;
     }
     if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelection(); return; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); }
   }
 </script>
@@ -86,4 +100,5 @@
   <ConnectionsDialog />
 {/if}
 <UnsavedLeave />
+<RefreshLoss />
 

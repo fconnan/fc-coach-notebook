@@ -1,6 +1,6 @@
 export const SCHEMA_VERSION = 'fccn-schema:1';
 
-export type SchemaUnit = 'meters' | 'relative';
+export type SchemaUnit = 'meters' | 'relative' | 'fill';
 
 /** Dessin déjà lu : le markup est le contenu du fichier, sans la balise svg. */
 export interface StretchSpec {
@@ -102,6 +102,8 @@ export interface SchemaDoc {
   actor?: 'player' | 'ball' | 'arrow';
   /** Forme écrite quand on ajoute l’élément. */
   insert?: 'field' | 'group' | 'number' | 'path' | 'point';
+  /** Ordre de dessin. Absent, il vaut 0. L’appel peut le recouvrir. */
+  'z-index'?: number;
   /** id des parties du dessin qui gardent l'horizontale quand l'objet tourne. */
   upright?: string[];
   /** Affichage des objets de ce schéma. `scale: 0` laisse tout à la taille réelle. */
@@ -142,6 +144,10 @@ export interface CallArgs {
   path?: string;
   /** Couleur du lavis, à la place de {{fill}} dans le dessin. Sans alpha, un lavis coloré est à 0,2. */
   fill?: string;
+  /** Sélection bloquée. Absent : un terrain l’est, le reste non. */
+  locked?: boolean;
+  /** Ordre de dessin de cette pose. Absent, le réglage de l’élément, puis 0. */
+  'z-index'?: number;
   /** Transparence du lavis, de 0 à 1. */
   alpha?: number;
   /** Position. Un nombre absent vaut 0. Un texte nomme un point du terrain. */
@@ -351,6 +357,10 @@ export interface PlacedPlayer {
   upright?: string[];
   /** Visible, sans sélection ni déplacement. */
   fixed?: boolean;
+  /** Ordre de dessin. Absent, il vaut 0. */
+  z?: number;
+  /** Clic gauche et rectangle ignorés. Le clic droit l’atteint. */
+  guard?: boolean;
 }
 
 export interface PlacedMark {
@@ -388,6 +398,10 @@ export interface PlacedMark {
   upright?: string[];
   /** Visible, sans sélection ni déplacement. */
   fixed?: boolean;
+  /** Ordre de dessin. Absent, il vaut 0. */
+  z?: number;
+  /** Clic gauche et rectangle ignorés. Le clic droit l’atteint. */
+  guard?: boolean;
 }
 
 export interface PlacedZone {
@@ -399,6 +413,16 @@ export interface PlacedZone {
   fill?: string;
   alpha?: number;
   ref?: string;
+  /** Ordre de dessin. Absent, il vaut 0. */
+  z?: number;
+  /** Clic gauche et rectangle ignorés. Le clic droit l’atteint. */
+  guard?: boolean;
+  ox?: number;
+  oy?: number;
+  sx?: number;
+  sy?: number;
+  /** x, y, w, h sont des fractions du rectangle parent. */
+  relative?: boolean;
 }
 
 export interface ArrowMark {
@@ -450,6 +474,19 @@ export interface ArrowMark {
   pointAt?: (fraction: number) => { x: number; y: number };
   /** Le dessin est déjà en coordonnées de scène. */
   world?: boolean;
+  /** Ordre de dessin. Absent, il vaut 0. */
+  z?: number;
+  /** Clic gauche et rectangle ignorés. Le clic droit l’atteint. */
+  guard?: boolean;
+}
+
+/** Un morceau de dessin, avec l’ordre qui le place parmi les autres. */
+export interface PaintLayer {
+  z: number;
+  ref: string;
+  seq: number;
+  space: 'screen' | 'world';
+  markup: string;
 }
 
 export interface Scene {
@@ -485,7 +522,13 @@ export interface Scene {
     sx?: number;
     sy?: number;
     relative?: boolean;
+    /** Ordre de dessin. Absent, il vaut 0. */
+    z?: number;
+    /** Clic gauche et rectangle ignorés. Le clic droit l’atteint. */
+    guard?: boolean;
   } | null;
+  /** Fragments déjà placés, chacun avec son z et son repère. Absent : l’ordre historique. */
+  layers?: PaintLayer[];
   phases: { name: string; duration: number }[];
   error?: string;
 }

@@ -8,7 +8,7 @@ export const HEAD_KEYS = ['name'] as const;
 
 export const SETTING_KEYS = [
   'name', 'units', 'width', 'length', 'margin', 'origin', 'boundary',
-  'fixed', 'fit', 'unique', 'frame', 'fill', 'box', 'inherit-origin', 'wash', 'actor', 'insert',
+  'fixed', 'fit', 'unique', 'frame', 'fill', 'box', 'inherit-origin', 'wash', 'actor', 'insert', 'z-index',
   'real-w', 'real-h', 'min-size', 'stretch-x', 'stretch-y',
   'upright', 'sizes', 'viewBox', 'trajectory'
 ] as const;
@@ -16,7 +16,7 @@ export const SETTING_KEYS = [
 export const PART_KEYS = ['x', 'y', 'w', 'h', 'radius'] as const;
 
 /** Réglages qu’un appel ou `defaults` peut recouvrir. */
-export const ITEM_SETTING_KEYS = ['min-size', 'real-w', 'real-h', 'fit', 'fixed', 'upright', 'stretch-x', 'stretch-y'] as const;
+export const ITEM_SETTING_KEYS = ['min-size', 'real-w', 'real-h', 'fit', 'fixed', 'upright', 'stretch-x', 'stretch-y', 'z-index'] as const;
 
 const CATEGORY_LIST = CATEGORIES.join(', ');
 

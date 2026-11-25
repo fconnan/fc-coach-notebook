@@ -73,4 +73,13 @@ assert.ok(copiedPath);
 assert.equal(copiedPath.ref, 'items/2/path');
 assert.match(copiedPath.source, /M 2 2 L 6 2/);
 
+const field = `version: fccn-schema:1
+items:
+  - pitch.half-attack
+`;
+const opened = setArg(field, 'items/0/pitch.half-attack', 'locked', 'false');
+assert.match(opened, /pitch\.half-attack: \{ locked: false \}/);
+const shut = clearArg(opened, 'items/0/pitch.half-attack', 'locked');
+assert.equal(shut.trimEnd(), 'version: fccn-schema:1\nitems:\n  - pitch.half-attack');
+
 console.log('edit move ok');

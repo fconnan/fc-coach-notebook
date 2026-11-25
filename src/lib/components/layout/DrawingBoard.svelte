@@ -583,6 +583,7 @@
       style:width={ruled || !fitted ? '100%' : `${fitted.w * zoom}px`}
       style:height={ruled || !fitted ? '100%' : `${fitted.h * zoom}px`}
       bind:this={sheet}
+      tabindex="-1"
       role="presentation"
       {onpointerdown}
       {onpointermove}
@@ -629,8 +630,9 @@
     min-height: 0;
     overflow: auto;
   }
-  .lens.compact { flex: none; height: 7.5rem; }
+  .lens.compact { flex: none; height: 7.5rem; margin: auto; }
   .sheet { width: 100%; height: 100%; }
+  .sheet:focus { outline: none; }
   .sheet :global(svg) { display: block; width: 100%; height: 100%; }
   .sheet.editing { touch-action: none; user-select: none; }
   .sheet.editing :global([data-box-handle="nw"]),

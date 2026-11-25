@@ -7,12 +7,16 @@
     canGroup = false,
     canUngroup = false,
     ungroupTitle = '',
+    lockLabel = '',
+    background = false,
     onadd,
     onremove,
     ondelete,
     onclone,
     ongroup,
-    onungroup
+    onungroup,
+    onlock,
+    onstyles
   }: {
     x: number;
     y: number;
@@ -21,12 +25,17 @@
     canGroup?: boolean;
     canUngroup?: boolean;
     ungroupTitle?: string;
+    lockLabel?: string;
+    /** Clic sur le fond : seule l’entrée des styles du schéma. */
+    background?: boolean;
     onadd: () => void;
     onremove: () => void;
     ondelete: () => void;
     onclone: () => void;
     ongroup: () => void;
     onungroup: () => void;
+    onlock?: () => void;
+    onstyles?: () => void;
   } = $props();
 
   let node = $state<HTMLDivElement | null>(null);
@@ -44,11 +53,17 @@
 </script>
 
 <div class="menu" style:left="{(left ?? x)}px" style:top="{(top ?? y)}px" bind:this={node} role="menu" tabindex="-1" onpointerdown={(event) => event.stopPropagation()} oncontextmenu={(event) => event.preventDefault()}>
+  {#if background}
+    <button type="button" role="menuitem" onclick={onstyles}>Styles du schéma…</button>
+  {:else}
   {#if canAdd}
     <button type="button" role="menuitem" onclick={onadd}>Ajouter un point</button>
   {/if}
   {#if canRemove}
     <button type="button" role="menuitem" onclick={onremove}>Enlever un point</button>
+  {/if}
+  {#if lockLabel}
+    <button type="button" role="menuitem" onclick={onlock}>{lockLabel}</button>
   {/if}
   <button type="button" role="menuitem" onclick={ondelete}>Supprimer</button>
   <button type="button" role="menuitem" onclick={onclone}>Clone</button>
@@ -57,6 +72,7 @@
   {/if}
   {#if canUngroup}
     <button type="button" role="menuitem" onclick={onungroup} title={ungroupTitle || undefined} disabled={Boolean(ungroupTitle)}>Dégrouper</button>
+  {/if}
   {/if}
 </div>
 

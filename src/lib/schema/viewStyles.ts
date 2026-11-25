@@ -1,6 +1,7 @@
 import { Document, YAMLMap, YAMLSeq, Scalar } from 'yaml';
 import { derived, writable } from 'svelte/store';
 import type { ParamChoice, ParamSession } from './parameters';
+import type { LineDash, ShapeStyle } from './shapeStyle';
 import type { LibraryEntry } from './types';
 
 const KEY = 'fccn-settings';
@@ -24,9 +25,11 @@ export interface ToolbarCategory {
 export interface AppSettings {
   params: ParamSession;
   toolbar: ToolbarCategory[];
+  styles: ShapeStyle[];
 }
 
-const EMPTY: AppSettings = { params: {}, toolbar: [] };
+const EMPTY: AppSettings = { params: {}, toolbar: [], styles: [] };
+const DASHES = new Set<LineDash>(['plein', 'pointille', 'tirets', 'tiret-point']);
 
 function readLabel(value: string): string | null {
   const text = value.trim();
@@ -111,11 +114,40 @@ function readToolbar(value: unknown): ToolbarCategory[] | null {
   return toolbar;
 }
 
+function readColor(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(value)) return null;
+  return value.toLowerCase();
+}
+
+function readStyles(value: unknown): ShapeStyle[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return null;
+  const styles: ShapeStyle[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const raw = item as Record<string, unknown>;
+    if (Object.keys(raw).some(key => key !== 'name' && key !== 'fill' && key !== 'fillOpacity' && key !== 'stroke' && key !== 'strokeWidth' && key !== 'dash')) return null;
+    if (raw.fill !== null && readColor(raw.fill) === null) return null;
+    if (typeof raw.fillOpacity !== 'number' || raw.fillOpacity < 0 || raw.fillOpacity > 1) return null;
+    if (raw.stroke !== null && readColor(raw.stroke) === null) return null;
+    if (typeof raw.strokeWidth !== 'number' || !Number.isFinite(raw.strokeWidth) || raw.strokeWidth < 0) return null;
+    if (typeof raw.dash !== 'string' || !DASHES.has(raw.dash as LineDash)) return null;
+    styles.push({
+      fill: raw.fill === null ? null : readColor(raw.fill),
+      fillOpacity: raw.fillOpacity,
+      stroke: raw.stroke === null ? null : readColor(raw.stroke),
+      strokeWidth: raw.strokeWidth,
+      dash: raw.dash as LineDash
+    });
+  }
+  return styles;
+}
+
 /** Document de réglages. `null` si la forme n'est pas la sienne. Un ancien `hidden` est ignoré. */
 export function readSettings(value: unknown): AppSettings | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'hidden')) return null;
+  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden')) return null;
   const params: ParamSession = {};
   if (raw.params !== undefined) {
     if (!raw.params || typeof raw.params !== 'object' || Array.isArray(raw.params)) return null;
@@ -132,7 +164,9 @@ export function readSettings(value: unknown): AppSettings | null {
   }
   const toolbar = raw.toolbar === undefined ? [] : readToolbar(raw.toolbar);
   if (!toolbar) return null;
-  return { params, toolbar };
+  const styles = readStyles(raw.styles);
+  if (!styles) return null;
+  return { params, toolbar, styles };
 }
 
 /** YAML du fichier de réglages. Un item sans argument tient sur `- object.cone`. */
@@ -176,6 +210,19 @@ export function formatSettings(settings: AppSettings): string {
     toolbar.add(cat);
   }
   root.set('toolbar', toolbar);
+  if (settings.styles.length) {
+    const styles = new YAMLSeq();
+    for (const style of settings.styles) {
+      const node = new YAMLMap();
+      node.set('fill', style.fill);
+      node.set('fillOpacity', style.fillOpacity);
+      node.set('stroke', style.stroke);
+      node.set('strokeWidth', style.strokeWidth);
+      node.set('dash', style.dash);
+      styles.add(node);
+    }
+    root.set('styles', styles);
+  }
   doc.contents = root;
   let next = doc.toString({ lineWidth: 0 });
   if (!next.endsWith('\n')) next += '\n';
@@ -201,6 +248,7 @@ function copySettings(value: AppSettings): AppSettings {
   for (const [element, bag] of Object.entries(value.params)) params[element] = { ...bag };
   return {
     params,
+    styles: (value.styles || []).map(style => ({ ...style })),
     toolbar: value.toolbar.map(category => ({
       name: category.name,
       ...(category.prefix ? { prefix: category.prefix } : {}),
@@ -219,11 +267,11 @@ function loadSettings(): AppSettings {
     const raw = sessionStorage.getItem(KEY);
     const current = raw ? readSettings(JSON.parse(raw)) : copySettings(EMPTY);
     if (!current) return copySettings(EMPTY);
-    if (!Object.keys(current.params).length && !current.toolbar.length) {
+    if (!Object.keys(current.params).length && !current.toolbar.length && !current.styles.length) {
       const legacy = readLegacy(JSON.parse(sessionStorage.getItem(LEGACY) || 'null'));
       if (Object.keys(legacy).length) {
         sessionStorage.removeItem(LEGACY);
-        return { params: legacy, toolbar: [] };
+        return { params: legacy, toolbar: [], styles: [] };
       }
     }
     return current;
@@ -269,6 +317,22 @@ export function clearSettings() {
 
 export function replaceSettings(next: AppSettings) {
   settings.set(copySettings(next));
+}
+
+/** Enregistre les réglages, puis les publie. */
+export async function storeSettings(next: AppSettings): Promise<boolean> {
+  try {
+    const response = await fetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(next)
+    });
+    if (!response.ok) return false;
+    replaceSettings(next);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function setViewStyle(element: string, key: string, value: string) {

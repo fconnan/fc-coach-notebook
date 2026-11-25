@@ -42,7 +42,7 @@ const library = new Map<string, LibraryEntry>([
     ]
   }),
   entry('object.goal', {}, [{ when: {}, markup: '<rect/>', viewBox: '-3.66 0 7.32 2' }]),
-  entry('zone.box', { wash: true, fill: 'parent', box: 'full', insert: 'group' }),
+  entry('zone.box', { wash: true, units: 'fill', box: 'full', insert: 'group' }),
   entry('player', { actor: 'player', insert: 'number' }),
   entry('formation.keeper', {
     units: 'relative',
@@ -63,7 +63,7 @@ const attack = buildScene(library.get('pitch.half-attack')!.doc, library, 0, 0);
 assert.deepEqual(attack.marks.map(mark => [mark.x, mark.y, mark.angle]), [[0, 0, 180]]);
 assert.equal(attack.pitchX, 34);
 assert.equal(attack.pitchY, 52.5);
-assert.match(attack.drawing, /viewBox="-34 -52\.5 68 52\.5"[^>]*><g transform="translate\(0 0\) scale\(1 -1\)"><g transform="translate\(0 -52\.5\) scale\(1 -1\)">/);
+assert.match(attack.drawing, /viewBox="-34 -52\.5 68 52\.5"[^>]*><g transform="translate\(0 -52\.5\) scale\(1 -1\)">/);
 
 const full = goals(library.get('pitch.full')!.doc);
 assert.deepEqual(full, [{ x: 0, y: -52.5, angle: 0 }, { x: 0, y: 52.5, angle: 180 }]);

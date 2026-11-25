@@ -2,7 +2,7 @@ import { paintArrow } from './arrowPaint';
 import { fitMode } from './fit';
 import { behaviorOf, frameCall, frameCalls, frameSeat, inheritedCall, resolveCall } from './behavior';
 import { callOf, genreHits, genreOf, hitsByGenre, plainItems, GENRES, type Genre } from './items';
-import { instanceSetting, readSchema, SchemaLayoutError } from './layout';
+import { instanceSetting, normalizeSchema, readSchema, SchemaLayoutError } from './layout';
 import { ballBeside, ballMarkup, ballRadius, playerTokenRadius } from './ball';
 import { applyParams } from './params';
 import { glyphFactor, realExtent, resolveMin } from './size';
@@ -10,6 +10,7 @@ import { callDefaults, leafOf, paramValues, pickAsset, resolveParams, testOf, ty
 import { setPathKind } from '$lib/editor/pathEdit';
 import { drawSvg, isSvgTag, type InkBox } from './svgShape';
 import { generateTrajectory, TrajectoryError, type MotifKind } from '$lib/trajectory';
+import { compareRef } from './order';
 import type {
   ArrowMark,
   BoxInset,
@@ -17,6 +18,7 @@ import type {
   ItemSpec,
   LibraryEntry,
   MoveSpec,
+  PaintLayer,
   PlacedMark,
   PlacedPlayer,
   PlacedZone,
@@ -191,10 +193,16 @@ interface PlaceBag {
   ink: string[];
   inkBounds: InkBox[];
   arrows: ArrowMark[];
+  /** Dessins et tracés, chacun avec son z. Le terrain à l’écran reste un fragment à part. */
+  layers: PaintLayer[];
   /** Rectangles posés, pour l’emprise d’un groupe sans terrain. */
   boxes: Box[];
   /** Un rectangle écrit (w, h) couvre ses enfants : ils n’élargissent pas le groupe. */
   seal: boolean;
+  /** Verrou de l’objet en cours : ses parties, qui portent sa référence, le suivent. */
+  held: boolean;
+  /** Vrai pendant qu’on pose les parties d’un objet. Elles ne redeviennent pas un terrain bloqué. */
+  holding: boolean;
   ballHolder: {
     id: string;
     svg: string;
@@ -211,6 +219,8 @@ interface PlaceBag {
     sx?: number;
     sy?: number;
     relative?: boolean;
+    z?: number;
+    guard?: boolean;
   };
 }
 
@@ -306,7 +316,7 @@ function pitchSlot(bag: PlaceBag, doc: SchemaDoc | undefined, args: CallArgs, pa
   const written = args.rotate !== undefined || args.mirror !== undefined;
   const from = facingOf(doc, bag.library);
   const to = facingOf(target, bag.library);
-  const rel = (seat.unit || 'meters') === 'relative';
+  const rel = fractional((seat.unit || 'meters') as Unit);
   const host = pitchOrigin(hostPitch, bag.library);
   const own = turnSpot(pitchOrigin(target, bag.library), turnOf(seat), size.width, size.length);
   return {
@@ -380,8 +390,53 @@ function mapLocal(at: [number, number], box: Box, relative: boolean, xform: Xfor
 }
 
 function inheritedUnit(doc: SchemaDoc): Unit {
-  if (doc.units === 'relative' || doc.units === 'meters') return doc.units;
+  if (doc.units === 'relative' || doc.units === 'meters' || doc.units === 'fill') return doc.units;
   return 'meters';
+}
+
+/** `fill` et `relative` sont des fractions du rectangle parent. `1` couvre tout le côté. */
+function fractional(unit: Unit): boolean {
+  return unit === 'relative' || unit === 'fill';
+}
+
+function depthOf(value: unknown): number {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : 0;
+  return Number.isFinite(n) ? n : 0;
+}
+
+function readFlag(value: unknown): boolean | undefined {
+  if (value === true || value === 'true') return true;
+  if (value === false || value === 'false') return false;
+  return undefined;
+}
+
+/** Argument écrit, sinon un terrain est bloqué. Une partie suit l’objet qui la contient. */
+function shownGuard(args: CallArgs, type: string, bag: PlaceBag): boolean {
+  const written = readFlag(args.locked);
+  if (written !== undefined) return written;
+  if (bag.holding) return bag.held;
+  return genreOf(type) === 'pitch';
+}
+
+function zOf(args: CallArgs, doc: SchemaDoc | undefined, bag: PlaceBag, id: string, callType: string): number {
+  const raw = readSetting('z-index', args, bag, id, callType);
+  return depthOf(raw !== undefined ? raw : doc?.['z-index']);
+}
+
+/** L’unité écrite l’emporte. Une zone en `units: fill` se pose en fractions quand l’appel n’en donne pas. */
+function callUnit(args: CallArgs, parent: Unit, doc: SchemaDoc | undefined): Unit {
+  if (args.unit === 'meters' || args.unit === 'relative' || args.unit === 'fill') return args.unit;
+  // Une zone sans taille couvre son parent. Une taille écrite reste dans l’unité du parent.
+  if (doc?.units === 'fill' && args.w === undefined && args.h === undefined) return 'fill';
+  return parent;
+}
+
+function pushLayer(bag: PlaceBag, layer: Omit<PaintLayer, 'seq'>): void {
+  bag.layers.push({ ...layer, seq: bag.layers.length });
+}
+
+function rankAttrs(z: number, guard: boolean): string {
+  return ` data-z="${z}"${guard ? ' data-locked="1"' : ''}`;
 }
 
 interface Insets {
@@ -605,7 +660,7 @@ function boxOf(args: CallArgs, parent: Box, unit: Unit, intrinsic: { width: numb
   if (typeof args.w === 'number' && typeof args.h === 'number') {
     const x = num(args.x);
     const y = num(args.y);
-    outer = unit === 'relative'
+    outer = fractional(unit)
       ? [parent[0] + x * parent[2], parent[1] + y * parent[3], args.w * parent[2], args.h * parent[3]]
       : [parent[0] + x, parent[1] + y, args.w, args.h];
   } else if (!inset && typeof args.width === 'number' && typeof args.length === 'number') {
@@ -615,8 +670,8 @@ function boxOf(args: CallArgs, parent: Box, unit: Unit, intrinsic: { width: numb
   } else {
     outer = [parent[0], parent[1], parent[2], parent[3]];
   }
-  const scaleX = unit === 'relative' ? parent[2] : 1;
-  const scaleY = unit === 'relative' ? parent[3] : 1;
+  const scaleX = fractional(unit) ? parent[2] : 1;
+  const scaleY = fractional(unit) ? parent[3] : 1;
   const border = insetBox(outer, edgesOf(inset ? args.margin : undefined, scaleX, scaleY));
   if (!border) return null;
   const content = insetBox(border, edgesOf(args.padding, scaleX, scaleY));
@@ -633,7 +688,114 @@ function resolvePercents(markup: string, w: number, h: number): string {
   });
 }
 
-function emitDrawing(entry: LibraryEntry | undefined, params: Record<string, string>, box: Box, xform: Xform, bag: PlaceBag, args: CallArgs = {}, title = '', ref = '') {
+function fine(value: number): string {
+  const n = Math.round(value * 10000) / 10000;
+  return String(Object.is(n, -0) ? 0 : n);
+}
+
+function dashPeriod(dash: string): number {
+  const parts = dash.trim().split(/[\s,]+/).map(Number).filter(part => Number.isFinite(part) && part > 0);
+  if (!parts.length) return 0;
+  const pattern = parts.length % 2 === 1 ? [...parts, ...parts] : parts;
+  return pattern.reduce((sum, part) => sum + part, 0);
+}
+
+function wrapPeriod(value: number, period: number): number {
+  if (!(period > 0)) return 0;
+  const rest = value % period;
+  return rest < 0 ? rest + period : rest;
+}
+
+/** Le demi-tour est appliqué d’abord, puis le miroir, comme le `transform` de `turnDrawing`. */
+function turnedPoint(x: number, y: number, left: number, top: number, width: number, length: number, xform: Xform): [number, number] {
+  let px = x;
+  let py = y;
+  if (xform.rotate) {
+    px = 2 * left + width - px;
+    py = 2 * top + length - py;
+  }
+  if (xform.mirror) py = 2 * top + length - py;
+  return [px, py];
+}
+
+function borderAttrs(raw: string): Map<string, string> {
+  const attrs = new Map<string, string>();
+  for (const match of raw.matchAll(/([\w:-]+)\s*=\s*"([^"]*)"/g)) attrs.set(match[1], match[2]);
+  return attrs;
+}
+
+function fillRect(raw: string): string {
+  let attrs = raw
+    .replace(/\s*\bdata-border\s*=\s*"[^"]*"/g, '')
+    .replace(/\s*\bstroke-dasharray\s*=\s*"[^"]*"/g, '')
+    .replace(/\s*\bstroke-dashoffset\s*=\s*"[^"]*"/g, '');
+  if (/\bstroke\s*=/.test(attrs)) attrs = attrs.replace(/\bstroke\s*=\s*"[^"]*"/, 'stroke="none"');
+  else attrs += ' stroke="none"';
+  return attrs;
+}
+
+/**
+ * Un `<rect data-border="1">` garde son fond. Ses quatre côtés deviennent des lignes
+ * en coordonnées d’écran, toujours dans le même sens, avec un pointillé calé sur l’axe.
+ */
+function splitBorders(markup: string, xform: Xform, width: number, length: number, left: number, top: number, box: Box, frameLength: number, ref = ''): { markup: string; lines: string } {
+  if (!/\bdata-border\s*=\s*"1"/.test(markup)) return { markup, lines: '' };
+  const scaleX = width > 0 ? box[2] / width : 1;
+  const scaleY = length > 0 ? box[3] / length : 1;
+  const screenTop = frameLength - (box[1] + box[3]);
+  const lines: string[] = [];
+  const next = markup.replace(/<rect\b([^>]*?)\/?>/gi, (full, raw: string) => {
+    if (!/\bdata-border\s*=\s*"1"/.test(raw)) return full;
+    const body = raw.replace(/\/\s*$/, '');
+    const attrs = borderAttrs(body);
+    const x = Number(attrs.get('x') ?? 0);
+    const y = Number(attrs.get('y') ?? 0);
+    const w = Number(attrs.get('width'));
+    const h = Number(attrs.get('height'));
+    if (!Number.isFinite(w) || !Number.isFinite(h)) return full;
+    const corners = [
+      turnedPoint(x, y, left, top, width, length, xform),
+      turnedPoint(x + w, y, left, top, width, length, xform),
+      turnedPoint(x, y + h, left, top, width, length, xform),
+      turnedPoint(x + w, y + h, left, top, width, length, xform)
+    ];
+    const minX = Math.min(...corners.map(point => point[0]));
+    const maxX = Math.max(...corners.map(point => point[0]));
+    const minY = Math.min(...corners.map(point => point[1]));
+    const maxY = Math.max(...corners.map(point => point[1]));
+    const stroke = attrs.get('stroke');
+    const strokeWidth = attrs.get('stroke-width');
+    const dash = attrs.get('stroke-dasharray') ?? '';
+    const period = dashPeriod(dash);
+    const paint = (offset: number) => {
+      let text = '';
+      if (stroke != null) text += ` stroke="${escAttr(stroke)}"`;
+      if (strokeWidth != null) text += ` stroke-width="${escAttr(strokeWidth)}"`;
+      if (dash) text += ` stroke-dasharray="${escAttr(dash)}"`;
+      if (period > 0) text += ` stroke-dashoffset="${fine(offset)}"`;
+      return `${text} stroke-linecap="butt" pointer-events="none"`;
+    };
+    const xOf = (vx: number) => box[0] + (vx - left) * scaleX;
+    const yOf = (vy: number) => screenTop + (vy - top) * scaleY;
+    const horizontal = period > 0 ? wrapPeriod(xOf(minX), period) : 0;
+    const vertical = period > 0 ? wrapPeriod(yOf(minY), period) : 0;
+    const across = paint(horizontal);
+    const along = paint(vertical);
+    const mark = ` data-border="1"${ref ? ` data-field="${escAttr(ref)}"` : ''}`;
+    const edge = (side: string, x1: number, y1: number, x2: number, y2: number, ink: string) =>
+      `<line${mark} data-edge="${side}" x1="${fine(x1)}" y1="${fine(y1)}" x2="${fine(x2)}" y2="${fine(y2)}"${ink}/>`;
+    lines.push(
+      edge('w', xOf(minX), yOf(minY), xOf(minX), yOf(maxY), along),
+      edge('e', xOf(maxX), yOf(minY), xOf(maxX), yOf(maxY), along),
+      edge('n', xOf(minX), yOf(minY), xOf(maxX), yOf(minY), across),
+      edge('s', xOf(minX), yOf(maxY), xOf(maxX), yOf(maxY), across)
+    );
+    return `<rect${fillRect(body)}/>`;
+  });
+  return { markup: next, lines: lines.join('') };
+}
+
+function emitDrawing(entry: LibraryEntry | undefined, params: Record<string, string>, box: Box, xform: Xform, bag: PlaceBag, args: CallArgs = {}, title = '', ref = '', z = 0, guard = false) {
   const asset = faceOf(entry, params);
   if (!asset?.markup || box[2] <= 0 || box[3] <= 0) return;
   const percent = /="[^"]*%"/.test(asset.markup);
@@ -646,13 +808,17 @@ function emitDrawing(entry: LibraryEntry | undefined, params: Record<string, str
   const origin = !percent && entry ? declaredOrigin(entry.doc, bag.library) : null;
   const left = origin ? -origin.x : 0;
   const top = origin ? origin.y - length : 0;
-  const turned = turnDrawing(markup, xform, width, length, left, top);
-  const upright = `<g transform="translate(0 ${top + length}) scale(1 -1)">${turned}</g>`;
+  const split = splitBorders(markup, xform, width, length, left, top, box, bag.frameLength, ref);
+  const turned = turnDrawing(split.markup, xform, width, length, left, top);
   const fixed = asset.fixed ? ' data-fixed="1"' : '';
   const field = ref ? ` data-field="${escAttr(ref)}"` : '';
-  bag.drawings.push(
-    `<svg x="${box[0]}" y="${box[1]}" width="${box[2]}" height="${box[3]}" viewBox="${left} ${top} ${width} ${length}" overflow="visible"${fixed}${field}>${upright}</svg>`
-  );
+  const rank = ref ? rankAttrs(z, guard) : '';
+  // Le dessin reste dans le repère de l’écran, comme avant le retournement du groupe.
+  // Le placer dans le groupe déjà retourné projetait le terrain de l’autre côté de sa ligne de but.
+  const screenY = bag.frameLength - (box[1] + box[3]);
+  const svg = `<svg x="${box[0]}" y="${screenY}" width="${box[2]}" height="${box[3]}" viewBox="${left} ${top} ${width} ${length}" overflow="visible"${fixed}${field}${rank}>${turned}</svg>${split.lines}`;
+  bag.drawings.push(svg);
+  pushLayer(bag, { z, ref, space: 'screen', markup: svg });
 }
 
 function zoneCalls(doc: { items?: ItemSpec[]; zone?: ItemSpec[] } | undefined): ItemSpec[] {
@@ -757,8 +923,8 @@ function placeBall(elementId: string, args: CallArgs, box: Box, local: Unit, xfo
   const extent = realExtent(asset?.size, parsedBox(asset?.viewBox || ''));
   const declared = Boolean(asset?.size?.realW || asset?.size?.realH);
   const diameter = declared ? extent.w : ballRadius * 2;
-  const width = meterOf(args.w, local === 'relative', box[2]);
-  const height = meterOf(args.h, local === 'relative', box[3]);
+  const width = meterOf(args.w, fractional(local), box[2]);
+  const height = meterOf(args.h, fractional(local), box[3]);
   const rx = Math.max(0.025, width !== undefined ? width / 2 : diameter / 2);
   const ry = Math.max(0.025, height !== undefined ? height / 2 : diameter / 2);
   bag.ballHolder.radius = rx;
@@ -767,8 +933,10 @@ function placeBall(elementId: string, args: CallArgs, box: Box, local: Unit, xfo
   bag.ballHolder.real = Math.max(rx, ry) * 2;
   bag.ballHolder.min = resolveMin(bag.host?.sizes, id, asset?.size?.min, readSetting('min-size', args, bag, id, 'ball'));
   bag.ballHolder.fixed = asset?.fixed;
+  bag.ballHolder.z = zOf(args, def?.doc, bag, id, id);
+  bag.ballHolder.guard = shownGuard(args, id, bag);
   const at = placedAt(args);
-  const meta = spotMeta(ref, own && Boolean(at), box, local === 'relative', xform);
+  const meta = spotMeta(ref, own && Boolean(at), box, fractional(local), xform);
   if (meta.ref) {
     bag.ballHolder.ref = meta.ref;
     bag.ballHolder.locked = meta.locked;
@@ -783,7 +951,7 @@ function placeBall(elementId: string, args: CallArgs, box: Box, local: Unit, xfo
     return;
   }
   if (at) {
-    const placed = mapLocal(at, box, local === 'relative', xform);
+    const placed = mapLocal(at, box, fractional(local), xform);
     bag.ballHolder.id = `@${placed[0]},${placed[1]}`;
     return;
   }
@@ -807,7 +975,9 @@ function heldBall(holder: PlaceBag['ballHolder'], x: number, y: number): NonNull
     oy: holder.oy,
     sx: holder.sx,
     sy: holder.sy,
-    relative: holder.relative
+    relative: holder.relative,
+    z: holder.z,
+    guard: holder.guard
   };
 }
 
@@ -861,7 +1031,7 @@ function placeArrow(id: string, args: CallArgs, box: Box, unit: Unit, xform: Xfo
   const from = placedAt(args);
   const to = pointOf(args.to);
   if (!from || !to) return;
-  const relative = local === 'relative';
+  const relative = fractional(local);
   const start = mapLocal(from, box, relative, xform);
   const end = mapLocal(to, box, relative, xform);
   const via = (viaOf(args.via) || []).map(spot => {
@@ -885,12 +1055,14 @@ function placeArrow(id: string, args: CallArgs, box: Box, unit: Unit, xform: Xfo
     kind: preset.kind,
     arrow: typeof args.arrow === 'string' ? args.arrow : preset.arrow,
     start: 'free',
+    z: zOf(args, resolveElement(bag.library, id)?.doc, bag, id, id),
+    guard: shownGuard(args, id, bag),
     ...paintArgs(args),
     ...meta
   });
 }
 
-const PAINT_KEYS = ['fill', 'ink', 'line', 'dash', 'width', 'stroke', 'alpha'];
+const PAINT_KEYS = ['fill', 'ink', 'line', 'dash', 'width', 'stroke', 'alpha', 'line-width', 'line-dash'];
 
 function paintFor(entry: LibraryEntry | undefined, asset: SvgAsset | undefined, args: CallArgs, params: Record<string, string>, library: Map<string, LibraryEntry>): Record<string, string | undefined> {
   const values: Record<string, string | undefined> = {};
@@ -916,14 +1088,14 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
     return;
   }
   const at = placedAt(args) ?? [0, 0];
-  const spot = mapLocal(at, box, local === 'relative', xform);
-  const meta = spotMeta(ref, own, box, local === 'relative', xform);
+  const spot = mapLocal(at, box, fractional(local), xform);
+  const meta = spotMeta(ref, own, box, fractional(local), xform);
   const params = paramsOf(bag, def, callType, args);
   const asset = posedAsset(faceOf(def, params), args, bag, id, callType);
   const sourceBox = parsedBox(asset?.viewBox || '');
   const extent = realExtent(asset?.size, sourceBox);
-  const givenW = meterOf(args.w, local === 'relative', box[2]);
-  const givenH = meterOf(args.h, local === 'relative', box[3]);
+  const givenW = meterOf(args.w, fractional(local), box[2]);
+  const givenH = meterOf(args.h, fractional(local), box[3]);
   if (actor === 'player') {
     const face = asset;
     const faceExtent = realExtent(face?.size, parsedBox(face?.viewBox || ''));
@@ -949,6 +1121,8 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
       fit: placedFit(args, def?.doc, face, readSetting('fit', args, bag, id, callType)),
       upright: face?.upright,
       fixed: face?.fixed,
+      z: zOf(args, def?.doc, bag, id, callType),
+      guard: shownGuard(args, callType, bag),
       ...meta
     });
     const radius = playerTokenRadius * faceExtent.ux * Math.max(sx, sy);
@@ -987,6 +1161,8 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
     fit: placedFit(args, def?.doc, asset, readSetting('fit', args, bag, id, callType)),
     upright: asset?.upright,
     fixed: asset?.fixed,
+    z: zOf(args, def?.doc, bag, id, callType),
+    guard: shownGuard(args, callType, bag),
     ...meta
   });
   const halfW = (widthM || 0) / 2;
@@ -1020,7 +1196,7 @@ function seatArgs(args: CallArgs, xform: Xform, unit: Unit, parent: Box, child: 
   let dx = 0;
   let dy = 0;
   if (lift) {
-    const relative = unit === 'relative';
+    const relative = fractional(unit);
     if (sized) {
       dx = relative ? lift.u : lift.x;
       dy = relative ? lift.v : lift.y;
@@ -1049,6 +1225,32 @@ function seatArgs(args: CallArgs, xform: Xform, unit: Unit, parent: Box, child: 
   return { ...args, x: num(args.x) + dx, y: num(args.y) + dy };
 }
 
+/** Groupe copié : ses réglages et ses items tiennent lieu de définition. */
+function boxedSchema(args: CallArgs): SchemaDoc | null {
+  if (typeof args.w !== 'number' || typeof args.h !== 'number') return null;
+  const settings = (args as { settings?: unknown }).settings;
+  if (settings === undefined && args.items === undefined) return null;
+  return normalizeSchema({ version: SCHEMA_VERSION, settings, items: args.items });
+}
+
+/** x et y visent le centre, comme un rectangle. Le cadre part de son coin. */
+function seatedZone(args: CallArgs, unit: Unit, doc: SchemaDoc | undefined): { args: CallArgs; seat: boolean } {
+  const painted: CallArgs = { ...args };
+  const placedUnit = callUnit(painted, unit, doc);
+  if (placedUnit === 'fill' && typeof painted.w !== 'number') painted.w = 1;
+  if (placedUnit === 'fill' && typeof painted.h !== 'number') painted.h = 1;
+  if (placedUnit !== 'fill' && typeof painted.w === 'number' && typeof painted.h !== 'number') painted.h = 1;
+  if (placedUnit !== 'fill' && typeof painted.h === 'number' && typeof painted.w !== 'number') painted.w = 1;
+  if (placedUnit === 'fill' && !painted.unit) painted.unit = 'fill';
+  if (typeof painted.w === 'number' && typeof painted.h === 'number') {
+    const cx = typeof painted.x === 'number' ? painted.x : painted.w / 2;
+    const cy = typeof painted.y === 'number' ? painted.y : painted.h / 2;
+    painted.x = cx - painted.w / 2;
+    painted.y = cy - painted.h / 2;
+  }
+  return { args: painted, seat: !fractional(placedUnit) };
+}
+
 function placeCall(
   id: string,
   callType: string,
@@ -1061,11 +1263,14 @@ function placeCall(
   depth: number,
   ref: string | undefined,
   own: boolean,
-  seat = true
+  seat = true,
+  inline?: SchemaDoc
 ) {
   if (depth > 8 || !id) return;
   const local = args.unit || unit;
-  const def = resolveElement(bag.library, id);
+  const def = inline
+    ? { id: 'group', name: 'group', type: 'group', file: '', dir: '', doc: inline, svgs: [] }
+    : resolveElement(bag.library, id);
   const behavior = behaviorOf(def?.doc, bag.library);
   const inset = behavior.fill;
   const slot = inset ? pitchSlot(bag, def?.doc, args, parent) : null;
@@ -1074,8 +1279,8 @@ function placeCall(
   const placed = slot
     ? {
         ...args,
-        x: typeof args.x === 'number' ? (local === 'relative' ? args.x * bag.frame[2] : args.x) : slot.x,
-        y: typeof args.y === 'number' ? (local === 'relative' ? args.y * bag.frame[3] : args.y) : slot.y,
+        x: typeof args.x === 'number' ? (fractional(local) ? args.x * bag.frame[2] : args.x) : slot.x,
+        y: typeof args.y === 'number' ? (fractional(local) ? args.y * bag.frame[3] : args.y) : slot.y,
         w: slot.w,
         h: slot.h
       }
@@ -1089,23 +1294,40 @@ function placeCall(
   let xform = compose(parentXform, turnOf(args));
   if (slot?.turn) xform = compose(xform, { mirror: false, rotate: true });
   const group = behavior.wash && zoneCalls(def?.doc).length > 0;
+  const z = zOf(args, def?.doc, bag, id, callType);
+  const guard = shownGuard(args, callType, bag);
+  const carried = guard;
+  const outerHeld = bag.held;
+  const outerHolding = bag.holding;
   if (behavior.wash && ((own && ref) || !group)) {
+    const host = transformBox(along, along, parentXform);
+    const fractionalZone = fractional(slot ? 'meters' : local);
+    const [liftX, liftY] = fractionalZone ? [0, 0] : liftAt(parentXform, along, false);
     bag.zones.push({
       name: args.name === undefined ? '' : String(args.name),
       x: border[0],
       y: border[1],
       w: border[2],
       h: border[3],
-      ref: own ? ref : undefined
+      ref: own ? ref : undefined,
+      z,
+      guard: own ? guard : false,
+      ox: host[0] + liftX,
+      oy: host[1] + liftY,
+      sx: host[2],
+      sy: host[3],
+      relative: fractionalZone
     });
   }
   bag.docs.push(callDefaults(def?.doc));
   bag.parents.unshift(stringArgs(args));
   try {
+    bag.held = carried;
+    bag.holding = true;
     if (typeof args.w === 'number' && typeof args.h === 'number') bag.seal = true;
     const params = paramsOf(bag, def, callType, args);
     if (mode === 'full' && def) {
-      emitDrawing(def, params, border, xform, bag, args, args.title === undefined ? '' : String(args.title), ref || '');
+      emitDrawing(def, params, border, xform, bag, args, args.title === undefined ? '' : String(args.title), ref || '', z, carried);
       const nested = frameCall(def.doc, bag.library);
       if (nested && nested.id !== id) {
         const folded = compose(xform, turnOf(nested.args));
@@ -1123,14 +1345,21 @@ function placeCall(
       }
     }
     const ink = inkOf(args);
-    if (def) {
+    if (inline) {
+      const childBase = own && ref ? `${ref}/` : undefined;
+      placeLists(inline, content, inheritedUnit(inline), { ...xform, lift: liftOf(inline, bag.library) }, bag, depth + 1, childBase, childBase ? undefined : ref, params, ink);
+    } else if (def) {
       placeLists(def.doc, content, inheritedUnit(def.doc), { ...xform, lift: liftOf(def.doc, bag.library) }, bag, depth + 1, undefined, ref, params, ink);
     }
-    if (own && ref) {
+    if (!inline && own && ref) {
+      bag.held = false;
+      bag.holding = false;
       placeLists(args, content, local, xform, bag, depth + 1, `${ref}/`, undefined, params, ink);
     }
   } finally {
     bag.seal = sealed;
+    bag.held = outerHeld;
+    bag.holding = outerHolding;
     bag.parents.shift();
     bag.docs.pop();
   }
@@ -1162,9 +1391,9 @@ function placeGroup(args: CallArgs, parent: Box, unit: Unit, xform: Xform, bag: 
   const items = Array.isArray(args.items) ? args.items : [];
   const frames = frameCalls(items, bag.library);
   if (frames.length > 1) throw new SchemaLayoutError('un groupe n’a qu’un seul terrain');
-  const childUnit: Unit = args.unit === 'relative' || args.unit === 'meters' ? args.unit : unit;
-  const shiftX = childUnit === 'relative' ? num(args.x) * parent[2] : num(args.x);
-  const shiftY = childUnit === 'relative' ? num(args.y) * parent[3] : num(args.y);
+  const childUnit: Unit = args.unit === 'relative' || args.unit === 'meters' || args.unit === 'fill' ? args.unit : unit;
+  const shiftX = fractional(childUnit) ? num(args.x) * parent[2] : num(args.x);
+  const shiftY = fractional(childUnit) ? num(args.y) * parent[3] : num(args.y);
   const drawnAt = bag.drawings.length;
   const host = { items };
   let rect: Box;
@@ -1211,9 +1440,15 @@ function placeGroup(args: CallArgs, parent: Box, unit: Unit, xform: Xform, bag: 
   if (!own || !ref) return;
   const mine = bag.drawings.splice(drawnAt);
   const [ox, oy] = mapLocal([0, 0], parent, false, xform);
-  const rel = unit === 'relative' ? '1' : '0';
-  const hit = `<rect data-field="${escAttr(ref)}" data-kind="group" data-pick="${escAttr(ref)}" data-ref="${escAttr(ref)}" data-handle="1" data-gx="${num(args.x)}" data-gy="${num(args.y)}" data-ox="${ox}" data-oy="${oy}" data-sx="${parent[2]}" data-sy="${parent[3]}" data-rel="${rel}" x="${rect[0]}" y="${rect[1]}" width="${rect[2]}" height="${rect[3]}" fill="none" pointer-events="none"/>`;
+  const rel = fractional(unit) ? '1' : '0';
+  const z = depthOf(args['z-index']);
+  const guard = readFlag(args.locked) === true;
+  const rank = rankAttrs(z, guard);
+  const screenY = bag.frameLength - (rect[1] + rect[3]);
+  const hit = `<rect data-field="${escAttr(ref)}" data-kind="group" data-pick="${escAttr(ref)}" data-ref="${escAttr(ref)}" data-handle="1" data-gx="${num(args.x)}" data-gy="${num(args.y)}" data-ox="${ox}" data-oy="${oy}" data-sx="${parent[2]}" data-sy="${parent[3]}" data-rel="${rel}"${rank} x="${rect[0]}" y="${screenY}" width="${rect[2]}" height="${rect[3]}" fill="none" pointer-events="none"/>`;
+  const shell = `<g data-group="${escAttr(ref)}" data-kind="group" data-pick="${escAttr(ref)}" data-gx="${num(args.x)}" data-gy="${num(args.y)}" data-sx="${parent[2]}" data-sy="${parent[3]}" data-rel="${rel}"${rank}>${hit}</g>`;
   bag.drawings.push(`<g data-group="${escAttr(ref)}" data-kind="group" data-pick="${escAttr(ref)}" data-gx="${num(args.x)}" data-gy="${num(args.y)}" data-sx="${parent[2]}" data-sy="${parent[3]}" data-rel="${rel}">${hit}${mine.join('')}</g>`);
+  pushLayer(bag, { z, ref, space: 'screen', markup: shell });
 }
 
 function placeLists(
@@ -1243,36 +1478,56 @@ function placeLists(
     }
     const call = callOf(item);
     if (!call || call.type === 'svg') return;
+    const args = call.args;
     if (call.type === 'group') {
-      placeGroup(call.args, box, unit, xform, bag, depth, ref || '', Boolean(editable && basePath !== undefined));
+      const inline = boxedSchema(args);
+      if (inline) {
+        const behavior = behaviorOf(inline, bag.library);
+        let painted = applyGeometry(withInk(args, ink), bag);
+        let seat = true;
+        if (behavior.wash && painted.r === undefined) {
+          const seated = seatedZone(painted, unit, inline);
+          painted = seated.args;
+          seat = seated.seat;
+        }
+        placeCall('group', 'group', painted, box, unit, xform, behavior.box, bag, depth, ref || '', Boolean(editable && basePath !== undefined), seat, inline);
+        return;
+      }
+      placeGroup(args, box, unit, xform, bag, depth, ref || '', Boolean(editable && basePath !== undefined));
       return;
     }
     if (zone) {
       for (const key of ['items', 'shape', 'formation'] as const) {
-        if (Array.isArray(call.args[key])) throw new SchemaLayoutError('une zone ne porte pas d’items');
+        if (Array.isArray(args[key])) throw new SchemaLayoutError('une zone ne porte pas d’items');
       }
-    }
-    const painted = applyGeometry(withInk(call.args, ink), bag);
-    if (zone && call.args.r === undefined) {
-      if (typeof painted.w === 'number' && typeof painted.h !== 'number') painted.h = 1;
-      if (typeof painted.h === 'number' && typeof painted.w !== 'number') painted.w = 1;
     }
     const id = callId(call.type, bag.library);
     const def = resolveElement(bag.library, id);
     const behavior = behaviorOf(def?.doc, bag.library);
-    if (behavior.frame && call.args.x === undefined && call.args.y === undefined) return;
+    let painted = applyGeometry(withInk(args, ink), bag);
+    let seat = true;
+    if (zone && painted.r === undefined) {
+      const seated = seatedZone(painted, unit, def?.doc);
+      painted = seated.args;
+      seat = seated.seat;
+    }
+    if (behavior.frame && args.x === undefined && args.y === undefined) return;
     const ownRef = editable && basePath !== undefined ? ref : anchor;
     const own = editable && basePath !== undefined;
     if (isSvgTag(call.type) && (genre === 'object' || !bag.library.has(id))) {
-      const drawn = drawSvg(call.type, item[call.type], (x, y) => mapLocal([x, y], box, unit === 'relative', xform), own && ownRef ? ownRef : '');
+      const drawn = drawSvg(call.type, item[call.type], (x, y) => mapLocal([x, y], box, fractional(unit), xform), own && ownRef ? ownRef : '');
       if (drawn) {
-        bag.ink.push(drawn.markup);
+        const z = depthOf(args['z-index']);
+        const guard = shownGuard(args, call.type, bag);
+        const markup = `<g${rankAttrs(z, guard)}>${drawn.markup}</g>`;
+        bag.ink.push(markup);
         bag.inkBounds.push(drawn.box);
+        pushLayer(bag, { z, ref: own && ownRef ? ownRef : '', space: 'world', markup });
         rememberBox(bag, [drawn.box.minX, drawn.box.minY, drawn.box.maxX - drawn.box.minX, drawn.box.maxY - drawn.box.minY]);
       }
       return;
     }
-    if (isInheritance(doc, call)) return;
+    if (isInheritance(doc, { type: call.type, args })) return;
     if (behavior.wash && painted.title === undefined && ink?.title) painted.title = ink.title;
     const scene = transformBox(box, box, xform);
     if (behavior.actor === 'arrow') {
@@ -1285,7 +1540,7 @@ function placeLists(
       placePoint(id, call.type, painted, scene, painted.unit || unit, xform, bag, ownRef, own);
       return;
     }
-    placeCall(id, call.type, painted, box, unit, xform, behavior.box, bag, depth + 1, ownRef, own);
+    placeCall(id, call.type, painted, box, unit, xform, behavior.box, bag, depth + 1, ownRef, own, seat);
   };
   for (const genre of GENRES) {
     for (const hit of grouped[genre]) placeItem(genre, hit.item, hit.ref, true);
@@ -1352,8 +1607,11 @@ function emptyBag(library: Map<string, LibraryEntry>, frameLength: number, sessi
     ink: [],
     inkBounds: [],
     arrows: [],
+    layers: [],
     boxes: [],
     seal: false,
+    held: false,
+    holding: false,
     ballHolder: { id: '', svg: '', radius: ballRadius, real: ballRadius * 2 }
   };
 }
@@ -1624,6 +1882,7 @@ export function buildScene(
     pitchX: origin.x,
     pitchY: origin.y,
     drawing: bag.drawings.join(''),
+    layers: bag.layers,
     ink: bag.ink.join(''),
     inkBounds: bag.inkBounds,
     zones,
@@ -1643,13 +1902,13 @@ function escAttr(value: string): string {
   return esc(value).replace(/"/g, '&quot;');
 }
 
-function pickAttrs(node: { ref?: string; locked?: boolean; fit?: 'ratio' | 'free' }, kind: 'player' | 'mark'): string {
+function pickAttrs(node: { ref?: string; locked?: boolean; fit?: 'ratio' | 'free'; z?: number; guard?: boolean }, kind: 'player' | 'mark'): string {
   if (!node.ref) return '';
   const drag = node.locked === false
     ? ` data-ref="${escAttr(node.ref)}"${kind === 'mark' ? ' data-handle="1" data-ox="0" data-oy="0"' : ''}`
     : '';
   const fit = node.fit ? ` data-fit="${node.fit}"` : '';
-  return ` data-pick="${escAttr(node.ref)}" data-kind="${kind}"${fit}${drag}`;
+  return ` data-pick="${escAttr(node.ref)}" data-kind="${kind}"${rankAttrs(node.z ?? 0, node.guard === true)}${fit}${drag}`;
 }
 
 /** Parts of `u` (one hundredth of the figure). Chosen so the handles stay the same size on every pitch and remain grabbable when the figure fits the preview. */
@@ -1704,12 +1963,12 @@ function markFrame(mark: PlacedMark, u: number, glyph: number): string {
   return `<rect data-frame="1" data-pick="${escAttr(mark.ref)}" x="${x}" y="${y}" width="${w}" height="${h}" fill="transparent" stroke="transparent" stroke-width="${(chrome.frame * u).toFixed(4)}"/>${handles}`;
 }
 
-function ring(node: { ref?: string; locked?: boolean; x: number; y: number; ox?: number; oy?: number; sx?: number; sy?: number; relative?: boolean }, kind: 'player' | 'mark', radius: number, u: number): string {
+function ring(node: { ref?: string; locked?: boolean; x: number; y: number; ox?: number; oy?: number; sx?: number; sy?: number; relative?: boolean; z?: number; guard?: boolean }, kind: 'player' | 'mark', radius: number, u: number): string {
   if (!node.ref || kind !== 'player') return '';
   const handle = node.locked === false
     ? ` data-ref="${escAttr(node.ref)}" data-handle="1" data-ox="${node.ox ?? 0}" data-oy="${node.oy ?? 0}" data-sx="${node.sx ?? 0}" data-sy="${node.sy ?? 0}" data-rel="${node.relative ? 1 : 0}"`
     : '';
-  return `<circle data-pick="${escAttr(node.ref)}" data-kind="${kind}"${handle} cx="${node.x}" cy="${node.y}" r="${radius}" fill="transparent" stroke="transparent" stroke-width="${(chrome.ringStroke * u).toFixed(4)}"/>`;
+  return `<circle data-pick="${escAttr(node.ref)}" data-kind="${kind}"${rankAttrs(node.z ?? 0, node.guard === true)}${handle} cx="${node.x}" cy="${node.y}" r="${radius}" fill="transparent" stroke="transparent" stroke-width="${(chrome.ringStroke * u).toFixed(4)}"/>`;
 }
 
 function attrMap(source: string): Record<string, string> {
@@ -1838,9 +2097,10 @@ function piecesScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, session
     length: side,
     margin: 0,
     drawing: bag.drawings.join(''),
+    layers: bag.layers,
     ink: bag.ink.join(''),
     inkBounds: bag.inkBounds,
-    zones: [],
+    zones: bag.zones,
     players: bag.players,
     marks: bag.marks,
     arrows: bag.arrows.map(arrow => trackArrow(library, arrow, Math.max(side, 1), doc)),
@@ -2092,7 +2352,31 @@ function arrowBody(arrow: ArrowMark, picks: boolean, u: number): string {
     : '';
   const wave = typeof arrow.wave === 'number' ? ` data-wave="${arrow.wave}"` : '';
   const amp = typeof arrow.amp === 'number' ? ` data-amp="${arrow.amp}"` : '';
-  return `<g data-pick="${escAttr(arrow.ref)}" data-kind="arrow" data-ref="${escAttr(arrow.ref)}" data-motif="${arrow.motif || 'none'}"${wave}${amp}>${drawn}${hit}</g>`;
+  return `<g data-pick="${escAttr(arrow.ref)}" data-kind="arrow" data-ref="${escAttr(arrow.ref)}" data-motif="${arrow.motif || 'none'}"${rankAttrs(arrow.z ?? 0, arrow.guard === true)}${wave}${amp}>${drawn}${hit}</g>`;
+}
+
+function zoneMarkup(zone: PlacedZone, picks: boolean): string {
+  const editable = picks && zone.ref && !zone.guard;
+  const pick = picks && zone.ref
+    ? ` data-zone="${escAttr(zone.ref)}" data-pick="${escAttr(zone.ref)}" data-kind="zone" data-fit="free"${rankAttrs(zone.z ?? 0, zone.guard === true)}${editable ? ` data-handle="1" data-ref="${escAttr(zone.ref)}" data-ox="${zone.ox ?? 0}" data-oy="${zone.oy ?? 0}" data-sx="${zone.sx ?? 0}" data-sy="${zone.sy ?? 0}" data-rel="${zone.relative ? 1 : 0}"` : ''}`
+    : '';
+  const hit = zone.ref ? ' pointer-events="all"' : ' pointer-events="none"';
+  return `<rect${pick}${hit} fill="none" x="${zone.x}" y="${zone.y}" width="${zone.w}" height="${zone.h}"/>`;
+}
+
+function pitchScreen(layer: PaintLayer): boolean {
+  return layer.space === 'screen' && /(?:^|\/)pitch(?:\/|\.|$)/.test(layer.ref);
+}
+
+function byLayer(a: PaintLayer, b: PaintLayer): number {
+  if (a.z !== b.z) return a.z - b.z;
+  const ap = pitchScreen(a);
+  const bp = pitchScreen(b);
+  if (ap !== bp) return ap ? -1 : 1;
+  const ref = compareRef(a.ref, b.ref);
+  if (ref) return ref;
+  if (a.space !== b.space) return a.space === 'screen' ? -1 : 1;
+  return a.seq - b.seq;
 }
 
 function paramAttrs(node: { element?: string; params?: Record<string, string> }): string {
@@ -2102,13 +2386,236 @@ function paramAttrs(node: { element?: string; params?: Record<string, string> })
   return `${element}${params}`;
 }
 
+interface BorderLine {
+  start: number;
+  end: number;
+  raw: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  vertical: boolean;
+  offset: number;
+  period: number;
+  dash: string;
+}
+
+/** Deux bords posés à quelques centimètres l’un de l’autre sont le même trait. L’arrondi du YAML les écarte. */
+const BORDER_GAP = 0.05;
+
+function borderLine(match: RegExpMatchArray): BorderLine | null {
+  const raw = match[1] ?? '';
+  const num = (name: string) => {
+    const value = Number(raw.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1]);
+    return Number.isFinite(value) ? value : 0;
+  };
+  const x1 = num('x1');
+  const y1 = num('y1');
+  const x2 = num('x2');
+  const y2 = num('y2');
+  const vertical = Math.abs(x1 - x2) <= Math.abs(y1 - y2);
+  const dash = raw.match(/\bstroke-dasharray="([^"]*)"/)?.[1] ?? '';
+  return {
+    start: match.index ?? 0,
+    end: (match.index ?? 0) + match[0].length,
+    raw,
+    x1, y1, x2, y2,
+    vertical,
+    offset: num('stroke-dashoffset'),
+    period: dashPeriod(dash),
+    dash
+  };
+}
+
+function dashKey(dash: string): string {
+  return dash.trim().split(/[\s,]+/).filter(Boolean).join(' ');
+}
+
+function lineAttr(raw: string, name: string): string {
+  return raw.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1] ?? '';
+}
+
+function setLineAttr(raw: string, name: string, value: string): string {
+  const re = new RegExp(`\\b${name}="[^"]*"`);
+  const token = `${name}="${escAttr(value)}"`;
+  return re.test(raw) ? raw.replace(re, token) : `${raw} ${token}`;
+}
+
+/** Le haut et le bas d’une mosaïque prolongent le contour qui les encadre. Les séparations verticales gardent leur motif. */
+function harmonizeContour(lines: BorderLine[]) {
+  const horizontal = lines.filter(line => !line.vertical && line.x2 >= line.x1);
+  const pending = new Set(horizontal);
+  const tune = (chain: BorderLine[]) => {
+    if (chain.length < 2) return;
+    const left = chain[0];
+    const right = chain[chain.length - 1];
+    if (dashKey(left.dash) !== dashKey(right.dash)) return;
+    if (lineAttr(left.raw, 'stroke') !== lineAttr(right.raw, 'stroke')) return;
+    if (lineAttr(left.raw, 'stroke-width') !== lineAttr(right.raw, 'stroke-width')) return;
+    for (const line of chain) followContour(line, left);
+  };
+  for (const seed of horizontal) {
+    if (!pending.has(seed)) continue;
+    const row = horizontal
+      .filter(line => pending.has(line) && Math.abs(line.y1 - seed.y1) <= BORDER_GAP)
+      .sort((a, b) => a.x1 - b.x1 || a.x2 - b.x2);
+    let chain: BorderLine[] = [];
+    const flush = () => {
+      tune(chain);
+      for (const line of chain) pending.delete(line);
+      chain = [];
+    };
+    for (const line of row) {
+      const prev = chain.at(-1);
+      if (!prev) {
+        chain.push(line);
+        continue;
+      }
+      const gap = line.x1 - prev.x2;
+      if (gap > BORDER_GAP) flush();
+      if (prev.x2 - line.x1 > BORDER_GAP) {
+        flush();
+        pending.delete(line);
+        continue;
+      }
+      chain.push(line);
+    }
+    flush();
+  }
+}
+
+function followContour(line: BorderLine, model: BorderLine) {
+  const stroke = lineAttr(model.raw, 'stroke');
+  const width = lineAttr(model.raw, 'stroke-width');
+  if (dashKey(line.dash) === dashKey(model.dash) && lineAttr(line.raw, 'stroke') === stroke && lineAttr(line.raw, 'stroke-width') === width) return;
+  line.dash = model.dash;
+  line.period = dashPeriod(model.dash);
+  line.offset = line.period > 0 ? wrapPeriod(line.x1, line.period) : 0;
+  let raw = line.raw;
+  if (model.dash) raw = setLineAttr(raw, 'stroke-dasharray', model.dash);
+  else raw = raw.replace(/\s*\bstroke-dasharray="[^"]*"/, '').replace(/\s*\bstroke-dashoffset="[^"]*"/, '');
+  if (stroke) raw = setLineAttr(raw, 'stroke', stroke);
+  if (width) raw = setLineAttr(raw, 'stroke-width', width);
+  line.raw = raw;
+}
+
+/** Motif du contour englobant : les extrémités horizontales portent le même trait. */
+function contourKey(lines: BorderLine[]): string | null {
+  const horizontal = lines.filter(line => !line.vertical && line.x2 >= line.x1);
+  if (horizontal.length < 2) return null;
+  const left = horizontal.reduce((best, line) => line.x1 < best.x1 ? line : best);
+  const right = horizontal.reduce((best, line) => line.x2 > best.x2 ? line : best);
+  if (left === right) return null;
+  const key = dashKey(left.dash);
+  return key && key === dashKey(right.dash) ? key : null;
+}
+
+/**
+ * À motif égal, le trait peint ensuite reste. Un motif choisi l’emporte sur le pointillé d’origine.
+ * Sur un bord vertical, le motif qui diffère du contour englobant reste.
+ */
+function covers(cover: BorderLine, target: BorderLine, coverLater: boolean, contour: string | null): boolean {
+  const chosen = dashKey(cover.dash);
+  const underneath = dashKey(target.dash);
+  const usual = '0.8 0.5';
+  if (cover.vertical && target.vertical && contour && chosen !== underneath && chosen !== usual && underneath !== usual) {
+    if (chosen === contour && underneath !== contour) return false;
+    if (chosen !== contour && underneath === contour) return true;
+  }
+  if (chosen === underneath) return coverLater;
+  if (underneath === usual && chosen !== usual) return true;
+  if (chosen === usual && underneath !== usual) return false;
+  return coverLater;
+}
+
+function cutBorder(line: BorderLine, from: number, to: number): BorderLine {
+  const start = line.vertical ? line.y1 : line.x1;
+  const next = { ...line };
+  const delta = from - start;
+  if (line.vertical) {
+    next.y1 = from;
+    next.y2 = to;
+  } else {
+    next.x1 = from;
+    next.x2 = to;
+  }
+  if (line.period > 0) next.offset = wrapPeriod(line.offset + delta, line.period);
+  return next;
+}
+
+/** Retire d’un trait la partie déjà couverte par un trait peint ensuite. */
+function trimBorder(line: BorderLine, cover: BorderLine): BorderLine[] {
+  if (line.vertical !== cover.vertical) return [line];
+  const same = line.vertical ? Math.abs(line.x1 - cover.x1) : Math.abs(line.y1 - cover.y1);
+  if (same > BORDER_GAP) return [line];
+  const a0 = line.vertical ? line.y1 : line.x1;
+  const a1 = line.vertical ? line.y2 : line.x2;
+  const b0 = cover.vertical ? Math.min(cover.y1, cover.y2) : Math.min(cover.x1, cover.x2);
+  const b1 = cover.vertical ? Math.max(cover.y1, cover.y2) : Math.max(cover.x1, cover.x2);
+  const lo = Math.max(a0, b0);
+  const hi = Math.min(a1, b1);
+  if (hi - lo <= 0.001) return [line];
+  const parts: BorderLine[] = [];
+  if (lo - a0 > 0.001) parts.push(cutBorder(line, a0, lo));
+  if (a1 - hi > 0.001) parts.push(cutBorder(line, hi, a1));
+  return parts;
+}
+
+function paintBorder(line: BorderLine): string {
+  let raw = line.raw
+    .replace(/\bx1="[^"]*"/, `x1="${fine(line.x1)}"`)
+    .replace(/\by1="[^"]*"/, `y1="${fine(line.y1)}"`)
+    .replace(/\bx2="[^"]*"/, `x2="${fine(line.x2)}"`)
+    .replace(/\by2="[^"]*"/, `y2="${fine(line.y2)}"`);
+  if (line.period > 0) {
+    const offset = `stroke-dashoffset="${fine(line.offset)}"`;
+    raw = /\bstroke-dashoffset=/.test(raw) ? raw.replace(/\bstroke-dashoffset="[^"]*"/, offset) : `${raw} ${offset}`;
+  }
+  return `<line${raw}/>`;
+}
+
+/**
+ * Sur un segment commun, un seul pointillé reste : celui de la zone peinte ensuite.
+ * Le trait du dessous ne bouche plus les trous de celui du dessus.
+ */
+export function unifyBorders(svg: string): string {
+  const found = [...svg.matchAll(/<line\b([^>]*\bdata-border="1"[^>]*)\/>/g)]
+    .map(borderLine)
+    .filter((line): line is BorderLine => line != null);
+  if (found.length < 2) return svg;
+  const born = found.map(line => ({ dash: line.dash, offset: line.offset }));
+  harmonizeContour(found);
+  const contour = contourKey(found);
+  const edits: { start: number; end: number; text: string }[] = [];
+  found.forEach((line, index) => {
+    let pieces = [line];
+    found.forEach((other, otherIndex) => {
+      if (otherIndex === index || !covers(other, line, otherIndex > index, contour)) return;
+      pieces = pieces.flatMap(piece => trimBorder(piece, other));
+    });
+    const piece = pieces[0];
+    const same = pieces.length === 1
+      && piece.x1 === line.x1 && piece.y1 === line.y1
+      && piece.x2 === line.x2 && piece.y2 === line.y2
+      && dashKey(piece.dash) === dashKey(born[index].dash)
+      && Math.abs(piece.offset - born[index].offset) < 0.00005;
+    if (same) return;
+    edits.push({ start: line.start, end: line.end, text: pieces.map(paintBorder).join('') });
+  });
+  let next = svg;
+  for (const edit of edits.sort((a, b) => b.start - a.start)) {
+    next = next.slice(0, edit.start) + edit.text + next.slice(edit.end);
+  }
+  return next;
+}
+
 export function renderSvg(scene: Scene, picks = false, ground = true): string {
   const frame = frameOf(scene);
   const width = scene.width + frame.left + frame.right;
   const height = scene.length + frame.top + frame.bottom;
   const span = Math.max(scene.width, scene.length);
   const u = Math.max(span, 1) / 100;
-  const players = scene.players.map(player => {
+  const playerNodes = scene.players.map(player => {
     const factor = glyphFactor(player.real ?? 0, player.min, span);
     const ux = (player.ux ?? 1) * factor;
     const uy = (player.uy ?? 1) * factor;
@@ -2117,16 +2624,23 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     const face = picks ? paramAttrs(player) : '';
     const held = player.fixed ? ' data-fixed="1"' : '';
     const drawn = wrapUpright(player.svg, player.upright, angle, ux, -uy);
-    return `<g transform="translate(${player.x} ${player.y}) rotate(${angle})" data-x="${player.x}" data-y="${player.y}" data-angle="${angle}" data-radius="${shown}"${face}${held}${picks && !player.fixed ? pickAttrs(player, 'player') : ''}>
+    const ringShown = picks && !player.fixed
+      ? ring(player, 'player', Math.max(chrome.ring * u, shown + chrome.ringPad * u), u)
+      : '';
+    return {
+      z: player.z ?? 0,
+      ref: player.ref || '',
+      markup: `<g transform="translate(${player.x} ${player.y}) rotate(${angle})" data-x="${player.x}" data-y="${player.y}" data-angle="${angle}" data-radius="${shown}"${face}${held}${picks && !player.fixed ? pickAttrs(player, 'player') : ''}>
       <g transform="scale(${ux} ${-uy})">${drawn}</g>
-    </g>`;
-  }).join('');
-  const zones = scene.zones.map(zone => {
-    const pick = picks && zone.ref ? ` data-zone="${escAttr(zone.ref)}"` : '';
-    const hit = zone.ref ? ' pointer-events="all"' : ' pointer-events="none"';
-    return `<rect${pick}${hit} fill="none" x="${zone.x}" y="${zone.y}" width="${zone.w}" height="${zone.h}"/>`;
-  }).join('');
-  const marks = scene.marks.map(mark => {
+    </g>${ringShown}`
+    };
+  });
+  const zoneNodes = scene.zones.map(zone => ({
+    z: zone.z ?? 0,
+    ref: zone.ref || '',
+    markup: zoneMarkup(zone, picks)
+  }));
+  const markNodes = scene.marks.map(mark => {
     const angle = mark.angle || 0;
     const factor = glyphFactor(mark.real ?? 0, mark.min, span);
     const frame = picks && mark.ref ? markFrame(mark, u, factor) : '';
@@ -2137,42 +2651,64 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     const uy = (mark.uy ?? 1) * factor;
     const drawn = wrapUpright(mark.svg, mark.upright, angle, ux, -uy);
     const held = mark.fixed ? ' data-fixed="1"' : '';
-    return `<g transform="translate(${mark.x} ${mark.y}) rotate(${angle})" data-x="${mark.x}" data-y="${mark.y}" data-angle="${angle}" data-glyph="${factor}" data-ux="${mark.ux ?? 1}" data-uy="${mark.uy ?? 1}" data-min="${mark.min ?? 0}" data-span="${span}" data-u="${u}"${rules}${held}${picks && !mark.fixed ? paramAttrs(mark) + pickAttrs(mark, 'mark') : ''}>
+    return {
+      z: mark.z ?? 0,
+      ref: mark.ref || '',
+      markup: `<g transform="translate(${mark.x} ${mark.y}) rotate(${angle})" data-x="${mark.x}" data-y="${mark.y}" data-angle="${angle}" data-glyph="${factor}" data-ux="${mark.ux ?? 1}" data-uy="${mark.uy ?? 1}" data-min="${mark.min ?? 0}" data-span="${span}" data-u="${u}"${rules}${held}${picks && !mark.fixed ? paramAttrs(mark) + pickAttrs(mark, 'mark') : ''}>
       <g data-draw="1" transform="scale(${ux} ${-uy})">${drawn}</g>${frame}
-    </g>`;
-  }).join('');
-  const arrows = scene.arrows.map(arrow => arrowBody(arrow, picks, u)).join('');
-  const knots = picks ? scene.arrows.map(arrow => arrowKnots(arrow, u)).join('') : '';
+    </g>`
+    };
+  });
+  const arrowNodes = scene.arrows.map(arrow => ({
+    z: arrow.z ?? 0,
+    ref: arrow.ref || '',
+    markup: `${arrowBody(arrow, picks, u)}${picks ? arrowKnots(arrow, u) : ''}`
+  }));
   const ballFactor = scene.ball ? glyphFactor(scene.ball.real ?? 0, scene.ball.min, span) : 1;
   const ballRadiusShown = scene.ball ? (scene.ball.radius ?? ballRadius) * ballFactor : ballRadius;
   const ballRadiusYShown = scene.ball ? (scene.ball.radiusY ?? scene.ball.radius ?? ballRadius) * ballFactor : ballRadiusShown;
-  const ball = scene.ball
+  const ballBody = scene.ball
     ? ballMarkup(scene.ball.x, scene.ball.y, picks && !scene.ball.fixed, scene.ball.svg, ballRadiusShown, ballRadiusYShown, scene.ball.fit)
-      .replace('<g', scene.ball.fixed ? '<g data-fixed="1"' : '<g')
+      .replace('<g', `<g${rankAttrs(scene.ball.z ?? 0, scene.ball.guard === true)}${scene.ball.fixed ? ' data-fixed="1"' : ''}`)
     : '';
   const ballRing = picks && scene.ball?.ref && !scene.ball.fixed
     ? ring(scene.ball, 'player', Math.max(chrome.ballRing * u, Math.max(ballRadiusShown, ballRadiusYShown) + chrome.ballPad * u), u)
     : '';
-  const rings = picks ? scene.players.filter(node => !node.fixed).map(node => {
-    const shown = (node.radius ?? playerTokenRadius) * glyphFactor(node.real ?? 0, node.min, span);
-    return ring(node, 'player', Math.max(chrome.ring * u, shown + chrome.ringPad * u), u);
-  }).join('') : '';
   const meta = `${picks ? ` data-left="${frame.left}" data-top="${frame.top}"` : ''} data-length="${scene.length}"`;
   const bare = ground ? '' : ' class="fc-bare"';
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" height="100%"${bare}${meta}>
-  ${ground ? `<rect class="fc-ground" width="${width}" height="${height}"/>` : ''}
+  const groundRect = ground ? `<rect class="fc-ground" width="${width}" height="${height}"/>` : '';
+  let body: string;
+  if (scene.layers) {
+    const frags: PaintLayer[] = [...scene.layers];
+    const add = (z: number, ref: string, markup: string) => {
+      if (markup) frags.push({ z, ref, space: 'world', markup, seq: frags.length });
+    };
+    for (const node of zoneNodes) add(node.z, node.ref, node.markup);
+    for (const node of markNodes) add(node.z, node.ref, node.markup);
+    for (const node of arrowNodes) add(node.z, node.ref, node.markup);
+    for (const node of playerNodes) add(node.z, node.ref, node.markup);
+    if (scene.ball) add(scene.ball.z ?? 0, scene.ball.ref || '', `${ballBody}${ballRing}`);
+    body = frags.sort(byLayer).map(layer => {
+      const shift = layer.space === 'screen'
+        ? `translate(${frame.left} ${frame.top})`
+        : `translate(${frame.left} ${frame.top + scene.length}) scale(1 -1)`;
+      return `<g transform="${shift}">${layer.markup}</g>`;
+    }).join('');
+  } else {
+    body = `<g transform="translate(${frame.left} ${frame.top})">${scene.drawing}</g>
   <g transform="translate(${frame.left} ${frame.top + scene.length}) scale(1 -1)">
-    ${scene.drawing}
-    ${zones}
+    ${zoneNodes.map(node => node.markup).join('')}
     ${scene.ink}
-    ${marks}
-    ${arrows}
-    ${players}
-    ${ball}
-    ${rings}
+    ${markNodes.map(node => node.markup).join('')}
+    ${arrowNodes.map(node => node.markup).join('')}
+    ${playerNodes.map(node => node.markup).join('')}
+    ${ballBody}
     ${ballRing}
-    ${knots}
-  </g>
-</svg>`;
+  </g>`;
+  }
+  return unifyBorders(`<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" height="100%"${bare}${meta}>
+  ${groundRect}
+  ${body}
+</svg>`);
 }

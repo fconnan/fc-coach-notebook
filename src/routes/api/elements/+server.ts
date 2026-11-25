@@ -30,10 +30,20 @@ export const GET: RequestHandler = async ({ url, fetch }) => {
 };
 
 export const PUT: RequestHandler = async ({ request }) => {
-  const body = await request.json() as { file?: string; source?: string };
+  const body = await request.json() as { file?: string; source?: string; create?: boolean };
   const file = elementFile(String(body.file || ''));
   if (!file) return json({ error: 'Chemin invalide.' }, { status: 400 });
   if (typeof body.source !== 'string') return json({ error: 'Contenu manquant.' }, { status: 400 });
+  if (body.create) {
+    try {
+      await writeFile(file, body.source, { encoding: 'utf8', flag: 'wx' });
+    } catch (err) {
+      const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
+      if (code === 'EEXIST') return json({ error: 'Ce fichier existe déjà.' }, { status: 409 });
+      throw err;
+    }
+    return json({ ok: true });
+  }
   await writeFile(file, body.source, 'utf8');
   return json({ ok: true });
 };

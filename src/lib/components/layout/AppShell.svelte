@@ -4,8 +4,9 @@
   import { Button, ButtonGroup, Navbar, NavBrand } from 'flowbite-svelte';
   import { RefreshOutline } from 'flowbite-svelte-icons';
   import { onMount } from 'svelte';
-  import { readSettings, replaceSettings, settings, settingsOpen, settingsAsk, paramCatalog, elementCatalog, type AppSettings } from '$lib/schema/viewStyles';
+  import { readSettings, replaceSettings, settings, settingsOpen, settingsAsk, paramCatalog, elementCatalog, storeSettings } from '$lib/schema/viewStyles';
   import { folderLabel, needsPermission, pickWorkspace, refreshWorkspace, resumeWorkspace, showHome, workspaceOpen } from '$lib/workspace/state';
+  import { confirmRefreshLoss, editorsDirty, permitUnload } from '$lib/workspace/editorLeave';
   import SettingsDialog from './SettingsDialog.svelte';
 
   let { children, fill = false, bar }: { children?: Snippet; fill?: boolean; bar?: Snippet } = $props();
@@ -30,6 +31,17 @@
     try { sessionStorage.setItem(DARK, dark ? '1' : '0'); } catch { /* ignore */ }
   }
 
+  async function refresh() {
+    const dirty = editorsDirty();
+    if (dirty && !(await confirmRefreshLoss())) return;
+    if (dirty) {
+      permitUnload();
+      location.reload();
+      return;
+    }
+    await refreshWorkspace();
+  }
+
   async function changeFolder() {
     choosing = true;
     try {
@@ -37,19 +49,6 @@
       else await pickWorkspace(false);
     } finally {
       choosing = false;
-    }
-  }
-
-  async function saveSettings(next: AppSettings): Promise<boolean> {
-    try {
-      const response = await fetch('/api/settings', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(next)
-      });
-      return response.ok;
-    } catch {
-      return false;
     }
   }
 
@@ -96,7 +95,7 @@
           <Button color="alternative" disabled={choosing} onclick={changeFolder} title="Espace de travail">
             <span class="max-w-56 truncate">{$folderLabel || 'Sans nom'}</span>
           </Button>
-          <Button color="alternative" aria-label="Actualiser" title="Actualiser" onclick={() => refreshWorkspace()}>
+          <Button color="alternative" aria-label="Actualiser" title="Actualiser" onclick={() => { void refresh(); }}>
             <RefreshOutline class="h-4 w-4" />
           </Button>
         </ButtonGroup>
@@ -141,9 +140,10 @@
     choices={$paramCatalog}
     selected={$settings.params}
     toolbar={$settings.toolbar}
+    styles={$settings.styles}
     library={$elementCatalog}
     onapply={replaceSettings}
-    onsave={saveSettings}
+    onsave={storeSettings}
   />
   {#if bar}
     <div class="flex shrink-0 items-center px-2 py-1.5 sm:px-4" data-scope="app-path">
