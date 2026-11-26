@@ -12,7 +12,8 @@ function withOverlay(doc: SchemaDoc, overlay?: TrajectoryOverlay): SchemaDoc {
   if (!overlay) return doc;
   return {
     ...doc,
-    trajectory: { ...doc.trajectory, ...overlay.trajectory },
+    trace: { ...doc.trace, ...doc.trajectory, ...overlay.trajectory },
+    trajectory: { ...doc.trace, ...doc.trajectory, ...overlay.trajectory },
     params: { ...doc.params, ...overlay.params }
   };
 }

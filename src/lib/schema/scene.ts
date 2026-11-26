@@ -1,3 +1,4 @@
+import { anchorOf, type Anchor } from './anchor';
 import { paintArrow } from './arrowPaint';
 import { fitMode } from './fit';
 import { behaviorOf, frameCall, frameCalls, frameSeat, inheritedCall, resolveCall } from './behavior';
@@ -5,9 +6,10 @@ import { callOf, genreHits, genreOf, hitsByGenre, plainItems, GENRES, type Genre
 import { instanceSetting, normalizeSchema, readSchema, SchemaLayoutError } from './layout';
 import { ballBeside, ballMarkup, ballRadius, playerTokenRadius } from './ball';
 import { applyParams } from './params';
+import { dashArray, type LineDash } from './shapeStyle';
 import { glyphFactor, realExtent, resolveMin } from './size';
 import { callDefaults, leafOf, paramValues, pickAsset, resolveParams, testOf, type ParamSession } from './parameters';
-import { setPathKind } from '$lib/editor/pathEdit';
+import { pathAnchors, setPathKind } from '$lib/editor/pathEdit';
 import { drawSvg, isSvgTag, type InkBox } from './svgShape';
 import { generateTrajectory, TrajectoryError, type MotifKind } from '$lib/trajectory';
 import { compareRef } from './order';
@@ -174,6 +176,16 @@ interface Xform {
 
 const IDENTITY: Xform = { mirror: false, rotate: false };
 
+interface PendingArrow {
+  id: string;
+  args: CallArgs;
+  box: Box;
+  unit: Unit;
+  xform: Xform;
+  ref?: string;
+  own: boolean;
+}
+
 interface PlaceBag {
   library: Map<string, LibraryEntry>;
   /** Arguments des appels englobants, le plus proche d’abord. */
@@ -203,6 +215,9 @@ interface PlaceBag {
   held: boolean;
   /** Vrai pendant qu’on pose les parties d’un objet. Elles ne redeviennent pas un terrain bloqué. */
   holding: boolean;
+  anchors: Map<string, Anchor>;
+  /** Flèches posées après les autres objets, pour résoudre les liaisons. */
+  pending: PendingArrow[];
   ballHolder: {
     id: string;
     svg: string;
@@ -531,7 +546,7 @@ function sizeOf(doc: SchemaDoc, library: Map<string, LibraryEntry>, depth: numbe
   return { width, length };
 }
 
-function frameSize(doc: SchemaDoc, library: Map<string, LibraryEntry>): { width: number; length: number; margin: number; boundary: string } {
+export function frameSize(doc: SchemaDoc, library: Map<string, LibraryEntry>): { width: number; length: number; margin: number; boundary: string } {
   const frame = frameCall(doc, library);
   const args = frame?.args ?? {};
   const base = frame ? resolveElement(library, frame.id) : undefined;
@@ -1010,8 +1025,11 @@ function arrowLeaf(id: string): { kind: 'dribble' | 'run' | 'pass'; arrow?: stri
   return { kind: 'run', arrow: leaf };
 }
 
-function paintArgs(args: CallArgs): Pick<ArrowMark, 'wave' | 'amp' | 'phase' | 'side' | 'taper' | 'neck' | 'width' | 'dash' | 'ink'> {
+function paintArgs(args: CallArgs): Pick<ArrowMark, 'wave' | 'amp' | 'phase' | 'side' | 'taper' | 'neck' | 'width' | 'dash' | 'ink' | 'head' | 'curve' | 'motif'> {
   const side = args.side === -1 || args.side === 1 ? args.side : undefined;
+  const head = args.head === 'none' || args.head === 'start' || args.head === 'end' || args.head === 'both' ? args.head : undefined;
+  const curve = args.curve === 'line' || args.curve === 'smooth' || args.curve === 'free' ? args.curve : undefined;
+  const motif = args.motif === 'none' || args.motif === 'sine' || args.motif === 'zigzag' ? args.motif : undefined;
   return {
     wave: optionalNum(args.wave),
     amp: optionalNum(args.amp),
@@ -1021,19 +1039,49 @@ function paintArgs(args: CallArgs): Pick<ArrowMark, 'wave' | 'amp' | 'phase' | '
     neck: optionalNum(args.neck),
     width: optionalNum(args.width),
     dash: typeof args.dash === 'string' ? args.dash : undefined,
-    ink: typeof args.ink === 'string' ? args.ink : undefined
+    ink: typeof args.ink === 'string' ? args.ink : undefined,
+    head,
+    curve,
+    motif
   };
+}
+
+function boundEnd(value: unknown): { link: string; at: string } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const spot = value as { link?: unknown; at?: unknown };
+  if (typeof spot.link !== 'string' || !spot.link) return null;
+  return { link: spot.link, at: typeof spot.at === 'string' && spot.at ? spot.at : 'c' };
+}
+
+/** Bout d’une flèche, en mètres du monde. Une liaison manquante garde le dernier x, y. */
+function arrowEnd(value: unknown, box: Box, relative: boolean, xform: Xform, bag: PlaceBag): [number, number] | null {
+  const bound = boundEnd(value);
+  if (bound) {
+    const player = bag.players.find(item => item.id === bound.link);
+    if (player) return [player.x, player.y];
+    const hit = anchorOf(bag.anchors, bound.link, bound.at);
+    if (hit) return [hit.x, hit.y];
+  }
+  const raw = pointOf(value);
+  if (!raw) return null;
+  return mapLocal(raw, box, relative, xform);
+}
+
+function rememberAnchor(bag: PlaceBag, id: unknown, x: number, y: number, w: number, h: number, knots?: { x: number; y: number }[]) {
+  if (typeof id !== 'string' || !id) return;
+  bag.anchors.set(id, { id, x, y, w, h, knots });
 }
 
 /** Flèche posée comme un élément : départ `p`, arrivée `to`, points de passage `via`. */
 function placeArrow(id: string, args: CallArgs, box: Box, unit: Unit, xform: Xform, bag: PlaceBag, ref: string | undefined, own: boolean) {
   const local = args.unit || unit;
-  const from = placedAt(args);
-  const to = pointOf(args.to);
-  if (!from || !to) return;
   const relative = fractional(local);
-  const start = mapLocal(from, box, relative, xform);
-  const end = mapLocal(to, box, relative, xform);
+  const start = arrowEnd(args.p, box, relative, xform, bag) || (() => {
+    const from = placedAt(args);
+    return from ? mapLocal(from, box, relative, xform) : null;
+  })();
+  const end = arrowEnd(args.to, box, relative, xform, bag);
+  if (!start || !end) return;
   const via = (viaOf(args.via) || []).map(spot => {
     const at = mapLocal([spot.x, spot.y], box, relative, xform);
     return { x: at[0], y: at[1] };
@@ -1046,6 +1094,8 @@ function placeArrow(id: string, args: CallArgs, box: Box, unit: Unit, xform: Xfo
     Math.abs(end[0] - start[0]),
     Math.abs(end[1] - start[1])
   ]);
+  const fromBound = boundEnd(args.p);
+  const toBound = boundEnd(args.to);
   bag.arrows.push({
     x1: start[0],
     y1: start[1],
@@ -1053,6 +1103,10 @@ function placeArrow(id: string, args: CallArgs, box: Box, unit: Unit, xform: Xfo
     y2: end[1],
     via: via.length ? via : undefined,
     kind: preset.kind,
+    fromLink: fromBound?.link,
+    fromAt: fromBound?.at,
+    toLink: toBound?.link,
+    toAt: toBound?.at,
     arrow: typeof args.arrow === 'string' ? args.arrow : preset.arrow,
     start: 'free',
     z: zOf(args, resolveElement(bag.library, id)?.doc, bag, id, id),
@@ -1127,6 +1181,7 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
     });
     const radius = playerTokenRadius * faceExtent.ux * Math.max(sx, sy);
     rememberBox(bag, [spot[0] - radius, spot[1] - radius, radius * 2, radius * 2]);
+    rememberAnchor(bag, `${side}:${idOf(args.name)}`, spot[0], spot[1], 0, 0);
     return;
   }
   const markup = applyParams(asset?.markup || '', paintFor(def, asset, args, params, bag.library));
@@ -1163,11 +1218,13 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
     fixed: asset?.fixed,
     z: zOf(args, def?.doc, bag, id, callType),
     guard: shownGuard(args, callType, bag),
+    link: typeof args.id === 'string' ? args.id : undefined,
     ...meta
   });
   const halfW = (widthM || 0) / 2;
   const halfH = (heightM || 0) / 2;
   rememberBox(bag, [spot[0] - halfW, spot[1] - halfH, halfW * 2, halfH * 2]);
+  rememberAnchor(bag, args.id, spot[0] - halfW, spot[1] - halfH, halfW * 2, halfH * 2);
 }
 
 interface ZoneInk {
@@ -1316,8 +1373,10 @@ function placeCall(
       oy: host[1] + liftY,
       sx: host[2],
       sy: host[3],
-      relative: fractionalZone
+      relative: fractionalZone,
+      link: typeof args.id === 'string' ? args.id : undefined
     });
+    rememberAnchor(bag, args.id, border[0], border[1], border[2], border[3]);
   }
   bag.docs.push(callDefaults(def?.doc));
   bag.parents.unshift(stringArgs(args));
@@ -1519,19 +1578,24 @@ function placeLists(
       if (drawn) {
         const z = depthOf(args['z-index']);
         const guard = shownGuard(args, call.type, bag);
-        const markup = `<g${rankAttrs(z, guard)}>${drawn.markup}</g>`;
+        const link = typeof args.id === 'string' && args.id ? ` data-link="${escAttr(args.id)}"` : '';
+        const markup = `<g${rankAttrs(z, guard)}${link}>${drawn.markup}</g>`;
         bag.ink.push(markup);
         bag.inkBounds.push(drawn.box);
         pushLayer(bag, { z, ref: own && ownRef ? ownRef : '', space: 'world', markup });
-        rememberBox(bag, [drawn.box.minX, drawn.box.minY, drawn.box.maxX - drawn.box.minX, drawn.box.maxY - drawn.box.minY]);
+        const width = drawn.box.maxX - drawn.box.minX;
+        const height = drawn.box.maxY - drawn.box.minY;
+        rememberBox(bag, [drawn.box.minX, drawn.box.minY, width, height]);
+        const knots = call.type === 'path' ? pathAnchors(drawn.markup.match(/\bd="([^"]*)"/)?.[1] || '') : undefined;
+        rememberAnchor(bag, args.id, drawn.box.minX, drawn.box.minY, width, height, knots);
       }
       return;
     }
     if (isInheritance(doc, { type: call.type, args })) return;
     if (behavior.wash && painted.title === undefined && ink?.title) painted.title = ink.title;
     const scene = transformBox(box, box, xform);
-    if (behavior.actor === 'arrow') {
-      placeArrow(id, painted, scene, painted.unit || unit, xform, bag, ownRef, own);
+    if (behavior.trace) {
+      bag.pending.push({ id, args: painted, box: scene, unit: painted.unit || unit, xform, ref: ownRef, own });
       return;
     }
     const point = behavior.actor === 'player' || behavior.actor === 'ball'
@@ -1563,9 +1627,15 @@ function placeDocument(doc: SchemaDoc, box: Box, xform: Xform, mode: 'full' | 'c
       }
     }
     placeLists(doc, box, inheritedUnit(doc), { ...xform, lift: liftOf(doc, bag.library) }, bag, depth, own ? '' : undefined, undefined, params);
+    if (depth === 0) flushArrows(bag);
   } finally {
     bag.docs.pop();
   }
+}
+
+function flushArrows(bag: PlaceBag) {
+  const waiting = bag.pending.splice(0);
+  for (const arrow of waiting) placeArrow(arrow.id, arrow.args, arrow.box, arrow.unit, arrow.xform, bag, arrow.ref, arrow.own);
 }
 
 /** Une passe sans ballon posé reprend le dessin du ballon. S'il n'a pas de taille propre, il reste lisible à côté du jeton : environ la moitié de son rayon. */
@@ -1612,6 +1682,8 @@ function emptyBag(library: Map<string, LibraryEntry>, frameLength: number, sessi
     seal: false,
     held: false,
     holding: false,
+    anchors: new Map(),
+    pending: [],
     ballHolder: { id: '', svg: '', radius: ballRadius, real: ballRadius * 2 }
   };
 }
@@ -1657,6 +1729,12 @@ function shownRadius(radius: number, real: number | undefined, min: number | und
 
 function round3(value: number): number {
   return Math.round(value * 1000) / 1000;
+}
+
+function paintDash(dash: string | undefined, width: number, factor: number): string | undefined {
+  if (!dash || dash === 'none' || dash === 'plein') return undefined;
+  if (dash === 'pointille' || dash === 'tirets' || dash === 'tiret-point') return dashArray(dash as LineDash, width);
+  return scaleDash(dash, factor);
 }
 
 function scaleDash(dash: string, factor: number): string {
@@ -1705,9 +1783,11 @@ function trackArrow(library: Map<string, LibraryEntry>, arrow: ArrowMark, span: 
   const factor = asset
     ? glyphFactor(extent.h, resolveMin(host.sizes, preset?.id || presetId, asset.size?.min, undefined), span)
     : 1;
-  const spec = hidden ? undefined : preset?.trajectory;
+  const spec = hidden ? undefined : preset?.trace ?? preset?.trajectory;
   const params = { ...(asset?.params || {}), ...(preset?.params || {}) };
-  const motif = (spec?.motif || 'none') as MotifKind;
+  const motif = (arrow.motif ?? spec?.motif ?? 'none') as MotifKind;
+  const curve = arrow.curve ?? spec?.curve;
+  const head = arrow.head ?? spec?.head ?? 'end';
   const via = (arrow.via || []).filter((spot): spot is { x: number; y: number } => typeof spot.x === 'number' && typeof spot.y === 'number');
   const neck = arrow.neck ?? spec?.neck ?? (motif === 'none' ? 0 : 0.4);
   try {
@@ -1721,11 +1801,14 @@ function trackArrow(library: Map<string, LibraryEntry>, arrow: ArrowMark, span: 
       phase: arrow.phase ?? spec?.phase ?? 0,
       side: (arrow.side ?? spec?.side) === -1 ? -1 : 1,
       taper: (arrow.taper ?? spec?.taper ?? 0) * factor,
-      neck: neck * factor,
-      trim: spec?.trim ?? 0
+      neck: (head === 'end' || head === 'both' ? neck : 0) * factor,
+      lead: (head === 'start' || head === 'both' ? neck : 0) * factor,
+      trim: spec?.trim ?? 0,
+      curve
     });
     const kept = {
       ...arrow,
+      curve,
       motif,
       wave: arrow.wave ?? spec?.wave ?? (motif === 'none' ? undefined : 0.7),
       amp: arrow.amp ?? spec?.amp ?? (motif === 'none' ? undefined : 0.2),
@@ -1734,14 +1817,17 @@ function trackArrow(library: Map<string, LibraryEntry>, arrow: ArrowMark, span: 
       line: path.line
     };
     if (hidden || !path.d || !asset) return kept;
+    const width = round3((arrow.width ?? spec?.width ?? asNum(params?.width, 0.1)) * factor);
     const values: Record<string, string | undefined> = {
-      width: String(round3((arrow.width ?? asNum(params?.width, 0.1)) * factor))
+      width: String(width),
+      head
     };
-    const ink = arrow.ink ?? (params?.ink !== undefined ? String(params.ink) : undefined);
-    const dash = arrow.dash ?? (params?.dash !== undefined ? String(params.dash) : undefined);
+    const ink = arrow.ink ?? spec?.ink ?? (params?.ink !== undefined ? String(params.ink) : undefined);
+    const dash = arrow.dash ?? spec?.dash ?? (params?.dash !== undefined ? String(params.dash) : undefined);
     if (ink) values.ink = ink;
-    if (dash) values.dash = scaleDash(dash, factor);
-    return { ...kept, svg: paintArrow(asset.markup, path.d, values), world: true, angle: 0, glyph: 1 };
+    const painted = paintDash(dash, width, factor);
+    if (painted) values.dash = painted;
+    return { ...kept, head, svg: paintArrow(asset.markup, path.d, values), world: true, angle: 0, glyph: 1 };
   } catch (err) {
     if (!(err instanceof TrajectoryError)) throw err;
     return arrow;
@@ -1796,6 +1882,87 @@ function arrowsFor(before: PlacedPlayer[], after: PlacedPlayer[], moves: MoveSpe
   return arrows;
 }
 
+function rideEnd(value: unknown, players: PlacedPlayer[], anchors: Map<string, Anchor>, box: Box): { x: number; y: number } | null {
+  const bound = boundEnd(value);
+  if (bound) {
+    const player = players.find(item => item.id === bound.link) || findPlayer(players, bound.link);
+    if (player) return { x: player.x, y: player.y };
+    const hit = anchorOf(anchors, bound.link, bound.at);
+    if (hit) return hit;
+  }
+  const raw = pointOf(value);
+  if (!raw) return null;
+  return { x: box[0] + raw[0], y: box[1] + raw[1] };
+}
+
+function linkedPlayer(value: unknown, players: PlacedPlayer[]): string | undefined {
+  const bound = boundEnd(value);
+  if (!bound) return undefined;
+  return (players.find(item => item.id === bound.link) || findPlayer(players, bound.link))?.id;
+}
+
+/** Flèches d’action d’une phase, résolues sur les positions de début de phase. */
+function phaseActions(
+  items: ItemSpec[] | undefined,
+  players: PlacedPlayer[],
+  anchors: Map<string, Anchor>,
+  library: Map<string, LibraryEntry>,
+  box: Box,
+  phaseIndex: number
+): { mark: ArrowMark; receiver?: string }[] {
+  const actions: { mark: ArrowMark; receiver?: string }[] = [];
+  (items || []).forEach((item, index) => {
+    const call = callOf(item);
+    if (!call) return;
+    const def = resolveElement(library, call.type);
+    const actor = behaviorOf(def?.doc, library).actor;
+    if (actor !== 'player_run' && actor !== 'player_move' && actor !== 'ball_move') return;
+    const start = rideEnd(call.args.p, players, anchors, box);
+    const end = rideEnd(call.args.to, players, anchors, box);
+    if (!start || !end) return;
+    const kind = actor === 'ball_move' ? 'pass' : actor === 'player_move' ? 'dribble' : 'run';
+    const follower = actor === 'ball_move' ? undefined : linkedPlayer(call.args.p, players);
+    const fromBound = boundEnd(call.args.p);
+    const toBound = boundEnd(call.args.to);
+    const via = (viaOf(call.args.via) || []).map(spot => ({ x: box[0] + spot.x, y: box[1] + spot.y }));
+    actions.push({
+      receiver: actor === 'ball_move' ? linkedPlayer(call.args.to, players) : undefined,
+      mark: {
+        x1: start.x,
+        y1: start.y,
+        x2: end.x,
+        y2: end.y,
+        kind,
+        actor: follower,
+        start: follower ? 'player' : 'free',
+        tip: actor !== 'ball_move',
+        ref: `phases/${phaseIndex}/items/${index}/${call.type}`,
+        via: via.length ? via : undefined,
+        fromLink: fromBound?.link,
+        fromAt: fromBound?.at,
+        toLink: toBound?.link,
+        toAt: toBound?.at,
+        arrow: typeof call.args.arrow === 'string' ? call.args.arrow : arrowLeaf(call.type).arrow,
+        ...paintArgs(call.args)
+      }
+    });
+  });
+  return actions;
+}
+
+function settlePhase(players: PlacedPlayer[], holder: { id: string }, actions: { mark: ArrowMark; receiver?: string }[]) {
+  for (const action of actions) {
+    if (action.mark.actor) {
+      const who = players.find(item => item.id === action.mark.actor);
+      if (who) {
+        who.x = action.mark.x2;
+        who.y = action.mark.y2;
+      }
+    }
+    if (action.receiver) holder.id = action.receiver;
+  }
+}
+
 export function buildScene(
   doc: SchemaDoc,
   library: Map<string, LibraryEntry>,
@@ -1822,6 +1989,7 @@ export function buildScene(
   const index = phases.length ? Math.max(0, Math.min(phaseIndex, phases.length - 1)) : -1;
   for (let i = 0; i < index; i += 1) {
     for (const move of doc.phases?.[i]?.moves || []) applyMove(players, move);
+    settlePhase(players, ballHolder, phaseActions(doc.phases?.[i]?.items, players, bag.anchors, library, field, i));
   }
   const placed = bag.arrows.map(arrow => trackArrow(library, arrow, span, doc));
   let rides: ArrowMark[] = [];
@@ -1831,7 +1999,19 @@ export function buildScene(
     const before = players.map(player => ({ ...player }));
     const after = players.map(player => ({ ...player }));
     for (const move of moves) applyMove(after, move);
-    rides = arrowsFor(before, after, moves, index).map(arrow => trackArrow(library, arrow, span, doc));
+    const actions = phaseActions(doc.phases?.[index]?.items, before, bag.anchors, library, field, index);
+    for (const action of actions) {
+      if (!action.mark.actor) continue;
+      const who = after.find(item => item.id === action.mark.actor);
+      if (who) {
+        who.x = action.mark.x2;
+        who.y = action.mark.y2;
+      }
+    }
+    rides = [
+      ...arrowsFor(before, after, moves, index).map(arrow => trackArrow(library, arrow, span, doc)),
+      ...actions.map(action => trackArrow(library, action.mark, span, doc))
+    ];
     for (const player of players) {
       const start = before.find(item => item.id === player.id);
       const end = after.find(item => item.id === player.id);
@@ -2162,7 +2342,7 @@ function stripXml(svg: string): string {
 /** Flèche de démonstration, environ 12 m, avec la géométrie du préréglage. */
 function arrowDemo(doc: SchemaDoc, library: Map<string, LibraryEntry>): Scene {
   const host: SchemaDoc = { ...doc, sizes: doc.sizes ?? { scale: 0 } };
-  const spec = doc.trajectory;
+  const spec = doc.trace ?? doc.trajectory;
   return {
     width: 16,
     length: 6,
@@ -2185,7 +2365,9 @@ function arrowDemo(doc: SchemaDoc, library: Map<string, LibraryEntry>): Scene {
       phase: spec?.phase,
       side: spec?.side,
       taper: spec?.taper,
-      neck: spec?.neck
+      neck: spec?.neck,
+      head: spec?.head,
+      curve: spec?.curve
     }, 16, host, doc)],
     ball: null,
     phases: []
@@ -2196,7 +2378,7 @@ function arrowDemo(doc: SchemaDoc, library: Map<string, LibraryEntry>): Scene {
 export function elementScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, phase = 0, progress = 0, picks = false, session: ParamSession = {}): string {
   const behavior = behaviorOf(doc, library);
   const field = frameCall(doc, library);
-  if (behavior.actor === 'arrow') return stripXml(renderSvg(arrowDemo(doc, library), picks));
+  if (behavior.trace) return stripXml(renderSvg(arrowDemo(doc, library), picks));
   if (behavior.frame || behavior.wash || behavior.inheritOrigin || field) {
     return stripXml(renderSvg(buildScene(doc, library, phase, progress, session), picks));
   }
@@ -2352,13 +2534,17 @@ function arrowBody(arrow: ArrowMark, picks: boolean, u: number): string {
     : '';
   const wave = typeof arrow.wave === 'number' ? ` data-wave="${arrow.wave}"` : '';
   const amp = typeof arrow.amp === 'number' ? ` data-amp="${arrow.amp}"` : '';
-  return `<g data-pick="${escAttr(arrow.ref)}" data-kind="arrow" data-ref="${escAttr(arrow.ref)}" data-motif="${arrow.motif || 'none'}"${rankAttrs(arrow.z ?? 0, arrow.guard === true)}${wave}${amp}>${drawn}${hit}</g>`;
+  const from = arrow.fromLink ? ` data-from="${escAttr(arrow.fromLink)}" data-from-at="${escAttr(arrow.fromAt || 'c')}"` : '';
+  const to = arrow.toLink ? ` data-to="${escAttr(arrow.toLink)}" data-to-at="${escAttr(arrow.toAt || 'c')}"` : '';
+  const ends = ` data-x1="${arrow.x1}" data-y1="${arrow.y1}" data-x2="${arrow.x2}" data-y2="${arrow.y2}"`;
+  const curve = arrow.curve ? ` data-curve="${arrow.curve}"` : '';
+  return `<g data-pick="${escAttr(arrow.ref)}" data-kind="arrow" data-ref="${escAttr(arrow.ref)}" data-motif="${arrow.motif || 'none'}"${rankAttrs(arrow.z ?? 0, arrow.guard === true)}${wave}${amp}${curve}${from}${to}${ends}>${drawn}${hit}</g>`;
 }
 
 function zoneMarkup(zone: PlacedZone, picks: boolean): string {
   const editable = picks && zone.ref && !zone.guard;
   const pick = picks && zone.ref
-    ? ` data-zone="${escAttr(zone.ref)}" data-pick="${escAttr(zone.ref)}" data-kind="zone" data-fit="free"${rankAttrs(zone.z ?? 0, zone.guard === true)}${editable ? ` data-handle="1" data-ref="${escAttr(zone.ref)}" data-ox="${zone.ox ?? 0}" data-oy="${zone.oy ?? 0}" data-sx="${zone.sx ?? 0}" data-sy="${zone.sy ?? 0}" data-rel="${zone.relative ? 1 : 0}"` : ''}`
+      ? ` data-zone="${escAttr(zone.ref)}" data-pick="${escAttr(zone.ref)}" data-kind="zone" data-fit="free"${rankAttrs(zone.z ?? 0, zone.guard === true)}${zone.link ? ` data-link="${escAttr(zone.link)}"` : ''}${editable ? ` data-handle="1" data-ref="${escAttr(zone.ref)}" data-ox="${zone.ox ?? 0}" data-oy="${zone.oy ?? 0}" data-sx="${zone.sx ?? 0}" data-sy="${zone.sy ?? 0}" data-rel="${zone.relative ? 1 : 0}"` : ''}`
     : '';
   const hit = zone.ref ? ' pointer-events="all"' : ' pointer-events="none"';
   return `<rect${pick}${hit} fill="none" x="${zone.x}" y="${zone.y}" width="${zone.w}" height="${zone.h}"/>`;
@@ -2630,7 +2816,7 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     return {
       z: player.z ?? 0,
       ref: player.ref || '',
-      markup: `<g transform="translate(${player.x} ${player.y}) rotate(${angle})" data-x="${player.x}" data-y="${player.y}" data-angle="${angle}" data-radius="${shown}"${face}${held}${picks && !player.fixed ? pickAttrs(player, 'player') : ''}>
+      markup: `<g transform="translate(${player.x} ${player.y}) rotate(${angle})" data-x="${player.x}" data-y="${player.y}" data-link="${escAttr(player.id)}" data-angle="${angle}" data-radius="${shown}"${face}${held}${picks && !player.fixed ? pickAttrs(player, 'player') : ''}>
       <g transform="scale(${ux} ${-uy})">${drawn}</g>
     </g>${ringShown}`
     };
@@ -2654,7 +2840,7 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     return {
       z: mark.z ?? 0,
       ref: mark.ref || '',
-      markup: `<g transform="translate(${mark.x} ${mark.y}) rotate(${angle})" data-x="${mark.x}" data-y="${mark.y}" data-angle="${angle}" data-glyph="${factor}" data-ux="${mark.ux ?? 1}" data-uy="${mark.uy ?? 1}" data-min="${mark.min ?? 0}" data-span="${span}" data-u="${u}"${rules}${held}${picks && !mark.fixed ? paramAttrs(mark) + pickAttrs(mark, 'mark') : ''}>
+      markup: `<g transform="translate(${mark.x} ${mark.y}) rotate(${angle})" data-x="${mark.x}" data-y="${mark.y}" data-angle="${angle}"${mark.link ? ` data-link="${escAttr(mark.link)}"` : ''} data-glyph="${factor}" data-ux="${mark.ux ?? 1}" data-uy="${mark.uy ?? 1}" data-min="${mark.min ?? 0}" data-span="${span}" data-u="${u}"${rules}${held}${picks && !mark.fixed ? paramAttrs(mark) + pickAttrs(mark, 'mark') : ''}>
       <g data-draw="1" transform="scale(${ux} ${-uy})">${drawn}</g>${frame}
     </g>`
     };

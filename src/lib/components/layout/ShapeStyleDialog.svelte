@@ -1,19 +1,29 @@
 <script lang="ts">
   import { Button, Modal } from 'flowbite-svelte';
-  import type { LineDash, ShapeStyle } from '$lib/schema/shapeStyle';
+  import { dashArray, type ArrowCurve, type ArrowHead, type ArrowMotif, type ArrowStyle, type LineDash, type ShapeStyle } from '$lib/schema/shapeStyle';
+  import { generateTrajectory } from '$lib/trajectory';
   import StyleSwatch from './StyleSwatch.svelte';
+
+  const drawnTags = new Set(['path', 'rect', 'circle', 'ellipse', 'polygon', 'polyline', 'line']);
+  const geometryKeys = ['d', 'x', 'y', 'width', 'height', 'cx', 'cy', 'r', 'rx', 'ry', 'points', 'x1', 'y1', 'x2', 'y2', 'transform'];
 
   let {
     open = $bindable(false),
     style = null,
+    arrow = null,
+    shape = null,
     styles = [],
     onok,
+    onarrow,
     onstore
   }: {
     open?: boolean;
     style?: ShapeStyle | null;
+    arrow?: ArrowStyle | null;
+    shape?: { tag: string; attrs: Record<string, string> } | null;
     styles?: ShapeStyle[];
     onok: (style: ShapeStyle) => void;
+    onarrow?: (style: ArrowStyle) => void;
     onstore: (styles: ShapeStyle[]) => Promise<boolean>;
   } = $props();
 
@@ -25,6 +35,7 @@
   ];
 
   let draft = $state<ShapeStyle>({ fill: '#ffffff', fillOpacity: 1, stroke: '#111827', strokeWidth: 0.16, dash: 'plein' });
+  let arrowDraft = $state<ArrowStyle | null>(null);
   let fillColor = $state('#ffffff');
   let strokeColor = $state('#111827');
   let fault = $state('');
@@ -33,10 +44,14 @@
   let menu = $state<{ x: number; y: number; index: number } | null>(null);
 
   $effect(() => {
-    if (open && !wasOpen && style) {
-      draft = { ...style };
-      if (style.fill) fillColor = style.fill;
-      if (style.stroke) strokeColor = style.stroke;
+    if (open && !wasOpen) {
+      if (arrow) arrowDraft = { ...arrow };
+      else arrowDraft = null;
+      if (style) {
+        draft = { ...style };
+        if (style.fill) fillColor = style.fill;
+        if (style.stroke) strokeColor = style.stroke;
+      }
       fault = '';
       menu = null;
     }
@@ -138,11 +153,89 @@
   }
 
   function accept() {
-    onok(draft);
+    if (arrowDraft && onarrow) onarrow(arrowDraft);
+    else onok(draft);
     open = false;
   }
 
+  const heads: { id: ArrowHead; label: string }[] = [
+    { id: 'none', label: 'Aucune' },
+    { id: 'start', label: 'Départ' },
+    { id: 'end', label: 'Arrivée' },
+    { id: 'both', label: 'Les deux' }
+  ];
+  const curves: { id: ArrowCurve; label: string }[] = [
+    { id: 'line', label: 'Droit' },
+    { id: 'smooth', label: 'Courbe' },
+    { id: 'free', label: 'Bézier' }
+  ];
+  const motifs: { id: ArrowMotif; label: string }[] = [
+    { id: 'none', label: 'Aucune' },
+    { id: 'sine', label: 'Sinus' },
+    { id: 'zigzag', label: 'Zigzag' }
+  ];
+
+  function patchArrow(patch: Partial<ArrowStyle>) {
+    if (!arrowDraft) return;
+    arrowDraft = { ...arrowDraft, ...patch };
+  }
+
+  const arrowPath = $derived.by(() => {
+    const current = arrowDraft;
+    if (!current) return '';
+    try {
+      return generateTrajectory({
+        start: { x: 0, y: 0 },
+        end: { x: 10, y: 0 },
+        curve: current.curve,
+        motif: current.motif,
+        wave: current.wave,
+        amp: current.amp
+      }).d;
+    } catch {
+      return 'M 0 0 L 10 0';
+    }
+  });
+
   const percent = $derived(Math.round(draft.fillOpacity * 100));
+  const drawn = $derived(shape && drawnTags.has(shape.tag) ? shape : null);
+  const ink = $derived({
+    fill: draft.fill ?? 'none',
+    'fill-opacity': draft.fill == null ? 0 : draft.fillOpacity,
+    stroke: draft.stroke ?? 'none',
+    'stroke-width': draft.stroke ? draft.strokeWidth : 0,
+    'stroke-dasharray': draft.stroke ? dashArray(draft.dash, draft.strokeWidth) : undefined,
+    'stroke-linecap': 'butt',
+    'stroke-linejoin': 'round'
+  });
+  const geometry = $derived.by(() => {
+    const attrs: Record<string, string> = {};
+    if (!drawn) return attrs;
+    for (const key of geometryKeys) {
+      const value = drawn.attrs[key];
+      if (value) attrs[key] = value;
+    }
+    return attrs;
+  });
+  let frame = $state<SVGGElement | null>(null);
+
+  $effect(() => {
+    const node = frame;
+    const current = drawn;
+    if (!node || !current) return;
+    current.tag;
+    for (const key of geometryKeys) geometry[key];
+    let box: DOMRect;
+    try { box = node.getBBox(); }
+    catch { return; }
+    const host = node.ownerSVGElement;
+    if (!host || !(box.width > 0 || box.height > 0)) return;
+    const span = Math.max(box.width, box.height, draft.strokeWidth, 1);
+    const pad = Math.max(span * 0.14, draft.strokeWidth * 3);
+    const width = Math.max(box.width, span * 0.02);
+    const height = Math.max(box.height, span * 0.02);
+    host.setAttribute('viewBox', `${box.x - pad} ${box.y - pad} ${width + pad * 2} ${height + pad * 2}`);
+  });
 </script>
 
 <svelte:window onpointerdown={hideMenu} />
@@ -150,6 +243,74 @@
 <Modal class="style-dialog" title="Style" bind:open size="xl">
   <div class="layout">
     <div class="form">
+      {#if arrowDraft}
+      <section class="block bord">
+        <h3>Trait</h3>
+        <div class="body">
+          <div class="line">
+            <input type="color" aria-label="Couleur du trait" value={arrowDraft.ink} oninput={(event) => patchArrow({ ink: event.currentTarget.value })} />
+          </div>
+          <label class="metric"><span class="name">Largeur</span>
+            <span class="pair">
+              <button type="button" class="step" aria-label="Diminuer la largeur" onclick={() => patchArrow({ width: Math.max(0.01, Math.round((arrowDraft.width - 0.01) * 100) / 100) })}>−</button>
+              <input type="number" min="0.01" step="0.01" value={arrowDraft.width} aria-label="Largeur" oninput={(event) => patchArrow({ width: Math.max(0.01, Number(event.currentTarget.value) || 0.01) })} />
+              <button type="button" class="step" aria-label="Augmenter la largeur" onclick={() => patchArrow({ width: Math.round((arrowDraft.width + 0.01) * 100) / 100 })}>+</button>
+            </span>
+          </label>
+          <label class="metric"><span class="name">Trait</span>
+            <select aria-label="Trait" value={arrowDraft.dash} onchange={(event) => patchArrow({ dash: dashes.find(item => item.id === event.currentTarget.value)?.id || 'plein' })}>
+              {#each dashes as item (item.id)}
+                <option value={item.id}>{item.label}</option>
+              {/each}
+            </select>
+          </label>
+        </div>
+      </section>
+      <section class="block bord">
+        <h3>Pointes</h3>
+        <div class="body">
+          <label class="metric"><span class="name">Pointe</span>
+            <select aria-label="Pointes" value={arrowDraft.head} onchange={(event) => patchArrow({ head: heads.find(item => item.id === event.currentTarget.value)?.id || 'end' })}>
+              {#each heads as item (item.id)}
+                <option value={item.id}>{item.label}</option>
+              {/each}
+            </select>
+          </label>
+        </div>
+      </section>
+      <section class="block bord">
+        <h3>Segmentation</h3>
+        <div class="body">
+          <label class="metric"><span class="name">Courbe</span>
+            <select aria-label="Segmentation" value={arrowDraft.curve} onchange={(event) => patchArrow({ curve: curves.find(item => item.id === event.currentTarget.value)?.id || 'smooth' })}>
+              {#each curves as item (item.id)}
+                <option value={item.id}>{item.label}</option>
+              {/each}
+            </select>
+          </label>
+        </div>
+      </section>
+      <section class="block bord">
+        <h3>Forme</h3>
+        <div class="body">
+          <label class="metric"><span class="name">Motif</span>
+            <select aria-label="Forme" value={arrowDraft.motif} onchange={(event) => patchArrow({ motif: motifs.find(item => item.id === event.currentTarget.value)?.id || 'none' })}>
+              {#each motifs as item (item.id)}
+                <option value={item.id}>{item.label}</option>
+              {/each}
+            </select>
+          </label>
+          {#if arrowDraft.motif !== 'none'}
+            <label class="metric"><span class="name">Onde</span>
+              <input type="number" min="0.3" max="3" step="0.05" value={arrowDraft.wave} aria-label="Longueur d'onde" oninput={(event) => patchArrow({ wave: Number(event.currentTarget.value) || 0.7 })} />
+            </label>
+            <label class="metric"><span class="name">Amplitude</span>
+              <input type="number" min="0" max="1.5" step="0.05" value={arrowDraft.amp} aria-label="Amplitude" oninput={(event) => patchArrow({ amp: Number(event.currentTarget.value) || 0 })} />
+            </label>
+          {/if}
+        </div>
+      </section>
+      {:else}
       <section class="block fond">
         <h3>Fond</h3>
         <div class="body">
@@ -189,17 +350,20 @@
         </label>
         </div>
       </section>
+      {/if}
       {#if fault}<p class="fault">{fault}</p>{/if}
+      {#if !arrowDraft}
+      <button type="button" class="add" disabled={saving} onclick={add}>
+        <span class="mark" aria-hidden="true">+</span>
+        Ajouter aux styles prédéfinis
+      </button>
+      {/if}
     </div>
     <div class="board">
-      <div class="saved" aria-label="Styles enregistrés">
-        <button type="button" class="add" disabled={saving} title="Ajoute le style défini à gauche" onclick={add}>
-          <span class="mark" aria-hidden="true">+</span>
-          <span class="add-text">
-            <span class="add-title">Ajouter le style</span>
-            <span class="add-hint">défini à gauche</span>
-          </span>
-        </button>
+      {#if !arrowDraft}
+      <section class="shelf">
+        <h3>Styles prédéfinis</h3>
+        <div class="saved" aria-label="Styles prédéfinis">
         {#each styles as item, index (index)}
           <button
             type="button"
@@ -212,10 +376,57 @@
             <StyleSwatch style={item} />
           </button>
         {/each}
-      </div>
-      <div class="stage">
-        <StyleSwatch style={draft} large />
-      </div>
+        </div>
+      </section>
+      {/if}
+      <section class="shelf view">
+        <h3>Aperçu</h3>
+        <div class="stage">
+        {#if arrowDraft}
+          <svg class="preview" viewBox="-0.6 -1.6 11.2 3.2">
+            <defs>
+              <marker id="style-head" viewBox="0 0 10 8" markerWidth="7" markerHeight="5.6" refX="6.5" refY="4" orient="auto-start-reverse" markerUnits="strokeWidth">
+                <path d="M 0 0.8 L 10 4 L 0 7.2 Z" fill="context-stroke"/>
+              </marker>
+            </defs>
+            <path
+              d={arrowPath}
+              fill="none"
+              stroke={arrowDraft.ink}
+              stroke-width={arrowDraft.width}
+              stroke-dasharray={dashArray(arrowDraft.dash, arrowDraft.width) || 'none'}
+              stroke-linecap="round"
+              marker-start={arrowDraft.head === 'start' || arrowDraft.head === 'both' ? 'url(#style-head)' : undefined}
+              marker-end={arrowDraft.head === 'end' || arrowDraft.head === 'both' ? 'url(#style-head)' : undefined}
+            />
+          </svg>
+        {:else if drawn}
+          <svg class="preview">
+            <g bind:this={frame}>
+              <g transform="scale(1 -1)">
+                {#if drawn.tag === 'path'}
+                  <path {...geometry} {...ink} />
+                {:else if drawn.tag === 'rect'}
+                  <rect {...geometry} {...ink} />
+                {:else if drawn.tag === 'circle'}
+                  <circle {...geometry} {...ink} />
+                {:else if drawn.tag === 'ellipse'}
+                  <ellipse {...geometry} {...ink} />
+                {:else if drawn.tag === 'polygon'}
+                  <polygon {...geometry} {...ink} />
+                {:else if drawn.tag === 'polyline'}
+                  <polyline {...geometry} {...ink} />
+                {:else}
+                  <line {...geometry} {...ink} />
+                {/if}
+              </g>
+            </g>
+          </svg>
+        {:else}
+          <StyleSwatch style={draft} large />
+        {/if}
+        </div>
+      </section>
     </div>
   </div>
   {#snippet footer()}
@@ -272,7 +483,7 @@
     gap: 0.6rem;
     padding: 0.75rem 0.85rem 0.9rem;
   }
-  h3 {
+  .block h3 {
     margin: 0;
     padding: 0.5rem 0.85rem;
     border-bottom: 1px solid transparent;
@@ -352,14 +563,18 @@
   .add {
     display: inline-flex;
     align-items: center;
-    gap: 0.45rem;
-    height: 4.5rem;
+    justify-content: center;
+    gap: 0.5rem;
+    width: 100%;
+    margin-top: auto;
+    min-height: 2.5rem;
     border: 1px dashed color-mix(in srgb, #166534 55%, var(--color-default-medium));
     border-radius: 0.55rem;
     background: color-mix(in srgb, #166534 8%, var(--color-neutral-primary));
-    padding: 0 0.7rem;
+    padding: 0.45rem 0.7rem;
     color: #14532d;
-    text-align: left;
+    font-size: 0.85rem;
+    font-weight: 700;
     cursor: pointer;
   }
   .add:hover:not(:disabled) { border-style: solid; }
@@ -377,23 +592,36 @@
     font-weight: 650;
     line-height: 1;
   }
-  .add-text { display: flex; flex-direction: column; line-height: 1.15; }
-  .add-title { font-size: 0.78rem; font-weight: 700; }
-  .add-hint { font-size: 0.68rem; font-weight: 500; opacity: 0.8; }
   .board {
     display: flex;
     flex-direction: column;
-    gap: 0.65rem;
+    gap: 0.75rem;
     min-width: 0;
     min-height: 0;
     margin-bottom: -1.25rem;
   }
+  .shelf {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    min-width: 0;
+    min-height: 0;
+  }
+  .shelf.view { flex: 1 1 auto; }
+  .shelf h3 {
+    margin: 0;
+    color: var(--color-heading);
+    font-size: 0.95rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+  }
   .saved {
     display: flex;
+    flex: 0 0 auto;
     flex-wrap: wrap;
     align-content: flex-start;
     gap: 0.4rem;
-    max-height: calc(2 * 4.5rem + 0.4rem);
+    height: calc(2 * 4.5rem + 0.4rem);
     overflow: auto;
   }
   .chip {
@@ -423,10 +651,11 @@
     background: #166534;
     padding: 1.4rem;
   }
-  .stage :global(.swatch.large) {
+  .stage :global(.swatch.large), .preview {
     width: 100%;
     height: 100%;
   }
+  .preview { overflow: visible; }
   .fault { margin: 0; color: #b91c1c; font-size: 0.8rem; }
   .style-menu {
     position: absolute;

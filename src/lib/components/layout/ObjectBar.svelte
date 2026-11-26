@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { PathKind } from '$lib/editor/pathEdit';
-  import type { ShapeStyle } from '$lib/schema/shapeStyle';
+  import type { ArrowStyle, ShapeStyle } from '$lib/schema/shapeStyle';
   import StyleSwatch from './StyleSwatch.svelte';
 
   export type ObjectSection = { key: string; names: string[]; current: string };
@@ -14,6 +14,7 @@
       canRemove: boolean;
     } | null;
     style: ShapeStyle | null;
+    arrowStyle: ArrowStyle | null;
     arrow: {
       wave: boolean;
       waveValue: number;
@@ -31,12 +32,15 @@
   };
 
   let {
-    tools,
+    tools = null,
+    page = null,
     editable = false,
     onopen,
     onedit
   }: {
-    tools: ObjectTools;
+    tools?: ObjectTools | null;
+    /** Propriétés du document, quand aucun objet n’est sélectionné. */
+    page?: { kind: string; facts: { key: string; value: string }[] } | null;
     editable?: boolean;
     onopen?: (key: string) => void;
     onedit?: () => void;
@@ -55,14 +59,20 @@
 </script>
 
 <div class="object">
+  {#if page && !tools}
+    <span class="kind">{page.kind}</span>
+    {#each page.facts as fact (fact.key)}
+      <span class="fact">{fact.key}: {fact.value}</span>
+    {/each}
+  {:else if tools}
   {#if tools.kind}<span class="kind">{tools.kind}</span>{/if}
   {#if editable}
     <button type="button" onclick={onedit}>Modifier…</button>
   {/if}
-  {#if tools.style}
+  {#if tools.style || tools.arrowStyle}
     <button type="button" class="field" onclick={() => onopen?.('style')}>
       <span>Style</span>
-      <StyleSwatch style={tools.style} />
+      {#if tools.style}<StyleSwatch style={tools.style} />{/if}
     </button>
   {/if}
   {#if tools.shape}
@@ -70,19 +80,10 @@
       <button type="button" onclick={() => onopen?.('curve')}>curve: {curveName(tools.shape.kind)}</button>
     {/if}
   {/if}
-  {#if tools.arrow?.wave}
-    <label class="field" title="Longueur d'onde">
-      <span>Longueur d'onde</span>
-      <input type="range" min="0.3" max="3" step="0.05" value={tools.arrow.waveValue} aria-label="Longueur d'onde" oninput={(event) => tools.tune('wave', Math.round(Number(event.currentTarget.value) * 100) / 100)} />
-    </label>
-    <label class="field" title="Amplitude">
-      <span>Amplitude</span>
-      <input type="range" min="0" max="1.5" step="0.05" value={tools.arrow.ampValue} aria-label="Amplitude" oninput={(event) => tools.tune('amp', Math.round(Number(event.currentTarget.value) * 100) / 100)} />
-    </label>
-  {/if}
   {#each tools.sections as section (section.key)}
     <button type="button" title={section.key} aria-label={label(section)} onclick={() => onopen?.(section.key)}>{label(section)}</button>
   {/each}
+  {/if}
 </div>
 
 <style>
@@ -124,8 +125,15 @@
     gap: 0.3rem;
     padding: 0 0.35rem;
   }
-  input[type='range'] {
-    width: 5.5rem;
-    accent-color: #ca8a04;
+  .fact {
+    flex-shrink: 0;
+    min-height: 1.35rem;
+    border: 1px solid var(--color-default-medium);
+    border-radius: 0.3rem;
+    background: var(--bg-subtle);
+    color: var(--color-heading);
+    padding: 0.15rem 0.45rem;
+    font-size: 0.75rem;
+    line-height: 1.2;
   }
 </style>

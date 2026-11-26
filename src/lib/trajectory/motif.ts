@@ -16,10 +16,12 @@ function smooth(value: number): number {
 }
 
 /** Ramène le motif sur l'axe au départ, avant le col droit, et sur le col lui-même. */
-function envelope(distance: number, waveEnd: number, taper: number): number {
-  if (distance <= 0 || distance >= waveEnd) return 0;
+function envelope(distance: number, waveEnd: number, taper: number, lead: number): number {
+  const start = Math.max(0, Math.min(lead, waveEnd));
+  if (distance <= start || distance >= waveEnd) return 0;
   if (!(taper > 0)) return 1;
-  return Math.min(smooth(distance / taper), smooth((waveEnd - distance) / taper));
+  const rise = distance - start;
+  return Math.min(smooth(rise / taper), smooth((waveEnd - distance) / taper));
 }
 
 function sine(distance: number, wave: number, phase: number): number {
@@ -40,15 +42,17 @@ export function motifOf(
   phase: number,
   side: 1 | -1,
   taper: number,
-  neck: number
+  neck: number,
+  lead = 0
 ): Motif | null {
   if (kind === 'none' || !(Math.abs(amp) > 1e-6)) return null;
   if (!(wave > 0)) throw new TrajectoryError('Longueur d\'onde invalide');
   const room = Math.max(0, Math.min(neck, length));
   const waveEnd = length - room;
   const shape = kind === 'zigzag' ? zigzag : sine;
+  const head = Math.max(0, lead);
   return {
     wave,
-    at: distance => amp * side * envelope(distance, waveEnd, taper) * shape(distance, wave, phase)
+    at: distance => amp * side * envelope(distance, waveEnd, taper, head) * shape(distance, wave, phase)
   };
 }

@@ -12,12 +12,14 @@ function pathOf(ref: string): (string | number)[] {
 /** `trajectory` reste le chemin d’édition. Dans le fichier, il est une entrée de `settings`. */
 function storedPath(doc: Document, ref: string): (string | number)[] {
   const parts = pathOf(ref);
-  if (parts[0] !== 'trajectory' || !isMap(doc.contents)) return parts;
+  if ((parts[0] !== 'trajectory' && parts[0] !== 'trace') || !isMap(doc.contents)) return parts;
   const settings = doc.contents.get('settings', true);
   if (!isSeq(settings)) return parts;
-  const index = settings.items.findIndex(item => isMap(item) && item.has('trajectory'));
+  const index = settings.items.findIndex(item => isMap(item) && (item.has('trace') || item.has('trajectory')));
   if (index < 0) return parts;
-  return ['settings', index, ...parts];
+  const entry = settings.items[index];
+  const key = isMap(entry) && entry.has('trace') ? 'trace' : 'trajectory';
+  return ['settings', index, key, ...parts.slice(1)];
 }
 
 function nodeAt(doc: Document, ref: string) {
@@ -83,6 +85,7 @@ function pairSet(map: YAMLMap, x: number, y: number): Edit[] | null {
 }
 
 function pairDelta(map: YAMLMap, dx: number, dy: number): Edit[] | null {
+  if (map.has('link')) return null;
   const x = readNum(map.get('x', true));
   const y = readNum(map.get('y', true));
   if (x == null || y == null) return null;
@@ -199,28 +202,72 @@ function writePointNode(source: string, node: unknown, x: number, y: number): st
   return null;
 }
 
+function yamlText(value: string): string {
+  return /^[\w.-]+$/.test(value) ? value : JSON.stringify(value);
+}
+
+/** `null` retire la liaison et écrit x, y. Absent, seules les coordonnées bougent. */
+export type KnotBind = { link: string; at: string } | null;
+
+function writeBound(source: string, node: unknown, x: number, y: number, bind: KnotBind): string | null {
+  // range[2] englobe le saut de ligne. Le garder, sinon le tiret suivant se colle à la ligne.
+  const span = ownSpan(node);
+  if (!span) return null;
+  const text = bind
+    ? `{ link: ${yamlText(bind.link)}, at: ${yamlText(bind.at)}, x: ${round(x)}, y: ${round(y)} }`
+    : `{ x: ${round(x)}, y: ${round(y)} }`;
+  return source.slice(0, span[0]) + text + source.slice(span[1]);
+}
+
 /** Déplace un point du tracé : départ `p`, arrivée `to` ou `x`/`y`, passage `via`. */
-export function moveKnot(source: string, ref: string, role: KnotRole, index: number, x: number, y: number): string {
+export function moveKnot(source: string, ref: string, role: KnotRole, index: number, x: number, y: number, bind?: KnotBind): string {
   const doc = parseDocument(source);
   if (doc.errors.length) return source;
   const node = argsOf(nodeAt(doc, ref));
-  if (isSeq(node)) return role === 'end' ? writePointNode(source, node, x, y) ?? source : source;
+  const put = (point: unknown) => bind === undefined
+    ? writePointNode(source, point, x, y)
+    : writeBound(source, point, x, y, bind);
+  if (isSeq(node)) return role === 'end' ? put(node) ?? source : source;
   if (!isMap(node)) return source;
   if (role === 'start') {
     const point = node.get('p', true);
-    if (isMap(point) || isSeq(point)) return writePointNode(source, point, x, y) ?? source;
-    if (node.has('x') && node.has('y')) return writePointNode(source, node, x, y) ?? source;
+    if (isMap(point) || isSeq(point)) return put(point) ?? source;
+    if (node.has('x') && node.has('y')) return put(node) ?? source;
     return source;
   }
   if (role === 'end') {
     const to = node.get('to', true);
-    if (isMap(to) || isSeq(to)) return writePointNode(source, to, x, y) ?? source;
-    if (node.has('x') && node.has('y')) return writePointNode(source, node, x, y) ?? source;
+    if (isMap(to) || isSeq(to)) return put(to) ?? source;
+    if (node.has('x') && node.has('y')) return put(node) ?? source;
     return source;
   }
   const via = node.get('via', true);
   if (!isSeq(via) || index < 0 || index >= via.items.length) return source;
-  return writePointNode(source, via.items[index], x, y) ?? source;
+  return put(via.items[index]) ?? source;
+}
+
+/** Ajoute `id` à l’objet s’il n’en a pas. Les joueurs s’identifient par équipe et numéro. */
+export function ensureId(source: string, ref: string): { source: string; id: string } {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return { source, id: '' };
+  const node = argsOf(nodeAt(doc, ref));
+  if (isMap(node)) {
+    const current = node.get('id', true);
+    if (isScalar(current) && current.value != null && String(current.value) !== '') {
+      return { source, id: String(current.value) };
+    }
+  }
+  const id = `n${ref.split('/').filter(part => /^\d+$/.test(part)).join('') || '0'}`;
+  return { source: writeToken(source, ref, 'id', yamlText(id)), id };
+}
+
+/** Écrit les clés de style d’une flèche. `null` retire la clé. */
+export function writeArrowStyle(source: string, ref: string, writes: { key: string; value: string | null }[]): string {
+  let next = source;
+  for (const write of writes) {
+    next = write.value == null ? clearArg(next, ref, write.key) : writeToken(next, ref, write.key, write.value);
+  }
+  return next;
 }
 
 function spotText(x: number, y: number): string {

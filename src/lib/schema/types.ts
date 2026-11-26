@@ -98,8 +98,8 @@ export interface SchemaDoc {
   'inherit-origin'?: boolean;
   /** Peint le rectangle. Une zone qui en contient d’autres ne se peint que posée sur un schéma. */
   wash?: boolean;
-  /** Jeton, ballon tenu, ou trait. */
-  actor?: 'player' | 'ball' | 'arrow';
+  /** Jeton, ballon tenu, ou flèche d’action. Une flèche de dessin n’a pas d’acteur. */
+  actor?: 'player' | 'ball' | 'player_run' | 'player_move' | 'ball_move';
   /** Forme écrite quand on ajoute l’élément. */
   insert?: 'field' | 'group' | 'number' | 'path' | 'point';
   /** Ordre de dessin. Absent, il vaut 0. L’appel peut le recouvrir. */
@@ -109,8 +109,10 @@ export interface SchemaDoc {
   /** Affichage des objets de ce schéma. `scale: 0` laisse tout à la taille réelle. */
   sizes?: SizeRules;
   viewBox?: string;
-  /** Ligne médiane et motif d’une flèche. Le mouvement peut les recouvrir. */
-  trajectory?: TrajectorySpec;
+  /** Tracé d’une flèche. Une clé posée sur la flèche le recouvre. */
+  trace?: TraceSpec;
+  /** Ancien nom de `trace`. La lecture le recopie dans `trace`. */
+  trajectory?: TraceSpec;
   /** Surcharge d’aperçu. Dans un fichier, ces valeurs sont les arguments de l’item `svg`. */
   params?: Record<string, string | number>;
   /** Rendu calculé à la lecture, pour l’icône. Il n’est pas enregistré. */
@@ -119,8 +121,8 @@ export interface SchemaDoc {
   whenSettings?: WhenSetting[];
 }
 
-/** Géométrie d’un préréglage de flèche, en mètres. */
-export interface TrajectorySpec {
+/** Géométrie d’un tracé de flèche, en mètres. */
+export interface TraceSpec {
   motif?: 'none' | 'sine' | 'zigzag';
   /** Points de passage du tracé de démonstration. */
   via?: MarkPoint[];
@@ -131,7 +133,18 @@ export interface TrajectorySpec {
   taper?: number;
   neck?: number;
   trim?: number;
+  /** Pointe : aucune, au départ, à l’arrivée, ou aux deux bouts. */
+  head?: 'none' | 'start' | 'end' | 'both';
+  /** Colonne : segments, courbe lisse, ou bézier dont les passages portent `in` et `out`. */
+  curve?: 'line' | 'smooth' | 'free';
+  ink?: string;
+  width?: number;
+  /** Plein, pointillé, tirets, tiret-point, ou un tableau de longueurs. */
+  dash?: string;
 }
+
+/** Ancien nom de `TraceSpec`. */
+export type TrajectorySpec = TraceSpec;
 
 export interface CallArgs {
   name?: string | number;
@@ -198,6 +211,14 @@ export interface CallArgs {
   neck?: number;
   dash?: string;
   ink?: string;
+  /** Identifiant stable, écrit à la première liaison. */
+  id?: string;
+  /** Pointe de la flèche. */
+  head?: 'none' | 'start' | 'end' | 'both';
+  /** Segmentation de la flèche. */
+  curve?: 'line' | 'smooth' | 'free';
+  /** Motif posé sur la colonne. */
+  motif?: 'none' | 'sine' | 'zigzag';
   /** Objets posés dans cet appel. */
   items?: ItemSpec[];
   shape?: ItemSpec[];
@@ -240,6 +261,10 @@ export interface Segment {
 export interface MarkPoint {
   x?: number;
   y?: number;
+  /** Objet lié : `team:name` pour un joueur, sinon son `id`. */
+  link?: string;
+  /** Point d’aimant (`nw` … `se`, `c`) ou sommet de chemin (`k0`, `k1`…). Absent : le centre. */
+  at?: string;
 }
 
 export interface MarkSize {
@@ -297,6 +322,8 @@ export interface PhaseSpec {
   name?: string;
   duration?: number;
   moves?: MoveSpec[];
+  /** Flèches d’action : course, conduite, passe. */
+  items?: ItemSpec[];
 }
 
 export interface MoveSpec {
@@ -388,6 +415,8 @@ export interface PlacedMark {
   stretch?: StretchSpec;
   ux?: number;
   uy?: number;
+  /** Identifiant pour une liaison. */
+  link?: string;
   /** Grand côté réel, en mètres. */
   real?: number;
   /** Minimum lisible déjà multiplié par le facteur du schéma. */
@@ -423,6 +452,8 @@ export interface PlacedZone {
   sy?: number;
   /** x, y, w, h sont des fractions du rectangle parent. */
   relative?: boolean;
+  /** Identifiant pour une liaison. */
+  link?: string;
 }
 
 export interface ArrowMark {
@@ -466,6 +497,14 @@ export interface ArrowMark {
   width?: number;
   dash?: string;
   ink?: string;
+  head?: 'none' | 'start' | 'end' | 'both';
+  curve?: 'line' | 'smooth' | 'free';
+  /** Liaison du départ, et le point d’aimant. */
+  fromLink?: string;
+  fromAt?: string;
+  /** Liaison de l’arrivée. */
+  toLink?: string;
+  toAt?: string;
   /** Joueur qui suit cette ligne médiane. */
   actor?: string;
   /** Longueur de la ligne médiane, en mètres. */

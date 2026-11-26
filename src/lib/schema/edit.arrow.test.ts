@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
-import { addVia, itemAt, moveKnot, removeVia, setTravel } from './edit';
+import { addVia, itemAt, moveKnot, relocate, removeVia, setTravel } from './edit';
 
 const placed = `items:
   - run: { p: { x: 1, y: 2 }, to: { x: 9, y: 2 } }
@@ -73,5 +73,20 @@ assert.equal(itemAt(bent, bent.indexOf('wave')), 'trajectory');
 const longer = setTravel(bent, 'trajectory', 'wave', 1.2);
 assert.match(longer, /wave: 1\.2/);
 assert.match(longer, /motif: sine/);
+
+const blockVia = `items:
+  - arrow.line:
+      p: { x: -0.976, y: -24.51 }
+      to: { x: 3.216, y: -23.271 }
+      via:
+        - { x: 1.565, y: -23.198 }
+  - rect: { x: 1, y: 2 }
+`;
+const slid = relocate(blockVia, [], [{ ref: 'items/0/arrow.line', dx: 1, dy: 2 }]);
+const shifted = moveKnot(slid, 'items/0/arrow.line', 'via', 0, 9, 8, null);
+const doc = parse(shifted) as { items: [{ 'arrow.line': { via: { x: number }[] } }, { rect: { x: number } }] };
+assert.equal(doc.items[0]['arrow.line'].via[0].x, 9);
+assert.equal(doc.items[1].rect.x, 1);
+assert.match(shifted, /\}\n {2}- rect:/);
 
 console.log('edit arrow ok');

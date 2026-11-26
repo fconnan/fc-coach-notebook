@@ -33,10 +33,11 @@ assert.equal(flat['min-size'], '3.5%');
 assert.equal(flat.define?.surface.x, -20.16);
 assert.equal(flat.define?.penalty.y, 11);
 assert.equal(flat.define?.surface.h, 16.5);
-const headed = readSchema('version: fccn-schema:1\nname: Dribble\nsettings:\n  - actor: arrow\n  - real-h: 1\n');
+const headed = readSchema('version: fccn-schema:1\nname: Dribble\nsettings:\n  - actor: player_move\n  - real-h: 1\n  - trajectory: { motif: sine }\n');
 assert.equal(headed.name, 'Dribble');
 assert.equal(headed['real-h'], 1);
-assert.equal(headed.actor, 'arrow');
+assert.equal(headed.actor, 'player_move');
+assert.equal(headed.trace?.motif, 'sine');
 assert.throws(
   () => readSchema('version: fccn-schema:1\nname: Dribble\nsettings:\n  - name: Course\n'),
   (err: unknown) => err instanceof SchemaLayoutError && /écrite deux fois/.test(err.message)

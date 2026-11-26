@@ -50,6 +50,24 @@ export function schemaDocument(entries: KnownEntry[]): JSONSchema {
   };
   const ids = library.map(entry => entry.id).sort((a, b) => a.localeCompare(b, 'fr'));
   if (definitions) {
+    const actionIds = library.filter(entry => {
+      const actor = behaviorOf(entry.doc, new Map(library.map(item => [item.id, item]))).actor;
+      return actor === 'player_run' || actor === 'player_move' || actor === 'ball_move';
+    }).map(entry => entry.id);
+    const phase = definitions.phase;
+    if (phase && typeof phase === 'object' && phase.properties) {
+      phase.properties.items = {
+        type: 'array',
+        description: 'Flèches d’action de la phase : course, conduite, passe.',
+        items: {
+          type: 'object',
+          minProperties: 1,
+          maxProperties: 1,
+          additionalProperties: false,
+          properties: Object.fromEntries(actionIds.map(id => [id, properties[id]]))
+        }
+      };
+    }
     definitions.item = {
       description: 'Un appel. La clé est l’identifiant de l’élément, le nom de son fichier.',
       oneOf: [
@@ -116,7 +134,8 @@ function svgSchema(tag: string): JSONSchema {
 
 function callSchema(id: string, library: LibraryEntry[]): JSONSchema {
   const self = library.find(item => item.id === id);
-  const actor = self ? behaviorOf(self.doc, new Map(library.map(entry => [entry.id, entry]))).actor : undefined;
+  const behavior = self ? behaviorOf(self.doc, new Map(library.map(entry => [entry.id, entry]))) : undefined;
+  const actor = behavior?.actor;
   const nameSchema: JSONSchema = actor === 'player'
     ? { type: ['string', 'number'], description: 'Numéro.' }
     : { type: ['string', 'number'], description: 'Nom.' };
@@ -158,9 +177,16 @@ function callSchema(id: string, library: LibraryEntry[]): JSONSchema {
           fixed: { type: 'boolean', description: 'Visible, sans sélection.' },
           fit: { type: 'string', enum: ['none', 'ratio', 'free'], description: 'Étirement. none : pas de poignées. ratio : proportions gardées. free : déformable.' },
           player: { type: ['string', 'number'], description: 'Joueur qui porte le ballon.' },
-          ...(actor === 'arrow' ? {
-            to: { description: 'Arrivée de la flèche.', oneOf: [{ $ref: '#/definitions/markPoint' }] },
-            via: { type: 'array', description: 'Points de passage, dans l’ordre. Sans point, le trait est droit.', items: { $ref: '#/definitions/markPoint' } }
+          id: { type: 'string', description: 'Identifiant pour une liaison. Écrit à la première liaison.' },
+          ...(behavior?.trace ? {
+            p: { description: 'Départ. Un point, ou une liaison { link, at }.', oneOf: [{ type: 'string' }, { $ref: '#/definitions/markPoint' }] },
+            to: { description: 'Arrivée. Un point, ou une liaison { link, at }.', oneOf: [{ $ref: '#/definitions/markPoint' }] },
+            via: { type: 'array', description: 'Points de passage, dans l’ordre. Sans point, le trait est droit. Un bézier porte in et out.', items: { $ref: '#/definitions/markPoint' } },
+            head: { type: 'string', enum: ['none', 'start', 'end', 'both'], description: 'Pointe : aucune, départ, arrivée, ou les deux.' },
+            curve: { type: 'string', enum: ['line', 'smooth', 'free'], description: 'Segments, courbe lisse, ou bézier.' },
+            motif: { type: 'string', enum: ['none', 'sine', 'zigzag'], description: 'Forme posée sur la colonne.' },
+            ink: { type: 'string', description: 'Couleur du trait.' },
+            dash: { type: 'string', description: 'plein, pointillé, tirets, tiret-point, ou un tableau de longueurs.' }
           } : {}),
           width: { type: 'number', description: 'Largeur.' },
           length: { type: 'number', description: 'Longueur.' },

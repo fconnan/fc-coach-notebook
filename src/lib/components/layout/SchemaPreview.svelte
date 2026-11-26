@@ -9,7 +9,7 @@
   import { ratioBox, type FitMode } from '$lib/schema/fit';
   import { readShape } from '$lib/schema/edit';
   import { genreOf } from '$lib/schema/items';
-  import { readStyle, type ShapeStyle } from '$lib/schema/shapeStyle';
+  import { readArrowStyle, readStyle, type ShapeStyle } from '$lib/schema/shapeStyle';
   import type { LibraryEntry } from '$lib/schema/types';
   import AnimationBar from './AnimationBar.svelte';
   import { type ObjectTools } from './ObjectBar.svelte';
@@ -20,7 +20,7 @@
   import { chrome } from '$lib/schema/scene';
   import { chooseTarget } from '$lib/schema/order';
   import { refreshUpright } from '$lib/schema/upright';
-  import { curvePath, type Point } from '$lib/trajectory';
+  import { curvePath, generateTrajectory, type Point } from '$lib/trajectory';
   import { frameOfSize, stretchSvg } from '$lib/schema/stretch';
   import { readSchema } from '$lib/schema/layout';
   import { groupBlocksUngroup, groupChildRefs, groupHasBox } from '$lib/schema/edit';
@@ -46,7 +46,7 @@
       slides: { ref: string; dx: number; dy: number }[],
       shapes?: { ref: string; attrs: Record<string, string> }[]
     ) => void) | undefined,
-    onknot = undefined as ((ref: string, role: 'start' | 'via' | 'end', index: number, x: number, y: number) => void) | undefined,
+    onknot = undefined as ((ref: string, role: 'start' | 'via' | 'end', index: number, x: number, y: number, bind?: { link?: string; at?: string; owner?: string } | null) => void) | undefined,
     onvia = undefined as ((ref: string, action: 'add' | 'remove', index: number, x?: number, y?: number) => void) | undefined,
     ontune = undefined as ((ref: string, key: 'wave' | 'amp', value: number) => void) | undefined,
     onrotate = undefined as ((ref: string, angle: number) => void) | undefined,
@@ -67,7 +67,8 @@
     choicesOf = undefined as ((element: string) => { key: string; names: string[] }[]) | undefined,
     objectTools = $bindable<ObjectTools | null>(null),
     fitHome = $bindable(true),
-    fitZoom = $bindable<(() => void) | undefined>(undefined)
+    fitZoom = $bindable<(() => void) | undefined>(undefined),
+    phaseIndex = $bindable(0)
   }: {
     at?: string;
     exerciseId?: string;
@@ -84,7 +85,7 @@
       slides: { ref: string; dx: number; dy: number }[],
       shapes?: { ref: string; attrs: Record<string, string> }[]
     ) => void;
-    onknot?: (ref: string, role: 'start' | 'via' | 'end', index: number, x: number, y: number) => void;
+    onknot?: (ref: string, role: 'start' | 'via' | 'end', index: number, x: number, y: number, bind?: { link?: string; at?: string; owner?: string } | null) => void;
     onvia?: (ref: string, action: 'add' | 'remove', index: number, x?: number, y?: number) => void;
     ontune?: (ref: string, key: 'wave' | 'amp', value: number) => void;
     onrotate?: (ref: string, angle: number) => void;
@@ -113,12 +114,17 @@
     objectTools?: ObjectTools | null;
     fitHome?: boolean;
     fitZoom?: () => void;
+    /** Phase affichée. Une flèche d’action s’y insère. */
+    phaseIndex?: number;
   } = $props();
 
   let preview = $state<ExercisePreview | null>(null);
   let shownFor = $state('');
   let error = $state('');
   let phase = $state(0);
+  $effect(() => {
+    phaseIndex = phase;
+  });
   let progress = $state(0);
   let playing = $state(false);
   let grabbing = $state(false);
@@ -210,6 +216,8 @@
       /** Le bord tiré suit le pointeur. Un déplacement translate les points. */
       track: 'pointer' | 'delta';
     };
+    /** Liaison visée par le bout de flèche, pendant le geste. */
+    knotLink?: { link?: string; at?: string; owner?: string } | null;
   } | null = null;
   /** Sélection du dessin. Le premier est celui que le YAML suit. */
   let marks = $state<string[]>([]);
@@ -811,6 +819,44 @@
     ghost.setAttribute('d', curvePath(knotPoints(group)));
   }
 
+  /** Le tracé suit le bout tout de suite, pour que le cadre se recalcule avant le relâchement. */
+  function paintArrowLive(ref: string) {
+    const knots = knotGroup(ref);
+    const arrow = sheetEl?.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(ref)}"]`);
+    if (!(knots instanceof Element) || !(arrow instanceof SVGElement)) return;
+    const points = knotPoints(knots);
+    if (points.length < 2) return;
+    const start = points[0];
+    const end = points[points.length - 1];
+    arrow.setAttribute('data-x1', String(start.x));
+    arrow.setAttribute('data-y1', String(start.y));
+    arrow.setAttribute('data-x2', String(end.x));
+    arrow.setAttribute('data-y2', String(end.y));
+    const motif = arrow.getAttribute('data-motif');
+    const curve = arrow.getAttribute('data-curve');
+    const read = (name: string) => {
+      const value = Number(arrow.getAttribute(name));
+      return Number.isFinite(value) ? value : undefined;
+    };
+    let d = '';
+    try {
+      d = generateTrajectory({
+        start,
+        end,
+        via: points.slice(1, -1),
+        motif: motif === 'sine' || motif === 'zigzag' ? motif : 'none',
+        wave: read('data-wave'),
+        amp: read('data-amp'),
+        curve: curve === 'line' || curve === 'smooth' || curve === 'free' ? curve : undefined
+      }).d;
+    } catch {
+      d = '';
+    }
+    if (!d) d = curvePath(points);
+    if (!d) return;
+    for (const path of arrow.querySelectorAll('[data-track], [data-line]')) path.setAttribute('d', d);
+  }
+
   /** Objets sous le pointeur, du dessus vers le dessous. */
   function objectHits(event: { clientX: number; clientY: number }): { ref: string; node: Element; z: number }[] {
     const root = sheetEl;
@@ -839,6 +885,89 @@
     board.focus({ preventScroll: true });
   }
 
+  /** Bout réellement sous le pointeur. Le cadre est peint par-dessus, le premier élément n’est donc pas le bout. */
+  function knotStacked(clientX: number, clientY: number): Element | null {
+    const root = sheetEl;
+    if (!root) return null;
+    for (const el of document.elementsFromPoint(clientX, clientY)) {
+      if (!(el instanceof Element)) continue;
+      const knot = el.closest('[data-knot]');
+      if (knot instanceof Element && root.contains(knot) && knot.getAttribute('data-knot') === '1') return knot;
+    }
+    return null;
+  }
+
+  /** Bout le plus proche, dans la bande du cadre. Sert quand le trait du cadre recouvre l’extrémité. */
+  function knotNear(clientX: number, clientY: number): Element | null {
+    const root = sheetEl;
+    if (!root) return null;
+    let best: Element | null = null;
+    let bestD = Infinity;
+    for (const node of root.querySelectorAll('[data-knot="1"]')) {
+      if (!(node instanceof SVGGraphicsElement)) continue;
+      if (node.closest('[data-knots]')?.getAttribute('display') === 'none') continue;
+      const box = node.getBoundingClientRect();
+      const radius = Math.max(box.width, box.height) / 2;
+      if (radius < 1) continue;
+      const d = Math.hypot(clientX - (box.left + box.width / 2), clientY - (box.top + box.height / 2));
+      if (d <= radius + 9 && d < bestD) {
+        best = node;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  function beginKnot(event: PointerEvent, knot: Element): boolean {
+    const role = knot.getAttribute('data-role');
+    const ref = knot.closest('[data-knots]')?.getAttribute('data-knots') || '';
+    if (!ref || (role !== 'start' && role !== 'via' && role !== 'end')) return false;
+    event.preventDefault();
+    try { sheetEl?.setPointerCapture(event.pointerId); } catch { /* le pointeur n’est plus actif */ }
+    playing = false;
+    progress = 0;
+    drag = {
+      ref,
+      canMove: true,
+      moved: false,
+      startX: event.clientX,
+      startY: event.clientY,
+      ox: 0,
+      oy: 0,
+      sx: 0,
+      sy: 0,
+      relative: false,
+      mode: 'knot',
+      role,
+      index: Number(knot.getAttribute('data-index') || 0),
+      axis: 'xy',
+      ax: 0,
+      ay: 0,
+      angle: 0,
+      vx: 0,
+      vy: 0,
+      vw: 0,
+      vh: 0,
+      mw: 0,
+      mh: 0,
+      grabX: 0,
+      grabY: 0,
+      worldX: 0,
+      worldY: 0,
+      members: [],
+      shapes: [],
+      art: '',
+      snap: {
+        moving: [{ x: event.clientX, y: event.clientY }],
+        targets: snapTargets(new Set([ref])),
+        axes: { x: true, y: true },
+        track: 'pointer'
+      }
+    };
+    onpick?.(ref, false);
+    return true;
+  }
+
   function down(event: PointerEvent) {
     if (!editable || event.button !== 0) return;
     itemMenu = null;
@@ -858,52 +987,11 @@
       startSpin(event, marks[0]);
       return;
     }
-    const knot = target?.closest('[data-knot]');
-    if (knot) {
-      const role = knot.getAttribute('data-role');
-      const ref = knot.closest('[data-knots]')?.getAttribute('data-knots') || '';
-      if (!ref || (role !== 'start' && role !== 'via' && role !== 'end')) return;
-      event.preventDefault();
-      try { sheetEl?.setPointerCapture(event.pointerId); } catch { /* le pointeur n’est plus actif */ }
-      playing = false;
-      progress = 0;
-      drag = {
-        ref,
-        canMove: true,
-        moved: false,
-        startX: event.clientX,
-        startY: event.clientY,
-        ox: 0,
-        oy: 0,
-        sx: 0,
-        sy: 0,
-        relative: false,
-        mode: 'knot',
-        role,
-        index: Number(knot.getAttribute('data-index') || 0),
-        axis: 'xy',
-        ax: 0,
-        ay: 0,
-        angle: 0,
-        vx: 0,
-        vy: 0,
-        vw: 0,
-        vh: 0,
-        mw: 0,
-        mh: 0,
-        grabX: 0,
-        grabY: 0,
-        worldX: 0,
-        worldY: 0,
-        members: [],
-        shapes: [],
-        art: ''
-      };
-      onpick?.(ref, false);
-      return;
-    }
+    const knot = target?.closest('[data-knot]') ?? knotStacked(event.clientX, event.clientY);
+    if (knot && beginKnot(event, knot)) return;
     if (target?.closest('[data-selection]') && marks.length) {
-      startBlock(event);
+      const near = knotNear(event.clientX, event.clientY);
+      if (!near || !beginKnot(event, near)) startBlock(event);
       return;
     }
     const open = objectHits(event).find(hit => !hit.node.closest('[data-locked]'));
@@ -1045,6 +1133,18 @@
       drag.sy = Number(host.getAttribute('data-sy') || 0);
       primary = ref;
       marks = [ref];
+    }
+    const arrowHost = sheetEl?.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(ref)}"]`);
+    if (arrowHost instanceof Element && !rotating && !resizing && !(marks.includes(ref) && marks.length > 1)) {
+      const member = memberOf(ref);
+      if (member?.arrow) {
+        drag.mode = 'move';
+        drag.canMove = true;
+        drag.members = [member];
+        drag.shapes = [];
+        primary = ref;
+        marks = [ref];
+      }
     }
     const block = !rotating && !resizing && drag.mode !== 'group' && drag.mode !== 'zone' && marks.includes(ref) && marks.length > 1 ? collectBlock(marks) : null;
     if (block && (block.members.length || block.shapes.length)) {
@@ -1511,6 +1611,14 @@
     return null;
   }
 
+  const SPOT_NAMES = ['nw', 'n', 'ne', 'w', 'c', 'e', 'sw', 's', 'se'];
+
+  function namedPoint(point: SnapPoint, at: string, node: SVGGraphicsElement): SnapPoint {
+    const link = node.getAttribute('data-link') || '';
+    const owner = node.getAttribute('data-pick') || node.getAttribute('data-field') || '';
+    return { ...point, at, link: link || undefined, owner: link ? undefined : owner || undefined };
+  }
+
   const EDGE_POINTS: Record<string, number[]> = {
     n: [0, 1, 2],
     s: [6, 7, 8],
@@ -1534,10 +1642,11 @@
     const box = ownBox(node);
     if (!box) return [];
     const points: SnapPoint[] = [];
-    for (const point of boxPoints(box.x, box.y, box.width, box.height)) {
+    const spots = boxPoints(box.x, box.y, box.width, box.height);
+    spots.forEach((point, index) => {
       const screen = screenOf(node, point.x, point.y);
-      if (screen) points.push(screen);
-    }
+      if (screen) points.push(namedPoint(screen, SPOT_NAMES[index], node));
+    });
     return points.length === 9 ? points : [];
   }
 
@@ -1548,10 +1657,10 @@
     const shape = source ? readShape(source, ref) : null;
     const d = shape?.tag === 'path' ? shape.attrs.d || '' : node.tagName.toLowerCase() === 'path' ? node.getAttribute('d') || '' : '';
     if (d) {
-      for (const anchor of pathAnchors(d)) {
+      pathAnchors(d).forEach((anchor, index) => {
         const screen = screenOf(node, anchor.x, anchor.y);
-        if (screen) all.push(screen);
-      }
+        if (screen) all.push(namedPoint(screen, `k${index}`, node));
+      });
     }
     return { frame, all };
   }
@@ -1592,10 +1701,10 @@
     const w = Number(best.getAttribute('width'));
     const h = Number(best.getAttribute('height'));
     const points: SnapPoint[] = [];
-    for (const point of boxPoints(x, y, w, h)) {
+    boxPoints(x, y, w, h).forEach((point, index) => {
       const screen = screenOf(best, point.x, point.y);
-      if (screen) points.push(screen);
-    }
+      if (screen) points.push(namedPoint(screen, SPOT_NAMES[index], node));
+    });
     return points.length === 9 ? points : null;
   }
 
@@ -1717,6 +1826,20 @@
   }
 
   /** Pointeur décalé de l’aimant. Alt le laisse tel quel. */
+  function magnet(pointer: { clientX: number; clientY: number }, targets: SnapPoint[]): { link?: string; at?: string; owner?: string } | null {
+    let best: SnapPoint | null = null;
+    let bestD = SNAP_PX;
+    for (const target of targets) {
+      if (!target.at || (!target.link && !target.owner)) continue;
+      const d = Math.hypot(target.x - pointer.clientX, target.y - pointer.clientY);
+      if (d > bestD) continue;
+      best = target;
+      bestD = d;
+    }
+    if (!best?.at) return null;
+    return { link: best.link, at: best.at, owner: best.owner };
+  }
+
   function snapPointer(event: PointerEvent, current: NonNullable<typeof drag>): { clientX: number; clientY: number } {
     const raw = { clientX: event.clientX, clientY: event.clientY };
     const snap = current.snap;
@@ -1853,7 +1976,7 @@
     hit.setAttribute('stroke-width', '14');
     hit.setAttribute('vector-effect', 'non-scaling-stroke');
     hit.setAttribute('pointer-events', 'stroke');
-    hit.setAttribute('cursor', 'move');
+    hit.setAttribute('cursor', 'grab');
     hit.setAttribute('x', String(x));
     hit.setAttribute('y', String(y));
     hit.setAttribute('width', String(width));
@@ -1864,7 +1987,7 @@
     rect.setAttribute('stroke-width', '1.5');
     rect.setAttribute('vector-effect', 'non-scaling-stroke');
     rect.setAttribute('pointer-events', multi ? 'all' : 'none');
-    if (multi) rect.setAttribute('cursor', 'move');
+    if (multi) rect.setAttribute('cursor', 'grab');
     rect.setAttribute('x', String(x));
     rect.setAttribute('y', String(y));
     rect.setAttribute('width', String(width));
@@ -1912,7 +2035,68 @@
   }
 
   /** Rectangle autour de la sélection. Un objet seul reste dans son repère : le cadre tourne avec lui. */
+  function followLinks() {
+    const root = sheetEl;
+    if (!root) return;
+    for (const arrow of root.querySelectorAll('[data-kind="arrow"]')) {
+      if (!(arrow instanceof SVGGraphicsElement)) continue;
+      const from = arrow.getAttribute('data-from') || '';
+      const to = arrow.getAttribute('data-to') || '';
+      if (!from && !to) continue;
+      const track = arrow.querySelector('[data-track]');
+      if (!(track instanceof SVGPathElement)) continue;
+      const start = from ? linkedPoint(root, from, arrow.getAttribute('data-from-at') || 'c', track) : null;
+      const end = to ? linkedPoint(root, to, arrow.getAttribute('data-to-at') || 'c', track) : null;
+      const x1 = start?.x ?? Number(arrow.getAttribute('data-x1'));
+      const y1 = start?.y ?? Number(arrow.getAttribute('data-y1'));
+      const x2 = end?.x ?? Number(arrow.getAttribute('data-x2'));
+      const y2 = end?.y ?? Number(arrow.getAttribute('data-y2'));
+      if (![x1, y1, x2, y2].every(Number.isFinite)) continue;
+      track.setAttribute('d', `M ${x1} ${y1} L ${x2} ${y2}`);
+      const ref = arrow.getAttribute('data-pick') || '';
+      const knots = ref ? root.querySelector(`[data-knots="${CSS.escape(ref)}"]`) : null;
+      if (!(knots instanceof SVGGElement)) continue;
+      const moveKnot = (role: string, x: number, y: number) => {
+        const circle = [...knots.querySelectorAll('[data-knot]')].find(node => node.getAttribute('data-role') === role);
+        if (circle instanceof SVGCircleElement) {
+          circle.setAttribute('cx', String(x));
+          circle.setAttribute('cy', String(y));
+        }
+      };
+      if (start) moveKnot('start', x1, y1);
+      if (end) moveKnot('end', x2, y2);
+    }
+  }
+
+  function linkedPoint(root: ParentNode, link: string, at: string, space: SVGGraphicsElement): { x: number; y: number } | null {
+    const node = root.querySelector(`[data-link="${CSS.escape(link)}"]`);
+    if (!(node instanceof SVGGraphicsElement)) return null;
+    const box = ownBox(node);
+    const names = SPOT_NAMES;
+    const index = names.indexOf(at);
+    if (box && index >= 0) {
+      const local = boxPoints(box.x, box.y, box.width, box.height)[index];
+      return project(node, local.x, local.y, space);
+    }
+    if (at.startsWith('k')) {
+      const shape = node.querySelector('path');
+      const anchors = shape instanceof SVGPathElement ? pathAnchors(shape.getAttribute('d') || '') : [];
+      const knot = anchors[Number(at.slice(1))];
+      if (knot && shape instanceof SVGGraphicsElement) return project(shape, knot.x, knot.y, space);
+    }
+    return project(node, 0, 0, space);
+  }
+
+  function project(node: SVGGraphicsElement, x: number, y: number, space: SVGGraphicsElement): { x: number; y: number } | null {
+    const from = node.getScreenCTM();
+    const to = space.getScreenCTM();
+    if (!from || !to) return null;
+    const point = new DOMPoint(x, y).matrixTransform(from).matrixTransform(to.inverse());
+    return { x: point.x, y: point.y };
+  }
+
   function placeSelection() {
+    if (drag?.mode !== 'knot') followLinks();
     const root = sheetEl?.querySelector('svg');
     if (!(root instanceof SVGSVGElement) || !sheetEl) return;
     const host = root.querySelector('#svg-selection');
@@ -1926,7 +2110,8 @@
     group.setAttribute('data-selection', '1');
     const fields = marks.length === 1 && fieldRef(marks[0]) ? fieldNodes(sheetEl, marks[0]) : [];
     const lone = fields.length ? null : marks.length === 1 ? graphicOf(sheetEl, marks[0]) : null;
-    if (lone && lone.getAttribute('data-kind') === 'svg' && lone.tagName.toLowerCase() === 'path') {
+    const loneTag = lone?.tagName.toLowerCase();
+    if (lone && lone.getAttribute('data-kind') === 'svg' && (loneTag === 'path' || loneTag === 'line')) {
       host?.remove();
       return;
     }
@@ -2215,9 +2400,13 @@
         current.moved = true;
         grabbing = true;
       }
-      const world = worldAt(event);
+      const pointer = current.snap ? snapPointer(event, current) : event;
+      const world = worldAt(pointer);
       if (!world) return;
+      current.knotLink = event.altKey ? null : magnet(pointer, current.snap?.targets || []);
       paintKnot(current.ref, current.role, current.index, world);
+      paintArrowLive(current.ref);
+      placeSelection();
       return;
     }
     if (current?.mode === 'rotate' || current?.mode === 'resize') {
@@ -2352,7 +2541,8 @@
     if (current.mode === 'knot') {
       if (!world) return;
       const stored = storedAt(current.ref, world);
-      onknot?.(current.ref, current.role, current.index, stored.x, stored.y);
+      const hit = event.altKey ? null : current.knotLink;
+      onknot?.(current.ref, current.role, current.index, stored.x, stored.y, hit ? { link: hit.link, at: hit.at, owner: hit.owner } : null);
       return;
     }
     if (current.mode === 'rotate') {
@@ -2787,7 +2977,17 @@
       canAdd: points.length >= 2,
       canRemove: viaCount > 0
     } : null;
-    if (!label && !sections.length && !shape && !style && !arrow) return null;
+    const arrowStyle = arrowNode
+      ? readArrowStyle(text, ref, {
+          motif: motif === 'sine' || motif === 'zigzag' ? motif : 'none',
+          wave: numberAttr(arrowNode, 'data-wave', 0.7),
+          amp: numberAttr(arrowNode, 'data-amp', 0.2),
+          curve: arrowNode.getAttribute('data-curve') === 'line' || arrowNode.getAttribute('data-curve') === 'free'
+            ? arrowNode.getAttribute('data-curve') as 'line' | 'free'
+            : 'smooth'
+        })
+      : null;
+    if (!label && !sections.length && !shape && !style && !arrow && !arrowStyle) return null;
     const pathLike = drawn?.tag === 'path' && kind != null;
     return {
       kind: label,
@@ -2795,6 +2995,7 @@
       shape,
       style,
       arrow,
+      arrowStyle,
       setParam: (key, value) => {
         const section = paramSections(ref).find(item => item.key === key);
         if (!section || value === section.current) return;
@@ -2934,7 +3135,7 @@
       tag: shape.tag,
       attrs: shape.attrs,
       spin: false,
-      knots: shape.tag === 'path' || shape.tag === 'polygon' || shape.tag === 'polyline',
+      knots: shape.tag === 'path' || shape.tag === 'polygon' || shape.tag === 'polyline' || shape.tag === 'line',
       onSelect: () => {
         primary = ref;
         marks = [ref];

@@ -2,6 +2,15 @@ import { applyParams } from './params';
 
 const HEADS = ['filled'];
 
+/** Pose marker-start et marker-end selon la pointe. `end` est le défaut. */
+function heads(attrs: string, head: string | undefined): string {
+  const mode = head === 'none' || head === 'start' || head === 'both' ? head : 'end';
+  let body = attrs.replace(/\s*marker-start="[^"]*"/g, '').replace(/\s*marker-end="[^"]*"/g, '');
+  if (mode === 'start' || mode === 'both') body += ' marker-start="url(#filled)"';
+  if (mode === 'end' || mode === 'both') body += ' marker-end="url(#filled)"';
+  return body;
+}
+
 let serial = 0;
 
 /** Pose le tracé, les couleurs, et des identifiants de marqueur uniques. */
@@ -9,7 +18,7 @@ export function paintArrow(markup: string, d: string, values: Record<string, str
   const painted = applyParams(markup, values);
   const tracked = painted.replace(/<path\b([^>]*?\bdata-track="1"[^>]*?)\s*\/?>/i, (_full, attrs: string) => {
     const body = /\bd="/.test(attrs) ? attrs.replace(/\bd="[^"]*"/, `d="${d}"`) : `${attrs} d="${d}"`;
-    return `<path${body}/>`;
+    return `<path${heads(body, values.head)}/>`;
   });
   const id = `arrow${serial++}`;
   let out = tracked;

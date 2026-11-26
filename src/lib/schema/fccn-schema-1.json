@@ -38,7 +38,7 @@
           "box": { "enum": ["full", "content"], "description": "full pose les enfants sur le rectangle entier. Absent : après la marge." },
           "inherit-origin": { "type": "boolean", "description": "Le document reprend l'origine du terrain qu'il cite." },
           "wash": { "type": "boolean", "description": "Peint le rectangle. Une zone qui en contient d'autres ne se peint que posée sur un schéma." },
-          "actor": { "enum": ["player", "ball", "arrow"], "description": "Jeton, ballon tenu, ou trait." },
+          "actor": { "enum": ["player", "ball", "player_run", "player_move", "ball_move"], "description": "Jeton, ballon tenu, course, conduite, ou passe. Une flèche de dessin n'a pas d'acteur." },
           "insert": { "enum": ["field", "group", "number", "path", "point"], "description": "Forme écrite quand on ajoute l'élément." },
           "z-index": { "type": "number", "description": "Ordre de dessin. Absent, il vaut 0. Un appel peut le recouvrir." },
           "real-w": { "type": "number", "description": "Largeur réelle du viewBox, en mètres." },
@@ -54,6 +54,7 @@
             "additionalProperties": { "description": "Minimum de cet élément." }
           },
           "viewBox": { "type": "string", "description": "ViewBox du dessin." },
+          "trace": { "$ref": "#/definitions/trajectory" },
           "trajectory": { "$ref": "#/definitions/trajectory" }
         },
         "patternProperties": {
@@ -142,7 +143,7 @@
     },
     "trajectory": {
       "type": "object",
-      "description": "Ligne médiane et motif d'une flèche.",
+      "description": "Tracé d'une flèche. Une clé posée sur la flèche recouvre celle du préréglage.",
       "properties": {
         "motif": { "enum": ["none", "sine", "zigzag"] },
         "via": { "type": "array", "items": { "$ref": "#/definitions/markPoint" } },
@@ -152,15 +153,22 @@
         "side": { "enum": [1, -1] },
         "taper": { "type": "number" },
         "neck": { "type": "number" },
-        "trim": { "type": "number" }
+        "trim": { "type": "number" },
+        "head": { "enum": ["none", "start", "end", "both"], "description": "Pointe : aucune, départ, arrivée, ou les deux." },
+        "curve": { "enum": ["line", "smooth", "free"], "description": "Segments, courbe lisse, ou bézier." },
+        "ink": { "type": "string", "description": "Couleur du trait." },
+        "width": { "type": "number", "description": "Épaisseur, en mètres." },
+        "dash": { "type": "string", "description": "plein, pointillé, tirets, tiret-point, ou un tableau de longueurs." }
       }
     },
     "markPoint": {
       "type": "object",
-      "description": "Position. Un nombre absent vaut 0.",
+      "description": "Position ou liaison. Un nombre absent vaut 0.",
       "properties": {
         "x": { "type": "number", "description": "Abscisse." },
-        "y": { "type": "number", "description": "Ordonnée." }
+        "y": { "type": "number", "description": "Ordonnée." },
+        "link": { "type": "string", "description": "Objet lié. Un joueur s'écrit équipe:numéro, par exemple blue:9." },
+        "at": { "type": "string", "description": "Point d'aimant : nw, n, ne, w, c, e, sw, s, se, ou un sommet k0, k1. Absent : le centre." }
       }
     },
     "markSize": {
@@ -340,6 +348,11 @@
           "type": "array",
           "description": "Déplacements, dans le repère du document.",
           "items": { "$ref": "#/definitions/move" }
+        },
+        "items": {
+          "type": "array",
+          "description": "Flèches d'action de la phase : course, conduite, passe.",
+          "items": { "$ref": "#/definitions/item" }
         }
       }
     },

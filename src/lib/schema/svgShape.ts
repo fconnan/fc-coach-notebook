@@ -379,8 +379,12 @@ export function drawSvg(
   const mode = tag === 'circle' ? 'ratio' : fitMode(source.fit);
   const fit = mode === 'none' ? '' : ` data-fit="${mode}"`;
   const picked = pick ? ` data-pick="${esc(pick)}" data-kind="svg"${fit}` : '';
-  const near = pick && tag === 'path'
-    ? `<path data-curve-hit="1" data-for="${esc(pick)}" d="${esc(attrs.d || '')}" fill="none" stroke="transparent" stroke-width="16" vector-effect="non-scaling-stroke" stroke-linecap="round" pointer-events="stroke"/>`
+  const halo = `fill="none" stroke="transparent" stroke-width="16" vector-effect="non-scaling-stroke" stroke-linecap="round" pointer-events="stroke"`;
+  const near = !pick ? ''
+    : tag === 'path'
+    ? `<path data-curve-hit="1" data-for="${esc(pick)}" d="${esc(attrs.d || '')}" ${halo}/>`
+    : tag === 'line'
+    ? `<line data-curve-hit="1" data-for="${esc(pick)}" x1="${esc(attrs.x1 || '0')}" y1="${esc(attrs.y1 || '0')}" x2="${esc(attrs.x2 || '0')}" y2="${esc(attrs.y2 || '0')}" ${halo}/>`
     : '';
   const listed = Object.entries(attrs).map(([name, value]) => `${name}="${esc(value)}"`).join(' ');
   const glyph = tag === 'text' && content

@@ -1,7 +1,7 @@
 /** Seuil d’aimantation, en pixels d’écran. Le même à tous les zooms. */
 export const SNAP_PX = 8;
 
-export type SnapPoint = { x: number; y: number };
+export type SnapPoint = { x: number; y: number; link?: string; at?: string; owner?: string };
 
 export type SnapGuide = {
   axis: 'x' | 'y';

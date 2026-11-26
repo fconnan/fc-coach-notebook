@@ -28,7 +28,7 @@ const SKIP_PARAM = new Set([
   'path', 'name', 'title', 'x', 'y', 'w', 'h', 'p', 's', 'r', 'c',
   'unit', 'angle', 'player', 'width', 'length', 'margin', 'padding', 'mirror', 'rotate', 'fit', 'fixed',
   'min', 'min-size', 'real-w', 'real-h', 'stretch-x', 'stretch-y', 'upright', 'unique',
-  'frame', 'fill', 'box', 'inherit-origin', 'wash', 'actor', 'insert',
+  'frame', 'fill', 'box', 'inherit-origin', 'wash', 'actor', 'insert', 'trace', 'trajectory', 'id', 'head', 'curve', 'motif',
   'items', 'shape', 'formation', 'zone', 'boundary', 'pitch'
 ]);
 const TEST_KEY = /^([\w-]+)=([\w.-]+)$/;

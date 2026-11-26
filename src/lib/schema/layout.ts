@@ -10,7 +10,7 @@ export const SETTING_KEYS = [
   'name', 'units', 'width', 'length', 'margin', 'origin', 'boundary',
   'fixed', 'fit', 'unique', 'frame', 'fill', 'box', 'inherit-origin', 'wash', 'actor', 'insert', 'z-index',
   'real-w', 'real-h', 'min-size', 'stretch-x', 'stretch-y',
-  'upright', 'sizes', 'viewBox', 'trajectory'
+  'upright', 'sizes', 'viewBox', 'trace', 'trajectory'
 ] as const;
 
 export const PART_KEYS = ['x', 'y', 'w', 'h', 'radius'] as const;
@@ -85,6 +85,8 @@ function readSettings(value: unknown): Partial<SchemaDoc> {
     }
     out[key] = item;
   }
+  if (out.trace) out.trajectory = out.trace;
+  else if (out.trajectory) out.trace = out.trajectory;
   if (whenSettings.length) out.whenSettings = whenSettings;
   return out as Partial<SchemaDoc>;
 }

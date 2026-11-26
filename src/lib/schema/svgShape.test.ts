@@ -26,6 +26,10 @@ assert.equal(path.box.maxY, 0);
 const picked = drawSvg('path', { d: 'M0 0 L2 1', fill: 'none', stroke: '#111' }, (x, y) => [x, y], 'items/0/path');
 assert.match(picked?.markup || '', /data-curve-hit="1"/);
 assert.match(picked?.markup || '', /data-for="items\/0\/path"/);
+const line = drawSvg('line', { x1: -1, y1: 2, x2: 3, y2: 2, stroke: '#fff' }, same, 'items/4/line');
+assert.match(line?.markup || '', /<line [^>]*data-curve-hit="1"[^>]*data-for="items\/4\/line"/);
+assert.match(line?.markup || '', /x1="-1"/);
+assert.match(line?.markup || '', /stroke-width="16"/);
 
 assert.equal(drawSvg('defs', { d: 'M0 0' }, same), null);
 assert.equal(drawSvg('circle', { r: 1, fill: 'url(#ball)' }, same), null);

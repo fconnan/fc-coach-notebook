@@ -32,7 +32,7 @@ function asNum(value: unknown, fallback: number): number {
 
 /** Valeurs d’aperçu : le fichier d’abord, puis les défauts du moteur. */
 export function draftOf(doc: { trajectory?: TrajectorySpec; params?: Record<string, string | number> } | null): TrajectoryDraft {
-  const path = doc?.trajectory;
+  const path = doc?.trace ?? doc?.trajectory;
   const params = doc?.params;
   const motif = path?.motif === 'sine' || path?.motif === 'zigzag' ? path.motif : 'none';
   return {

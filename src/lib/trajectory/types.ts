@@ -10,7 +10,9 @@ export interface TrajectoryDef {
   start: Point;
   end: Point;
   /** Points de passage, dans le repère du terrain. Sans point, le tracé est la droite du départ à l'arrivée. */
-  via?: Point[];
+  via?: (Point & { in?: Point; out?: Point })[];
+  /** Colonne : segments, courbe lisse, ou bézier. Absent : lisse dès qu’il y a un passage, sinon la droite. */
+  curve?: 'line' | 'smooth' | 'free';
   motif?: MotifKind;
   /** Longueur d'onde, en mètres. Constante : la dernière période peut être incomplète. */
   wave?: number;
@@ -22,6 +24,8 @@ export interface TrajectoryDef {
   taper?: number;
   /** Mètres finaux sans motif : le trait arrive droit sur la pointe. */
   neck?: number;
+  /** Mètres initiaux sans motif, quand le départ porte une pointe. */
+  lead?: number;
   /** Raccourcit le tracé dessiné, sans déplacer la cible de pointAt. */
   trim?: number;
 }

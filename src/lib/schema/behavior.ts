@@ -10,7 +10,9 @@ export interface ElementBehavior {
   box: 'full' | 'content';
   inheritOrigin: boolean;
   wash: boolean;
-  actor?: 'player' | 'ball' | 'arrow';
+  actor?: 'player' | 'ball' | 'player_run' | 'player_move' | 'ball_move';
+  /** L’élément est une flèche : il porte un réglage `trace` (ou l’ancien `trajectory`). */
+  trace: boolean;
   insert?: 'field' | 'group' | 'number' | 'path' | 'point';
 }
 
@@ -19,11 +21,14 @@ const QUIET: ElementBehavior = {
   fill: false,
   box: 'content',
   inheritOrigin: false,
-  wash: false
+  wash: false,
+  trace: false
 };
 
 function actorOf(value: unknown): ElementBehavior['actor'] {
-  return value === 'player' || value === 'ball' || value === 'arrow' ? value : undefined;
+  return value === 'player' || value === 'ball' || value === 'player_run' || value === 'player_move' || value === 'ball_move'
+    ? value
+    : undefined;
 }
 
 function insertOf(value: unknown): ElementBehavior['insert'] {
@@ -82,6 +87,7 @@ export function behaviorOf(
     inheritOrigin: doc['inherit-origin'] !== undefined ? doc['inherit-origin'] === true : base.inheritOrigin,
     wash: doc.wash !== undefined ? doc.wash === true : base.wash,
     actor: actorOf(doc.actor) || base.actor,
+    trace: Boolean(doc.trace || doc.trajectory) || base.trace,
     insert: insertOf(doc.insert) || base.insert
   };
 }

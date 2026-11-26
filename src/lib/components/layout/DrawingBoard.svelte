@@ -649,13 +649,24 @@
   .sheet.editing :global([data-rotate] .fc-knob),
   .sheet.editing :global([data-shape-rotate]) { cursor: var(--cursor-rotate); }
   .sheet.editing :global([data-curve-hit]),
-  .sheet.editing :global([data-line="1"]),
   .sheet.editing :global(path[data-kind="svg"][fill="none"]) { cursor: var(--cursor-add); }
+  .sheet.editing :global([data-kind="svg"]),
+  .sheet.editing :global([data-kind="player"]),
+  .sheet.editing :global([data-kind="mark"]),
+  .sheet.editing :global([data-kind="zone"]),
+  .sheet.editing :global([data-kind="arrow"]) { cursor: grab; }
+  .sheet.editing :global([data-locked]),
+  .sheet.editing :global([data-locked] *) { cursor: default; }
   .sheet.editing :global([data-resize="x"]) { cursor: ew-resize; }
   .sheet.editing :global([data-resize="y"]) { cursor: ns-resize; }
   .sheet.editing :global([data-resize="xy"]) { cursor: nwse-resize; }
   .sheet.grabbing :global(svg),
   .sheet.grabbing :global([data-curve-hit]),
   .sheet.grabbing :global([data-line="1"]),
-  .sheet.grabbing :global(path[data-kind="svg"][fill="none"]) { cursor: grabbing; }
+  .sheet.grabbing :global(path[data-kind="svg"][fill="none"]),
+  .sheet.grabbing :global([data-kind="svg"]),
+  .sheet.grabbing :global([data-kind="player"]),
+  .sheet.grabbing :global([data-kind="mark"]),
+  .sheet.grabbing :global([data-kind="zone"]),
+  .sheet.grabbing :global([data-kind="arrow"]) { cursor: grabbing; }
 </style>

@@ -3,8 +3,8 @@
   import { get } from 'svelte/store';
   import { parse } from 'yaml';
   import { readSchema } from '$lib/schema/layout';
-  import { insertElement, insertShape, pitchOfSource } from '$lib/schema/assist';
-  import { addVia, clearArg, cloneItem, groupChildRefs, groupItems, groupSchema, inlineGroup, itemAt, itemOffset, moveKnot, movePoint, readArg, relocate, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, setAngle, setArg, setSize, setTravel, ungroupItems, writeShape, writeStyle, type KnotRole } from '$lib/schema/edit';
+  import { insertElement, insertLine, insertShape, pitchOfSource } from '$lib/schema/assist';
+  import { addVia, clearArg, cloneItem, ensureId, groupChildRefs, groupItems, groupSchema, inlineGroup, itemAt, itemOffset, moveKnot, movePoint, readArg, readShape, relocate, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, setAngle, setArg, setSize, setTravel, ungroupItems, writeArrowStyle, writeShape, writeStyle, type KnotRole } from '$lib/schema/edit';
   import { refreshLibrary } from '$lib/schema/preview';
   import { directoryNameIssue } from '$lib/workspace/model';
   import { rememberLibraryFile } from '$lib/workspace/state';
@@ -13,11 +13,11 @@
   import { callDefaults, documentChoices, paramChoices, writeDefaults } from '$lib/schema/parameters';
   import type { LibraryEntry } from '$lib/schema/types';
   import { toolbarTiles } from '$lib/schema/toolbar';
-  import { styleKind, styleWrites, type ShapeStyle } from '$lib/schema/shapeStyle';
+  import { arrowWrites, styleKind, styleWrites, type ArrowStyle, type ShapeStyle } from '$lib/schema/shapeStyle';
   import { clearSettings, publishSettings, settings, settingsAsk, storeSettings } from '$lib/schema/viewStyles';
   import { behaviorOf } from '$lib/schema/behavior';
   import { genreOf } from '$lib/schema/items';
-  import { libraryFor, paramChoicePreview } from '$lib/schema/scene';
+  import { frameSize, libraryFor, paramChoicePreview } from '$lib/schema/scene';
   import ChoiceDialog, { type ChoiceTile } from './ChoiceDialog.svelte';
   import ShapeStyleDialog from './ShapeStyleDialog.svelte';
   import DrawTools from './DrawTools.svelte';
@@ -65,7 +65,9 @@
   let animation = $state<Snippet | undefined>();
   let fileStylesOpen = $state(false);
   let styleOpen = $state(false);
+  let boardPhase = $state(0);
   let styleRef = $state('');
+  const styleShape = $derived(styleRef ? readShape(source, styleRef) : null);
   let objectTools = $state<ObjectTools | null>(null);
   const propertyTools = $derived(objectTools?.kind ? objectTools : null);
   const canModify = $derived.by(() => {
@@ -150,6 +152,23 @@
     } catch {
       return null;
     }
+  });
+  const pageView = $derived.by(() => {
+    const doc = parsedDoc;
+    const meters = (value: number) => `${Math.round(value * 1000) / 1000} m`;
+    if (!doc) return { kind: 'Page', facts: [] as { key: string; value: string }[] };
+    const size = frameSize(doc, libraryFor('', shownLibrary));
+    const origin = doc['inherit-origin']
+      ? 'terrain'
+      : `${doc.origin?.x ?? 0}, ${doc.origin?.y ?? 0}`;
+    const facts = [
+      ...(doc.name ? [{ key: 'name', value: doc.name }] : []),
+      { key: 'width', value: meters(size.width) },
+      { key: 'length', value: meters(size.length) },
+      { key: 'margin', value: meters(size.margin) },
+      { key: 'origin', value: origin }
+    ];
+    return { kind: 'Page', facts };
   });
   const fileChoices = $derived(parsedDoc ? documentChoices(parsedDoc, shownLibrary, elementId) : []);
   const fileSelected = $derived(callDefaults(parsedDoc));
@@ -464,10 +483,18 @@
     revealItem(ref, focus);
   }
 
-  function knotItem(ref: string, role: KnotRole, index: number, x: number, y: number) {
+  function knotItem(ref: string, role: KnotRole, index: number, x: number, y: number, bind?: { link?: string; at?: string; owner?: string } | null) {
     const editor = yamlEditor;
     if (!editor) return;
-    writeItem(ref, moveKnot(editor.getValue(), ref, role, index, x, y));
+    let current = editor.getValue();
+    let link = bind?.link || '';
+    if (bind && !link && bind.owner) {
+      const made = ensureId(current, bind.owner);
+      current = made.source;
+      link = made.id;
+    }
+    const tied = bind && link ? { link, at: bind.at || 'c' } : bind === undefined ? undefined : null;
+    writeItem(ref, moveKnot(current, ref, role, index, x, y, tied));
   }
 
   function viaItem(ref: string, action: 'add' | 'remove', index: number, x = 0, y = 0) {
@@ -515,7 +542,7 @@
     if (!tile || !entry) return;
     picker = null;
     if (behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && entry.id === currentPitch) return;
-    assist(() => insertElement(source, entry, shownLibrary, look, tile.args));
+    assist(() => insertElement(source, entry, shownLibrary, look, tile.args, boardPhase));
   }
 
   function openParam(key: string, ref = picked) {
@@ -532,6 +559,11 @@
     if (!kind) return;
     const current = yamlEditor?.getValue() || source;
     commitYaml(writeStyle(current, ref, styleWrites(kind, next)));
+  }
+
+  function applyArrow(ref: string, next: ArrowStyle) {
+    const current = yamlEditor?.getValue() || source;
+    commitYaml(writeArrowStyle(current, ref, arrowWrites(next)));
   }
 
   function storeNamed(next: ShapeStyle[]): Promise<boolean> {
@@ -552,10 +584,13 @@
 
   function drawShape(kind: string) {
     try {
-      const next = insertShape(source, kind, shownLibrary, look);
+      const next = kind === 'line' || kind === 'path'
+        ? insertLine(source, shownLibrary, look, kind === 'path' ? 'smooth' : 'line')
+        : insertShape(source, kind, shownLibrary, look);
       const doc = parse(next) as { items?: unknown[] };
       const index = Math.max(0, (doc.items?.length || 1) - 1);
-      const ref = `items/${index}/${kind}`;
+      const placed = kind === 'line' || kind === 'path' ? 'arrow.line' : kind;
+      const ref = `items/${index}/${placed}`;
       fault = '';
       writeYaml(next);
       picked = ref;
@@ -700,13 +735,15 @@
 {#snippet propertyBar()}
   {#if propertyTools}
     <ObjectBar tools={propertyTools} editable={canModify} onedit={() => { if (picked) openEdit(picked); }} onopen={(key) => openParam(key)} />
+  {:else}
+    <ObjectBar page={pageView} />
   {/if}
 {/snippet}
 <div class="flex h-full min-h-0 flex-col" bind:this={root}>
 {#if fault}<p class="fault">{fault}</p>{/if}
 {#snippet board()}
   {#if loaded}
-    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:fitHome bind:fitZoom bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onstyles={bare ? undefined : () => fileStylesOpen = true} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onparam={paramItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} />
+    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:fitHome bind:fitZoom bind:objectTools bind:phaseIndex={boardPhase} {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onstyles={bare ? undefined : () => fileStylesOpen = true} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onparam={paramItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} />
   {:else}
     <div class="flex h-full items-center justify-center text-body"><LoadingIcon /></div>
   {/if}
@@ -744,7 +781,7 @@
   </div>
   {/snippet}
   {#snippet right()}
-  <DrawingStage class="schema-stage" context={propertyTools ? propertyBar : undefined}>
+  <DrawingStage class="schema-stage" context={propertyBar}>
     {#snippet top()}
       {#if loaded}
         {#if $settings.toolbar.length}
@@ -796,8 +833,11 @@
 <ShapeStyleDialog
   bind:open={styleOpen}
   style={objectTools?.style}
+  arrow={objectTools?.arrowStyle}
+  shape={styleShape}
   styles={$settings.styles}
   onok={(next) => { if (styleRef) applyStyle(styleRef, next); }}
+  onarrow={(next) => { if (styleRef) applyArrow(styleRef, next); }}
   onstore={storeNamed}
 />
 
