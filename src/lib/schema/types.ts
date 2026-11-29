@@ -96,6 +96,10 @@ export interface SchemaDoc {
   box?: 'full' | 'content';
   /** Le document reprend l’origine du terrain qu’il cite. */
   'inherit-origin'?: boolean;
+  /** Rotation de la page, en degrés, dans le sens horaire à l’écran. */
+  pivot?: number;
+  /** Inclinaison de la page, en degrés, de 0 à 60. */
+  perspective?: number;
   /** Peint le rectangle. Une zone qui en contient d’autres ne se peint que posée sur un schéma. */
   wash?: boolean;
   /** Jeton, ballon tenu, ou flèche d’action. Une flèche de dessin n’a pas d’acteur. */

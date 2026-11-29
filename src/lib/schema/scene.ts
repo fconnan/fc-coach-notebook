@@ -567,6 +567,50 @@ export function frameSize(doc: SchemaDoc, library: Map<string, LibraryEntry>): {
   return { width, length, margin, boundary };
 }
 
+/** Terrain cadre : son rectangle dans le repère du document, coin sud-ouest. */
+export function recenterFrame(
+  doc: SchemaDoc,
+  library: Map<string, LibraryEntry>
+): { x: number; y: number; width: number; length: number } | null {
+  if (!frameCall(doc, library)) return null;
+  const size = sizeOf(doc, library, 0);
+  if (!size) return null;
+  const origin = pitchOrigin(doc, library);
+  return { x: -origin.x, y: -origin.y, width: size.width, length: size.length };
+}
+
+/** Terrains posés (avec x ou y). Le rectangle part de leur coin sud-ouest. */
+export function seatedPitchBoxes(
+  doc: SchemaDoc,
+  library: Map<string, LibraryEntry>
+): { x: number; y: number; width: number; length: number }[] {
+  const found: { x: number; y: number; width: number; length: number }[] = [];
+  const walk = (items: ItemSpec[] | undefined, dx: number, dy: number) => {
+    for (const item of items || []) {
+      const call = callOf(item);
+      if (!call) continue;
+      if (call.type === 'group' && Array.isArray(call.args.items)) {
+        const placed = call.args.x !== undefined || call.args.y !== undefined;
+        walk(call.args.items as ItemSpec[], placed ? dx + num(call.args.x) : dx, placed ? dy + num(call.args.y) : dy);
+        continue;
+      }
+      if (genreOf(call.type) !== 'pitch' || (call.args.x === undefined && call.args.y === undefined)) continue;
+      const child = resolveElement(library, call.type)?.doc;
+      const size = child ? sizeOf(child, library, 0) : null;
+      if (!child || !size) continue;
+      const spot = turnSpot(declaredOrigin(child, library) ?? { x: 0, y: 0 }, turnOf(call.args), size.width, size.length);
+      found.push({
+        x: dx + num(call.args.x) - spot.x,
+        y: dy + num(call.args.y) - spot.y,
+        width: size.width,
+        length: size.length
+      });
+    }
+  };
+  walk(doc.items, 0, 0);
+  return found;
+}
+
 function partPath(path: string): { id: string; key: string } | null {
   const cut = path.lastIndexOf('.');
   if (cut <= 0) return null;
@@ -2860,9 +2904,12 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
   const ballRing = picks && scene.ball?.ref && !scene.ball.fixed
     ? ring(scene.ball, 'player', Math.max(chrome.ballRing * u, Math.max(ballRadiusShown, ballRadiusYShown) + chrome.ballPad * u), u)
     : '';
-  const meta = `${picks ? ` data-left="${frame.left}" data-top="${frame.top}"` : ''} data-length="${scene.length}"`;
+  const meta = ` data-left="${frame.left}" data-top="${frame.top}" data-length="${scene.length}"`;
   const bare = ground ? '' : ' class="fc-bare"';
-  const groundRect = ground ? `<rect class="fc-ground" width="${width}" height="${height}"/>` : '';
+  const spread = Math.max(width, height, 1) * 40;
+  const groundRect = ground
+    ? `<rect class="fc-ground" x="${-spread}" y="${-spread}" width="${width + spread * 2}" height="${height + spread * 2}"/>`
+    : '';
   let body: string;
   if (scene.layers) {
     const frags: PaintLayer[] = [...scene.layers];

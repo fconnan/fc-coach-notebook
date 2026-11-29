@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { fileFrame, fitCamera, fitExtent, formatMeter, limitPan, schemaFrame, showsSolid, svgPoint, viewOf, wheelPixels, worldPoint } from './board';
+import { coverScale, fileFrame, fitCamera, fitExtent, fitView, formatMeter, limitPan, panByScreen, perspectiveDepth, planeOnLens, projectView, schemaFrame, showsSolid, svgPoint, unprojectView, viewOf, wheelPixels, worldOnPlane, worldPoint, zoomAbout } from './board';
 
 const schema = schemaFrame({
   hasAttribute: () => true,
@@ -57,5 +57,53 @@ assert.equal(showsSolid({ worldX: 6.2, worldY: 5.2, ppm: 10 }, 100, 80, disk, 0)
 assert.equal(formatMeter(-0), '0');
 assert.deepEqual(wheelPixels({ deltaX: 0, deltaY: 40, deltaMode: 0, shiftKey: true }, 100, 80), { x: 40, y: 0 });
 assert.deepEqual(wheelPixels({ deltaX: 0, deltaY: 40, deltaMode: 0, shiftKey: false }, 100, 80), { x: 0, y: 40 });
+
+const pose = { turn: 90, tilt: 0, depth: perspectiveDepth(200, 100) };
+const projected = projectView(40, 70, 200, 100, pose);
+const back = unprojectView(projected.x, projected.y, 200, 100, pose);
+assert.ok(Math.abs(back.x - 40) < 1e-6);
+assert.ok(Math.abs(back.y - 70) < 1e-6);
+const tilted = { turn: 90, tilt: 40, depth: perspectiveDepth(200, 100) };
+const tiltedBack = unprojectView(projectView(40, 70, 200, 100, tilted).x, projectView(40, 70, 200, 100, tilted).y, 200, 100, tilted);
+assert.ok(Math.abs(tiltedBack.x - 40) < 1e-6);
+assert.ok(Math.abs(tiltedBack.y - 70) < 1e-6);
+
+const turned = fitView(schema, { minX: 0, minY: 0, maxX: 10, maxY: 4 }, 200, 100, pose, 0);
+assert.ok(turned);
+assert.ok(Math.abs(turned.worldX - 5) < 0.05);
+assert.ok(Math.abs(turned.worldY - 2) < 0.05);
+assert.ok(Math.abs(turned.ppm - 10) < 0.15);
+
+const panned = panByScreen({ worldX: 0, worldY: 0, ppm: 10 }, schema, 200, 100, 20, 0, { turn: 0, tilt: 0, depth: 1 });
+assert.ok(Math.abs(panned.worldX - 2) < 1e-9);
+assert.ok(Math.abs(panned.worldY - 0) < 1e-9);
+const zoomed = zoomAbout({ worldX: 0, worldY: 0, ppm: 10 }, schema, 200, 100, 150, 40, { x: 4, y: 6 }, 20, { turn: 0, tilt: 0, depth: 1 });
+assert.ok(Math.abs(zoomed.worldX - 1.5) < 1e-9);
+assert.ok(Math.abs(zoomed.worldY - 5.5) < 1e-9);
+
+const wide = { turn: 90, tilt: 60, depth: perspectiveDepth(844, 454) };
+const grown = coverScale(844, 454, wide);
+assert.equal(coverScale(844, 454, { turn: 90, tilt: 0, depth: wide.depth }), 1);
+assert.ok(grown > 1);
+for (const [x, y] of [[0, 0], [844, 0], [0, 454], [844, 454], [422, 0], [422, 454]]) {
+  const spot = unprojectView(x, y, 844, 454, wide);
+  const left = (1 - grown) * 844 / 2;
+  const top = (1 - grown) * 454 / 2;
+  assert.ok(spot.x >= left - 0.01 && spot.x <= left + grown * 844 + 0.01);
+  assert.ok(spot.y >= top - 0.01 && spot.y <= top + grown * 454 + 0.01);
+}
+const plain = viewOf(schema, camera, 200, 100);
+const over = viewOf(schema, camera, 200 * grown, 100 * grown);
+const here = worldInLensSafe(plain, 100, 50);
+const there = worldOnPlane(schema, over, 200, 100, 100, 50, grown);
+assert.ok(Math.abs(here.x - there.x) < 1e-6);
+assert.ok(Math.abs(here.y - there.y) < 1e-6);
+const backOnLens = planeOnLens(schema, over, 200, 100, there.x, there.y, grown);
+assert.ok(Math.abs(backOnLens.x - 100) < 1e-6);
+assert.ok(Math.abs(backOnLens.y - 50) < 1e-6);
+
+function worldInLensSafe(box: { x: number; y: number; width: number; height: number }, x: number, y: number) {
+  return worldOnPlane(schema, box, 200, 100, x, y, 1);
+}
 
 console.log('board ok');

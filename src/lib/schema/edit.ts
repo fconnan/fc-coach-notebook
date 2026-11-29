@@ -186,6 +186,245 @@ export function relocate(
   return next;
 }
 
+function isRelative(map: YAMLMap): boolean {
+  const unit = map.get('unit', true);
+  return isScalar(unit) && String(unit.value ?? '') === 'relative';
+}
+
+function callOf(node: unknown): { key: string; args: YAMLMap } | null {
+  if (!isMap(node) || node.items.length !== 1 || !isScalar(node.items[0]?.key)) return null;
+  const key = String(node.items[0].key.value ?? '');
+  const value = node.items[0].value;
+  return { key, args: isMap(value) ? value : new YAMLMap() };
+}
+
+function spanOf(map: YAMLMap): { x: number; y: number; w: number; h: number } | null {
+  if (isRelative(map)) return null;
+  const x = readNum(map.get('x', true));
+  const y = readNum(map.get('y', true));
+  if (x == null || y == null) return null;
+  return {
+    x,
+    y,
+    w: readNum(map.get('width', true)) ?? readNum(map.get('w', true)) ?? 0,
+    h: readNum(map.get('height', true)) ?? readNum(map.get('h', true)) ?? 0
+  };
+}
+
+/** Positions d’un item, dans le repère où elles sont écrites. Les enfants d’un groupe placé restent locaux. */
+function collectSpots(node: unknown, spots: YAMLMap[]) {
+  const call = callOf(node);
+  if (!call) return;
+  if (call.key === 'group') {
+    if (call.args.has('x') || call.args.has('y')) {
+      if (!isRelative(call.args)) spots.push(call.args);
+      return;
+    }
+    const children = call.args.get('items', true);
+    if (isSeq(children)) children.items.forEach(child => collectSpots(child, spots));
+    return;
+  }
+  if (isRelative(call.args)) return;
+  if (call.args.has('x') && call.args.has('y')) spots.push(call.args);
+  for (const key of ['p', 'pos', 'to']) {
+    const spot = call.args.get(key, true);
+    if (isMap(spot) && spot.has('x') && spot.has('y')) spots.push(spot);
+  }
+  const via = call.args.get('via', true);
+  if (isSeq(via)) {
+    for (const item of via.items) {
+      if (isMap(item) && item.has('x') && item.has('y')) spots.push(item);
+    }
+  }
+}
+
+function gatherSpots(doc: Document): YAMLMap[] {
+  const spots: YAMLMap[] = [];
+  if (!isMap(doc.contents)) return spots;
+  const items = doc.contents.get('items', true);
+  if (isSeq(items)) items.items.forEach(item => collectSpots(item, spots));
+  const phases = doc.contents.get('phases', true);
+  if (isSeq(phases)) {
+    for (const phase of phases.items) {
+      if (!isMap(phase)) continue;
+      const list = phase.get('items', true);
+      if (isSeq(list)) list.items.forEach(item => collectSpots(item, spots));
+    }
+  }
+  return spots;
+}
+
+interface DrawnBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** `x` et `y` visent le centre du dessin. `width` et `height` s’étendent des deux côtés. */
+function drawnBox(map: YAMLMap, ox: number, oy: number): DrawnBox | null {
+  if (map.has('link')) return null;
+  const spot = spanOf(map);
+  if (!spot) return null;
+  return { x: ox + spot.x - spot.w / 2, y: oy + spot.y - spot.h / 2, w: spot.w, h: spot.h };
+}
+
+function pushPoint(boxes: DrawnBox[], ox: number, oy: number, x: number | null, y: number | null) {
+  if (x == null || y == null) return;
+  boxes.push({ x: ox + x, y: oy + y, w: 0, h: 0 });
+}
+
+/** Emprise dessinée. Une liaison ne compte pas : le trait est sur la cible, pas sur le x, y gardé. */
+function coverNode(node: unknown, ox: number, oy: number, boxes: DrawnBox[]) {
+  const call = callOf(node);
+  if (!call || isRelative(call.args)) return;
+  if (call.key === 'group') {
+    const placed = call.args.has('x') || call.args.has('y');
+    const dx = placed ? ox + (readNum(call.args.get('x', true)) ?? 0) : ox;
+    const dy = placed ? oy + (readNum(call.args.get('y', true)) ?? 0) : oy;
+    const children = call.args.get('items', true);
+    if (isSeq(children)) children.items.forEach(child => coverNode(child, dx, dy, boxes));
+    return;
+  }
+  const own = drawnBox(call.args, ox, oy);
+  if (own) boxes.push(own);
+  for (const key of ['p', 'pos', 'to']) {
+    const spot = call.args.get(key, true);
+    if (!isMap(spot)) continue;
+    const box = drawnBox(spot, ox, oy);
+    if (box) boxes.push(box);
+  }
+  pushPoint(boxes, ox, oy, readNum(call.args.get('x1', true)), readNum(call.args.get('y1', true)));
+  pushPoint(boxes, ox, oy, readNum(call.args.get('x2', true)), readNum(call.args.get('y2', true)));
+  const via = call.args.get('via', true);
+  if (isSeq(via)) {
+    for (const item of via.items) {
+      if (!isMap(item)) continue;
+      const box = drawnBox(item, ox, oy);
+      if (box) boxes.push(box);
+    }
+  }
+}
+
+function unionCenter(boxes: DrawnBox[]): { x: number; y: number } | null {
+  if (!boxes.length) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const box of boxes) {
+    minX = Math.min(minX, box.x);
+    minY = Math.min(minY, box.y);
+    maxX = Math.max(maxX, box.x + box.w);
+    maxY = Math.max(maxY, box.y + box.h);
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+}
+
+function contentCenter(doc: Document): { x: number; y: number } | null {
+  const boxes: DrawnBox[] = [];
+  if (!isMap(doc.contents)) return null;
+  const items = doc.contents.get('items', true);
+  if (isSeq(items)) items.items.forEach(item => coverNode(item, 0, 0, boxes));
+  const phases = doc.contents.get('phases', true);
+  if (isSeq(phases)) {
+    for (const phase of phases.items) {
+      if (!isMap(phase)) continue;
+      const list = phase.get('items', true);
+      if (isSeq(list)) list.items.forEach(item => coverNode(item, 0, 0, boxes));
+    }
+  }
+  if (boxes.length) return unionCenter(boxes);
+  const kept = gatherSpots(doc).flatMap(spot => {
+    const raw = spanOf(spot);
+    return raw ? [{ x: raw.x - raw.w / 2, y: raw.y - raw.h / 2, w: raw.w, h: raw.h }] : [];
+  });
+  return unionCenter(kept);
+}
+
+/** Écrit `origin` dans les réglages, pour que le terrain cadre suive le décalage. */
+function writeOrigin(source: string, x: number, y: number): string {
+  const doc = parseDocument(source);
+  if (doc.errors.length || !isMap(doc.contents)) return source;
+  const text = `{ x: ${round(x)}, y: ${round(y)} }`;
+  const settings = doc.contents.get('settings', true);
+  if (isSeq(settings)) {
+    const entry = settings.items.find(item => isMap(item) && item.has('origin'));
+    const value = isMap(entry) ? entry.get('origin', true) : null;
+    if (isMap(value)) {
+      const found = pairSet(value, x, y);
+      if (found) return splice(source, found);
+    }
+    const last = settings.items[settings.items.length - 1];
+    const span = last ? nodeSpan(last) : null;
+    if (span) return source.slice(0, span[1]) + `  - origin: ${text}\n` + source.slice(span[1]);
+  }
+  const cut = source.indexOf('\n');
+  const head = cut < 0 ? source : source.slice(0, cut + 1);
+  const rest = cut < 0 ? '' : source.slice(cut + 1);
+  return `${head}settings:\n  - origin: ${text}\n${rest}`;
+}
+
+/** Écrit `pivot` ou `perspective` dans les réglages. `null` retire la clé. */
+export function writeSetting(source: string, key: 'pivot' | 'perspective', value: number | null): string {
+  const doc = parseDocument(source);
+  if (doc.errors.length || !isMap(doc.contents)) return source;
+  const settings = doc.contents.get('settings', true);
+  if (isSeq(settings)) {
+    const entry = settings.items.find(item => isMap(item) && item.has(key));
+    if (isMap(entry)) {
+      if (value == null) {
+        const span = nodeSpan(entry);
+        if (!span) return source;
+        return source.slice(0, withDash(source, span[0])) + source.slice(span[1]);
+      }
+      const range = scalarRange(entry.get(key, true));
+      if (!range) return source;
+      return splice(source, [{ start: range[0], end: range[1], text: String(value) }]);
+    }
+    if (value == null) return source;
+    const last = settings.items[settings.items.length - 1];
+    const span = last ? nodeSpan(last) : nodeSpan(settings);
+    if (span) return source.slice(0, span[1]) + `  - ${key}: ${value}\n` + source.slice(span[1]);
+  }
+  if (value == null) return source;
+  const cut = source.indexOf('\n');
+  const head = cut < 0 ? source : source.slice(0, cut + 1);
+  const rest = cut < 0 ? '' : source.slice(cut + 1);
+  return `${head}settings:\n  - ${key}: ${value}\n${rest}`;
+}
+
+/**
+ * Amène un centre en 0, 0.
+ * Sans `aim`, c’est le centre du rectangle dessiné. Une liaison suit sa cible.
+ * Avec `frameOrigin`, l’origine du document est réécrite pour que le terrain cadre suive.
+ */
+export function recenter(
+  source: string,
+  aim?: { x: number; y: number } | null,
+  frameOrigin?: { x: number; y: number } | null
+): string {
+  const doc = parseDocument(source);
+  if (doc.errors.length || !isMap(doc.contents)) return source;
+  const spots = gatherSpots(doc);
+  const center = aim ?? contentCenter(doc);
+  if (!center) return source;
+  const dx = -center.x;
+  const dy = -center.y;
+  if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return source;
+  const edits: Edit[] = [];
+  for (const spot of spots) {
+    const box = spanOf(spot);
+    if (!box) continue;
+    const found = pairSet(spot, box.x + dx, box.y + dy);
+    if (found) edits.push(...found);
+  }
+  let next = edits.length ? splice(source, edits) : source;
+  if (frameOrigin) next = writeOrigin(next, frameOrigin.x, frameOrigin.y);
+  return next;
+}
+
 export type KnotRole = 'start' | 'via' | 'end';
 
 function writePointNode(source: string, node: unknown, x: number, y: number): string | null {

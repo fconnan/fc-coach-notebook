@@ -1,8 +1,8 @@
 <script lang="ts">
   import { mount, unmount, untrack, type Snippet } from 'svelte';
   import ItemContextMenu from './ItemContextMenu.svelte';
-  import { schemaFrame, spanCamera, type Camera } from '$lib/editor/board';
-  import { insertAnchor, nearestPoint, nearestSegment, pathAnchors, pathHint, pathKind, removeAnchor, setPathKind, stampPath } from '$lib/editor/pathEdit';
+  import { coverScale, perspectiveDepth, schemaFrame, spanCamera, unprojectView, worldOnPlane, type Camera } from '$lib/editor/board';
+  import { insertAnchor, nearestSegment, pathAnchors, pathHint, pathKind, removeAnchor, setPathKind, stampPath } from '$lib/editor/pathEdit';
   import { SNAP_PX, boxPoints, snapShift, type SnapGuide, type SnapPoint } from '$lib/editor/snap';
   import { bindShapeControls, holdRotateCursor, pointerAngle, shapeAngle } from '$lib/editor/shapeHandles';
   import { fitShape, rotateShape, shapeCenter, translateShape, type FittedShape, type ShapeAttrs } from '$lib/editor/shapeModel';
@@ -19,7 +19,7 @@
   import { mapPath } from '$lib/schema/svgGeometry';
   import { chrome } from '$lib/schema/scene';
   import { chooseTarget } from '$lib/schema/order';
-  import { refreshUpright } from '$lib/schema/upright';
+  import { refreshUpright, uprightAngle } from '$lib/schema/upright';
   import { curvePath, generateTrajectory, type Point } from '$lib/trajectory';
   import { frameOfSize, stretchSvg } from '$lib/schema/stretch';
   import { readSchema } from '$lib/schema/layout';
@@ -36,6 +36,7 @@
     element = false,
     elementId = '',
     compact = false,
+    fitted = false,
     source = undefined as string | undefined,
     editable = false,
     selected = '',
@@ -56,6 +57,7 @@
     onshape = undefined as ((ref: string, attrs: Record<string, string>, tag?: string) => void) | undefined,
     onstyle = undefined as ((ref: string, style: ShapeStyle) => void) | undefined,
     onstyles = undefined as (() => void) | undefined,
+    onrecenter = undefined as (() => void) | undefined,
     library = [] as LibraryEntry[],
     onforget = undefined as ((ref: string | string[]) => void) | undefined,
     onclone = undefined as ((ref: string) => void) | undefined,
@@ -68,6 +70,9 @@
     objectTools = $bindable<ObjectTools | null>(null),
     fitHome = $bindable(true),
     fitZoom = $bindable<(() => void) | undefined>(undefined),
+    objectCenter = $bindable<(() => { x: number; y: number } | null) | undefined>(undefined),
+    pageTurn = $bindable(0),
+    pageTilt = $bindable(0),
     phaseIndex = $bindable(0)
   }: {
     at?: string;
@@ -75,6 +80,8 @@
     element?: boolean;
     elementId?: string;
     compact?: boolean;
+    /** Cadre le dessin comme sur la page, sans le rendre modifiable. */
+    fitted?: boolean;
     source?: string;
     editable?: boolean;
     selected?: string;
@@ -97,6 +104,8 @@
     onstyle?: (ref: string, style: ShapeStyle) => void;
     /** Clic droit sur le fond : styles écrits dans le schéma. */
     onstyles?: () => void;
+    /** Clic droit sur le fond : ramène le dessin à l’origine et zoome à 100 %. */
+    onrecenter?: () => void;
     library?: LibraryEntry[];
     onforget?: (ref: string | string[]) => void;
     onclone?: (ref: string) => void;
@@ -114,6 +123,12 @@
     objectTools?: ObjectTools | null;
     fitHome?: boolean;
     fitZoom?: () => void;
+    /** Centre du rectangle dessiné, en mètres. */
+    objectCenter?: () => { x: number; y: number } | null;
+    /** Rotation de la page, en degrés dans le sens horaire. */
+    pageTurn?: number;
+    /** Inclinaison de la page, en degrés. */
+    pageTilt?: number;
     /** Phase affichée. Une flèche d’action s’y insère. */
     phaseIndex?: number;
   } = $props();
@@ -346,17 +361,16 @@
 
   function worldAt(event: { clientX: number; clientY: number }): { x: number; y: number } | null {
     const svgNode = sheetEl?.querySelector('svg');
-    if (!(svgNode instanceof SVGSVGElement)) return null;
-    const point = svgNode.createSVGPoint();
-    point.x = event.clientX;
-    point.y = event.clientY;
-    const matrix = svgNode.getScreenCTM();
-    if (!matrix) return null;
-    const local = point.matrixTransform(matrix.inverse());
-    const left = Number(svgNode.dataset.left || 0);
-    const top = Number(svgNode.dataset.top || 0);
-    const length = Number(svgNode.dataset.length || 0);
-    return { x: local.x - left, y: top + length - local.y };
+    const host = lensEl;
+    if (!(svgNode instanceof SVGSVGElement) || !host) return null;
+    const frame = schemaFrame(svgNode);
+    if (!frame) return null;
+    const rect = host.getBoundingClientRect();
+    const box = svgNode.viewBox.baseVal;
+    if (!(box.width > 0) || !(box.height > 0) || !(rect.width > 0) || !(rect.height > 0)) return null;
+    const pose = { turn: pageTurn, tilt: pageTilt, depth: perspectiveDepth(rect.width, rect.height) };
+    const pre = unprojectView(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height, pose);
+    return worldOnPlane(frame, { x: box.x, y: box.y, width: box.width, height: box.height }, rect.width, rect.height, pre.x, pre.y, coverScale(rect.width, rect.height, pose));
   }
 
   function samplePreset(root: SVGSVGElement, lensW: number, lensH: number): Camera | null {
@@ -716,7 +730,7 @@
     const draw = group.querySelector('[data-draw]');
     if (draw instanceof SVGElement) {
       draw.setAttribute('transform', `scale(${factor * ux} ${-factor * uy})`);
-      refreshUpright(group, Number(group.getAttribute('data-angle')) || 0);
+      refreshUpright(group, uprightAngle(Number(group.getAttribute('data-angle')) || 0, pageTurn));
     }
     const pad = chrome.pad * u;
     const frame = frameOfSize({ x: vx, y: vy, w: vw, h: vh }, w, h);
@@ -1600,7 +1614,7 @@
       fitted.node.setAttribute('transform', angle != null ? `translate(${cx} ${cy}) rotate(${angle})` : `translate(${cx} ${cy})`);
       const inner = fitted.node.querySelector(':scope > g');
       if (inner instanceof SVGElement) inner.setAttribute('transform', `scale(${fitted.ux * sx} ${fitted.uy * sy})`);
-      refreshUpright(fitted.node, Number(angle) || 0);
+      refreshUpright(fitted.node, uprightAngle(Number(angle) || 0, pageTurn));
     }
     const ring = sheetEl?.querySelector(`circle[data-pick="${CSS.escape(current.ref)}"]`);
     if (ring instanceof SVGElement) {
@@ -2052,19 +2066,23 @@
       const x2 = end?.x ?? Number(arrow.getAttribute('data-x2'));
       const y2 = end?.y ?? Number(arrow.getAttribute('data-y2'));
       if (![x1, y1, x2, y2].every(Number.isFinite)) continue;
-      track.setAttribute('d', `M ${x1} ${y1} L ${x2} ${y2}`);
       const ref = arrow.getAttribute('data-pick') || '';
       const knots = ref ? root.querySelector(`[data-knots="${CSS.escape(ref)}"]`) : null;
-      if (!(knots instanceof SVGGElement)) continue;
-      const moveKnot = (role: string, x: number, y: number) => {
-        const circle = [...knots.querySelectorAll('[data-knot]')].find(node => node.getAttribute('data-role') === role);
-        if (circle instanceof SVGCircleElement) {
-          circle.setAttribute('cx', String(x));
-          circle.setAttribute('cy', String(y));
-        }
-      };
-      if (start) moveKnot('start', x1, y1);
-      if (end) moveKnot('end', x2, y2);
+      if (knots instanceof SVGGElement) {
+        const moveKnot = (role: string, x: number, y: number) => {
+          const circle = [...knots.querySelectorAll('[data-knot]')].find(node => node.getAttribute('data-role') === role);
+          if (circle instanceof SVGCircleElement) {
+            circle.setAttribute('cx', String(x));
+            circle.setAttribute('cy', String(y));
+          }
+        };
+        if (start) moveKnot('start', x1, y1);
+        if (end) moveKnot('end', x2, y2);
+      }
+      const near = (value: number, name: string) => Math.abs(value - Number(arrow.getAttribute(name))) < 0.02;
+      const shifted = Boolean(start && (!near(x1, 'data-x1') || !near(y1, 'data-y1')))
+        || Boolean(end && (!near(x2, 'data-x2') || !near(y2, 'data-y2')));
+      if (shifted && ref) paintArrowLive(ref);
     }
   }
 
@@ -2354,7 +2372,7 @@
     const angle = aim(current.ax, current.ay, x, y);
     group.setAttribute('data-angle', String(angle));
     group.setAttribute('transform', `translate(${current.ax} ${current.ay}) rotate(${angle})`);
-    refreshUpright(group, angle);
+    refreshUpright(group, uprightAngle(angle, pageTurn));
   }
 
   function resize(ref: string, world: { x: number; y: number }, current = drag) {
@@ -2772,6 +2790,8 @@
     remove: number | null;
     arrowAdd: boolean;
     arrowRemove: boolean;
+    /** Curseur au moment du clic, dans le repère des bouts de la flèche. */
+    arrowAt: { x: number; y: number } | null;
     background: boolean;
   };
 
@@ -2784,16 +2804,36 @@
     return { x: round3(local.x), y: round3(local.y) };
   }
 
+  /** Point réellement sous le clic : bout de flèche, sommet de chemin, ou poignée. */
+  function pointAtMenu(event: { clientX: number; clientY: number }, ref: string): { kind: 'arrow'; role: string; index: number } | { kind: 'path'; index: number } | { kind: 'handle' } | null {
+    const root = sheetEl;
+    if (!root) return null;
+    for (const el of document.elementsFromPoint(event.clientX, event.clientY)) {
+      if (!(el instanceof Element) || !root.contains(el)) continue;
+      const knot = el.closest('[data-knot]');
+      if (knot instanceof Element && knot.getAttribute('data-knot') === '1') {
+        const host = knot.closest('[data-knots]')?.getAttribute('data-knots') || '';
+        if (host !== ref) continue;
+        return { kind: 'arrow', role: knot.getAttribute('data-role') || '', index: Number(knot.getAttribute('data-index') || 0) };
+      }
+      const dot = el.closest('#svg-edit [data-shape-ui]');
+      if (dot instanceof SVGCircleElement && !dot.hasAttribute('data-shape-rotate')) {
+        const index = Number(dot.getAttribute('data-path-anchor'));
+        return Number.isInteger(index) ? { kind: 'path', index } : { kind: 'handle' };
+      }
+    }
+    return null;
+  }
+
   function openItemMenu(event: MouseEvent) {
     if (!editable) return;
-    const target = event.target instanceof Element ? event.target : null;
     const hits = objectHits(event);
     let ref = chooseTarget(hits.map(hit => ({ ref: hit.ref, z: hit.z })), selected || '');
     if (event.detail < 2) ref = outerGroup(ref);
     event.preventDefault();
     if (!ref) {
-      itemMenu = onstyles
-        ? { x: event.clientX, y: event.clientY, ref: '', add: null, remove: null, arrowAdd: false, arrowRemove: false, background: true }
+      itemMenu = onstyles || onrecenter
+        ? { x: event.clientX, y: event.clientY, ref: '', add: null, remove: null, arrowAdd: false, arrowRemove: false, arrowAt: null, background: true }
         : null;
       return;
     }
@@ -2805,30 +2845,38 @@
     let remove: number | null = null;
     let arrowAdd = false;
     let arrowRemove = false;
+    let arrowAt: { x: number; y: number } | null = null;
+    const under = pointAtMenu(event, ref);
     if (node instanceof SVGGraphicsElement && shape?.tag === 'path') {
       const local = pathLocal(node, event);
       const anchors = pathAnchors(shape.attrs.d || '');
-      if (local && anchors.length >= 2) add = local;
-      if (anchors.length > 2 && local) {
-        const handle = target?.closest('[data-path-anchor]');
-        const index = handle ? Number(handle.getAttribute('data-path-anchor')) : nearestPoint(anchors, local);
-        if (Number.isInteger(index) && index >= 0 && index < anchors.length) remove = index;
-      }
+      if (under?.kind === 'path' && anchors.length > 2 && under.index >= 0 && under.index < anchors.length) remove = under.index;
+      else if (under?.kind !== 'handle' && local && anchors.length >= 2) add = local;
     } else if (sheetEl?.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(ref)}"]`)) {
       const host = knotGroup(ref);
       const points = host ? knotPoints(host) : [];
-      arrowAdd = points.length >= 2;
-      arrowRemove = !!host && host.querySelectorAll('[data-role="via"]').length > 0;
+      if (under?.kind === 'arrow' && under.role === 'via') {
+        arrowRemove = true;
+        remove = under.index;
+      } else if (!under && points.length >= 2) {
+        arrowAt = worldAt(event);
+        arrowAdd = !!arrowAt;
+      }
     }
-    itemMenu = { x: event.clientX, y: event.clientY, ref, add, remove, arrowAdd, arrowRemove, background: false };
+    itemMenu = { x: event.clientX, y: event.clientY, ref, add, remove, arrowAdd, arrowRemove, arrowAt, background: false };
   }
 
   function addMenuNode() {
     const menu = itemMenu;
     itemMenu = null;
     if (!menu) return;
-    if (menu.arrowAdd) {
-      objectTools?.addPoint();
+    if (menu.arrowAdd && menu.arrowAt) {
+      const host = knotGroup(menu.ref);
+      const knots = host ? knotPoints(host) : [];
+      if (host && knots.length >= 2) {
+        const stored = storedAt(menu.ref, menu.arrowAt);
+        onvia?.(menu.ref, 'add', segmentNear(knots, menu.arrowAt), round3(stored.x), round3(stored.y));
+      }
       return;
     }
     if (!menu.add) return;
@@ -2844,8 +2892,8 @@
     const menu = itemMenu;
     itemMenu = null;
     if (!menu) return;
-    if (menu.arrowRemove && menu.remove == null) {
-      objectTools?.removePoint();
+    if (menu.arrowRemove) {
+      if (menu.remove != null) onvia?.(menu.ref, 'remove', menu.remove);
       return;
     }
     if (menu.remove == null) return;
@@ -2903,6 +2951,10 @@
         onstyles: () => {
           itemMenu = null;
           onstyles?.();
+        },
+        onrecenter: () => {
+          itemMenu = null;
+          onrecenter?.();
         },
         lockLabel: menu.background || !menu.ref ? '' : selectionLocked(menu.ref) ? 'Débloquer la sélection' : 'Bloquer la sélection',
         onlock: () => {
@@ -3077,6 +3129,16 @@
     hold = null;
     surface.settle();
     if (pending && performance.now() - pending.at < 800) surface.nudge(pending);
+  });
+
+  $effect(() => {
+    const page = pageTurn;
+    const root = sheetEl?.querySelector('svg');
+    svg;
+    if (!root) return;
+    for (const node of root.querySelectorAll('[data-angle]')) {
+      refreshUpright(node, uprightAngle(Number(node.getAttribute('data-angle')) || 0, page));
+    }
   });
 
   $effect(() => {
@@ -3262,7 +3324,10 @@
         bind:lens={lensEl}
         bind:home={fitHome}
         bind:fitZoom
-        ruled={editable}
+        bind:objectCenter
+        bind:turn={pageTurn}
+        bind:tilt={pageTilt}
+        ruled={editable || fitted}
         {compact}
         editing={editable}
         {grabbing}

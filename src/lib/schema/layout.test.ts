@@ -22,6 +22,9 @@ items:
 `);
 assert.equal(flat.fixed, true);
 assert.equal(readSchema('version: fccn-schema:1\nsettings:\n  - unique: true\n').unique, true);
+const posed = readSchema('version: fccn-schema:1\nsettings:\n  - pivot: 90\n  - perspective: 40\n');
+assert.equal(posed.pivot, 90);
+assert.equal(posed.perspective, 40);
 assert.equal(readSchema('version: fccn-schema:1\nsettings:\n  - frame: true\n  - fill: parent\n  - insert: field\n').frame, true);
 const bareZone = behaviorOf({ type: 'zone', id: 'zone.box' }, new Map());
 assert.equal(bareZone.fill, false);

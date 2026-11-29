@@ -36,14 +36,16 @@
     page = null,
     editable = false,
     onopen,
-    onedit
+    onedit,
+    onvue
   }: {
     tools?: ObjectTools | null;
     /** Propriétés du document, quand aucun objet n’est sélectionné. */
-    page?: { kind: string; facts: { key: string; value: string }[] } | null;
+    page?: { kind: string } | null;
     editable?: boolean;
     onopen?: (key: string) => void;
     onedit?: () => void;
+    onvue?: () => void;
   } = $props();
 
   function label(section: ObjectSection): string {
@@ -61,9 +63,7 @@
 <div class="object">
   {#if page && !tools}
     <span class="kind">{page.kind}</span>
-    {#each page.facts as fact (fact.key)}
-      <span class="fact">{fact.key}: {fact.value}</span>
-    {/each}
+    <button type="button" title="Pivot et perspective de la page" onclick={() => onvue?.()}>Vue</button>
   {:else if tools}
   {#if tools.kind}<span class="kind">{tools.kind}</span>{/if}
   {#if editable}
@@ -124,16 +124,5 @@
     align-items: center;
     gap: 0.3rem;
     padding: 0 0.35rem;
-  }
-  .fact {
-    flex-shrink: 0;
-    min-height: 1.35rem;
-    border: 1px solid var(--color-default-medium);
-    border-radius: 0.3rem;
-    background: var(--bg-subtle);
-    color: var(--color-heading);
-    padding: 0.15rem 0.45rem;
-    font-size: 0.75rem;
-    line-height: 1.2;
   }
 </style>

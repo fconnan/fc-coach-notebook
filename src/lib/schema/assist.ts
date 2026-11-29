@@ -243,37 +243,6 @@ function givenArgs(args?: Record<string, string | number>): Record<string, strin
   return out;
 }
 
-function isAction(actor: string | undefined): boolean {
-  return actor === 'player_run' || actor === 'player_move' || actor === 'ball_move';
-}
-
-/** Flèche d’action : elle entre dans la phase affichée, ou dans une première phase. */
-function insertPhaseArrow(
-  source: string,
-  entry: LibraryEntry,
-  library: LibraryEntry[],
-  view: { x: number; y: number; span?: number } | null | undefined,
-  args: Record<string, string | number> | undefined,
-  phaseIndex: number
-): string {
-  const at = dropAt(source, library, view);
-  const body = { p: { x: at.x, y: at.y }, to: { x: at.x + 3, y: at.y }, ...givenArgs(args) };
-  return rewrite(source, doc => {
-    if (!isSeq(doc.get('phases'))) doc.set('phases', doc.createNode([]));
-    const phases = doc.get('phases', true);
-    if (!isSeq(phases)) return;
-    const index = Math.max(0, phaseIndex);
-    while (phases.items.length <= index) {
-      phases.add(doc.createNode({ name: `Phase ${phases.items.length + 1}`, duration: 4, items: [] }));
-    }
-    const phase = phases.items[index];
-    if (!isMap(phase)) return;
-    if (!isSeq(phase.get('items'))) phase.set('items', doc.createNode([]));
-    const items = phase.get('items', true);
-    if (isSeq(items)) items.add(doc.createNode({ [entry.id]: body }));
-  });
-}
-
 /** Ligne ou chemin : une flèche de dessin `arrow.line`. */
 export function insertLine(
   source: string,
@@ -303,11 +272,9 @@ export function insertElement(
   entry: LibraryEntry,
   library: LibraryEntry[],
   view?: { x: number; y: number; span?: number } | null,
-  args?: Record<string, string | number>,
-  phase = 0
+  args?: Record<string, string | number>
 ): string {
   const behavior = behaviorOf(entry.doc, libraryMap([entry, ...library]));
-  if (isAction(behavior.actor)) return insertPhaseArrow(source, entry, library, view, args, phase);
   if (genreOf(entry.id) === 'zone') {
     const at = dropAt(source, library, view);
     const body = { ...zoneBody(at.x, at.y, view?.span || 0), ...givenArgs(args) };

@@ -1,19 +1,26 @@
 <script lang="ts">
   import { tick, untrack, type Snippet } from 'svelte';
   import {
+    coverScale,
     fitCamera,
-    fitExtent,
+    fitView,
     formatMeter,
-    lensPoint,
     limitPan,
+    panByScreen,
+    perspectiveDepth,
+    planeOnLens,
+    projectView,
     rulerStep,
+    unprojectView,
     viewOf,
     wheelPixels,
-    worldInLens,
+    worldOnPlane,
     worldPoint,
+    zoomAbout,
     type Camera,
     type Frame,
-    type Solid
+    type Solid,
+    type ViewPose
   } from '$lib/editor/board';
 
   type Pin = { lx: number; ly: number; worldX: number; worldY: number };
@@ -39,6 +46,9 @@
     lens = $bindable<HTMLDivElement | null>(null),
     home = $bindable(true),
     fitZoom = $bindable<(() => void) | undefined>(undefined),
+    objectCenter = $bindable<(() => { x: number; y: number } | null) | undefined>(undefined),
+    turn = $bindable(0),
+    tilt = $bindable(0),
     children,
     overlay
   }: {
@@ -64,6 +74,12 @@
     home?: boolean;
     /** Zoom pour voir tous les objets. La barre d’outils l’appelle. */
     fitZoom?: () => void;
+    /** Centre du rectangle dessiné, en mètres. */
+    objectCenter?: () => { x: number; y: number } | null;
+    /** Rotation de la page, en quarts de tour dans le sens horaire. */
+    turn?: number;
+    /** Inclinaison de la page, de 0 à 60 degrés. */
+    tilt?: number;
     children?: Snippet;
     overlay?: Snippet;
   } = $props();
@@ -71,6 +87,7 @@
   let rulerXEl = $state<HTMLCanvasElement | null>(null);
   let rulerYEl = $state<HTMLCanvasElement | null>(null);
   let zoom = $state(1);
+  let cover = $state(1);
   let fitted = $state<{ w: number; h: number } | null>(null);
   let camera: Camera | null = null;
   let basePpm: number | null = null;
@@ -82,6 +99,26 @@
   function rootOf(): SVGSVGElement | null {
     const root = sheet?.querySelector('svg');
     return root instanceof SVGSVGElement ? root : null;
+  }
+
+  function poseOf(): ViewPose {
+    const host = lens;
+    return { turn, tilt, depth: perspectiveDepth(host?.clientWidth ?? 1, host?.clientHeight ?? 1) };
+  }
+
+  function paintPose(root: SVGSVGElement | null) {
+    if (!root) return;
+    const pose = poseOf();
+    root.style.transformBox = 'border-box';
+    root.style.transformOrigin = 'center center';
+    if (!pose.turn && !pose.tilt) {
+      root.style.transform = '';
+      return;
+    }
+    const parts: string[] = [];
+    if (pose.tilt) parts.push(`perspective(${pose.depth}px)`, `rotateX(${pose.tilt}deg)`);
+    if (pose.turn) parts.push(`rotate(${pose.turn}deg)`);
+    root.style.transform = parts.join(' ');
   }
 
   function liveBox(root: SVGSVGElement) {
@@ -110,7 +147,9 @@
     const width = host.clientWidth;
     const height = host.clientHeight;
     if (!(width > 20) || !(height > 20)) return;
-    const box = viewOf(frame, cam, width, height);
+    const scale = coverScale(width, height, poseOf());
+    cover = scale;
+    const box = viewOf(frame, cam, width * scale, height * scale);
     root.setAttribute('preserveAspectRatio', 'none');
     root.setAttribute('viewBox', `${box.x} ${box.y} ${box.width} ${box.height}`);
     publishLook();
@@ -133,12 +172,16 @@
     const frame = root ? frameOf(root) : null;
     if (!host || !root || !cam || !frame) return;
     const box = liveBox(root);
-    const at = lensPoint(frame, box, host.clientWidth, host.clientHeight, mark.worldX, mark.worldY);
+    const pose = poseOf();
+    const scale = coverScale(host.clientWidth, host.clientHeight, pose);
+    const pre = planeOnLens(frame, box, host.clientWidth, host.clientHeight, mark.worldX, mark.worldY, scale);
+    const at = projectView(pre.x, pre.y, host.clientWidth, host.clientHeight, poseOf());
     const dx = at.x - mark.lx;
     const dy = at.y - mark.ly;
     if (Math.hypot(dx, dy) < 0.5) return;
-    cam.worldX += dx / cam.ppm;
-    cam.worldY -= dy / cam.ppm;
+    const shifted = panByScreen(cam, frame, host.clientWidth, host.clientHeight, dx, dy, poseOf());
+    cam.worldX = shifted.worldX;
+    cam.worldY = shifted.worldY;
     applyCamera(root, host, frame);
     paintRulers();
     rememberHome();
@@ -178,6 +221,7 @@
     if (!camera && root.querySelector('[data-fixed]')) fitObjects();
     if (!camera) adoptCamera(root, host, frame);
     if (!camera) return;
+    paintPose(root);
     applyCamera(root, host, frame);
     paintRulers();
     rememberHome();
@@ -213,13 +257,16 @@
     const ctxY = rulerContext(vertical, bandY, height);
     if (!ctxX || !ctxY || !(width > 0) || !(height > 0)) return;
     const box = liveBox(root);
+    const pose = poseOf();
+    const scale = coverScale(width, height, pose);
     const { step, minor } = rulerStep(camera.ppm);
     const majors = Math.round(step / minor);
     const major = (index: number) => ((index % majors) + majors) % majors === 0;
-    const left = worldInLens(frame, box, width, height, 0, 0);
-    const right = worldInLens(frame, box, width, height, width, 0);
-    const top = worldInLens(frame, box, width, height, 0, 0);
-    const bottom = worldInLens(frame, box, width, height, 0, height);
+    const placed = (x: number, y: number) => worldOnPlane(frame, box, width, height, x, y, scale);
+    const left = placed(0, 0);
+    const right = placed(width, 0);
+    const top = placed(0, 0);
+    const bottom = placed(0, height);
     ctxX.fillStyle = '#f3f4f6';
     ctxX.fillRect(0, 0, width, bandX);
     ctxY.fillStyle = '#f3f4f6';
@@ -236,8 +283,58 @@
     ctxY.textAlign = 'right';
     ctxY.textBaseline = 'middle';
     ctxY.lineWidth = 1;
-    const at = (worldX: number, worldY: number) => lensPoint(frame, box, width, height, worldX, worldY);
-    if (left && right) {
+    const at = (worldX: number, worldY: number) => planeOnLens(frame, box, width, height, worldX, worldY, scale);
+    if (pose.turn || pose.tilt) {
+      const lensW = host.clientWidth;
+      const lensH = host.clientHeight;
+      const along = (t: number, horizontal: boolean) => {
+        const u = horizontal ? (t / Math.max(width, 1)) * lensW : 0;
+        const v = horizontal ? 0 : (t / Math.max(height, 1)) * lensH;
+        const pre = unprojectView(u, v, lensW, lensH, pose);
+        return worldOnPlane(frame, box, lensW, lensH, pre.x, pre.y, coverScale(lensW, lensH, pose));
+      };
+      const mark = (
+        length: number,
+        horizontal: boolean,
+        draw: (spot: number, meter: number, isMajor: boolean) => void
+      ) => {
+        const start = along(0, horizontal);
+        const end = along(length, horizontal);
+        const useX = Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
+        let previous = start;
+        for (let t = 1; t <= length; t += 1) {
+          const world = along(t, horizontal);
+          const before = useX ? previous.x : previous.y;
+          const value = useX ? world.x : world.y;
+          if (value !== before) {
+            const low = Math.min(before, value);
+            const high = Math.max(before, value);
+            const first = Math.ceil(low / minor - 1e-6);
+            const last = Math.floor(high / minor + 1e-6);
+            for (let index = first; index <= last; index += 1) {
+              const meter = index * minor;
+              const frac = (meter - before) / (value - before);
+              draw(t - 1 + frac, meter, major(index));
+            }
+          }
+          previous = world;
+        }
+      };
+      mark(width, true, (spot, meter, isMajor) => {
+        ctxX.beginPath();
+        ctxX.moveTo(spot + 0.5, bandX);
+        ctxX.lineTo(spot + 0.5, isMajor ? 11 : bandX - 5);
+        ctxX.stroke();
+        if (isMajor) ctxX.fillText(formatMeter(meter), spot, 1);
+      });
+      mark(height, false, (spot, meter, isMajor) => {
+        ctxY.beginPath();
+        ctxY.moveTo(bandY, spot + 0.5);
+        ctxY.lineTo(isMajor ? 2 : bandY - 5, spot + 0.5);
+        ctxY.stroke();
+        if (isMajor) ctxY.fillText(formatMeter(meter), bandY - 8, spot);
+      });
+    } else if (left && right && top && bottom) {
       const i0 = Math.floor(Math.min(left.x, right.x) / minor);
       const i1 = Math.ceil(Math.max(left.x, right.x) / minor);
       for (let i = i0; i <= i1; i += 1) {
@@ -250,11 +347,9 @@
         ctxX.stroke();
         if (isMajor) ctxX.fillText(formatMeter(meter), spot.x, 1);
       }
-    }
-    if (top && bottom) {
-      const i0 = Math.floor(Math.min(top.y, bottom.y) / minor);
-      const i1 = Math.ceil(Math.max(top.y, bottom.y) / minor);
-      for (let i = i0; i <= i1; i += 1) {
+      const j0 = Math.floor(Math.min(top.y, bottom.y) / minor);
+      const j1 = Math.ceil(Math.max(top.y, bottom.y) / minor);
+      for (let i = j0; i <= j1; i += 1) {
         const meter = i * minor;
         const spot = at(top.x, meter);
         const isMajor = major(i);
@@ -352,6 +447,15 @@
     return { minX, minY, maxX, maxY };
   }
 
+  function drawnCenter(): { x: number; y: number } | null {
+    const root = rootOf();
+    const frame = root ? frameOf(root) : null;
+    if (!root || !frame) return null;
+    const extent = objectExtent(root, frame);
+    if (!extent) return null;
+    return { x: (extent.minX + extent.maxX) / 2, y: (extent.minY + extent.maxY) / 2 };
+  }
+
   export function fitObjects() {
     const host = lens;
     const root = rootOf();
@@ -359,10 +463,11 @@
     if (!host || !root || !frame) return;
     const extent = objectExtent(root, frame);
     if (!extent) return;
-    const chosen = fitExtent(frame, extent, host.clientWidth, host.clientHeight);
+    const chosen = fitView(frame, extent, host.clientWidth, host.clientHeight, poseOf());
     if (!chosen) return;
     camera = chosen;
     basePpm = chosen.ppm;
+    paintPose(root);
     applyCamera(root, host, frame);
     paintRulers();
     home = true;
@@ -371,6 +476,19 @@
 
   $effect(() => {
     fitZoom = fitObjects;
+    objectCenter = drawnCenter;
+  });
+
+  let posed = false;
+  $effect(() => {
+    turn;
+    tilt;
+    const root = sheet?.querySelector('svg');
+    if (root instanceof SVGSVGElement) paintPose(root);
+    const active = turn !== 0 || tilt !== 0;
+    if (!ruled || (!active && !posed)) return;
+    posed = active;
+    untrack(() => fitObjects());
   });
 
   function nearCamera(current: Camera, chosen: Camera): boolean {
@@ -390,7 +508,7 @@
       return;
     }
     const extent = objectExtent(root, frame);
-    const chosen = extent ? fitExtent(frame, extent, host.clientWidth, host.clientHeight) : null;
+    const chosen = extent ? fitView(frame, extent, host.clientWidth, host.clientHeight, poseOf()) : null;
     home = !chosen || nearCamera(cam, chosen);
   }
 
@@ -454,7 +572,9 @@
     const rect = host.getBoundingClientRect();
     const box = liveBox(root);
     if (!(box.width > 0) || !(box.height > 0) || !(rect.width > 0)) return null;
-    return worldInLens(frame, box, rect.width, rect.height, event.clientX - rect.left, event.clientY - rect.top);
+    const pose = poseOf();
+    const pre = unprojectView(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height, pose);
+    return worldOnPlane(frame, box, rect.width, rect.height, pre.x, pre.y, coverScale(rect.width, rect.height, pose));
   }
 
   function onWheel(event: WheelEvent) {
@@ -470,11 +590,14 @@
     event.preventDefault();
     const delta = wheelPixels(event, host.clientWidth, host.clientHeight);
     if (!delta.x && !delta.y) return;
-    const next = limitPan(camera, {
-      worldX: camera.worldX + delta.x / camera.ppm,
-      worldY: camera.worldY - delta.y / camera.ppm,
-      ppm: camera.ppm
-    }, host.clientWidth, host.clientHeight, contentSolids(root, frame), 24 / camera.ppm);
+    const next = limitPan(
+      camera,
+      { ...panByScreen(camera, frame, host.clientWidth, host.clientHeight, delta.x, delta.y, poseOf()), ppm: camera.ppm },
+      host.clientWidth,
+      host.clientHeight,
+      contentSolids(root, frame),
+      24 / camera.ppm
+    );
     if (Math.abs(next.worldX - camera.worldX) < 1e-6 && Math.abs(next.worldY - camera.worldY) < 1e-6) return;
     camera.worldX = next.worldX;
     camera.worldY = next.worldY;
@@ -499,13 +622,10 @@
       const next = camera.ppm * Math.exp(-delta * 0.0018);
       if (!Number.isFinite(next) || next <= 0) return;
       const rect = host.getBoundingClientRect();
-      const fx = (event.clientX - rect.left) / rect.width;
-      const fy = (event.clientY - rect.top) / rect.height;
-      camera.ppm = next;
-      const vw = rect.width / camera.ppm;
-      const vh = rect.height / camera.ppm;
-      camera.worldX = world.x - (fx - 0.5) * vw;
-      camera.worldY = world.y + (fy - 0.5) * vh;
+      const aimed = zoomAbout(camera, frame, rect.width, rect.height, event.clientX - rect.left, event.clientY - rect.top, world, next, poseOf());
+      camera.ppm = aimed.ppm;
+      camera.worldX = aimed.worldX;
+      camera.worldY = aimed.worldY;
       applyCamera(root, host, frame);
       paintRulers();
       rememberHome();
@@ -547,7 +667,7 @@
     const host = lens;
     if (!host) return;
     const observer = new ResizeObserver(() => {
-      if (ruled && camera) settle(false);
+      if (ruled) settle(false);
     });
     observer.observe(host);
     return () => observer.disconnect();
@@ -580,8 +700,11 @@
       class="sheet"
       class:editing
       class:grabbing
-      style:width={ruled || !fitted ? '100%' : `${fitted.w * zoom}px`}
-      style:height={ruled || !fitted ? '100%' : `${fitted.h * zoom}px`}
+      class:covered={cover > 1}
+      style:width={ruled || !fitted ? `${cover * 100}%` : `${fitted.w * zoom * cover}px`}
+      style:height={ruled || !fitted ? `${cover * 100}%` : `${fitted.h * zoom * cover}px`}
+      style:left={cover > 1 ? (ruled || !fitted ? `${(1 - cover) / 2 * 100}%` : `${((lens?.clientWidth ?? 0) - fitted.w * zoom * cover) / 2}px`) : undefined}
+      style:top={cover > 1 ? (ruled || !fitted ? `${(1 - cover) / 2 * 100}%` : `${((lens?.clientHeight ?? 0) - fitted.h * zoom * cover) / 2}px`) : undefined}
       bind:this={sheet}
       tabindex="-1"
       role="presentation"
@@ -632,6 +755,7 @@
   }
   .lens.compact { flex: none; height: 7.5rem; margin: auto; }
   .sheet { width: 100%; height: 100%; }
+  .sheet.covered { position: absolute; }
   .sheet:focus { outline: none; }
   .sheet :global(svg) { display: block; width: 100%; height: 100%; }
   .sheet.editing { touch-action: none; user-select: none; }

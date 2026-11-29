@@ -8,7 +8,7 @@ export const HEAD_KEYS = ['name'] as const;
 
 export const SETTING_KEYS = [
   'name', 'units', 'width', 'length', 'margin', 'origin', 'boundary',
-  'fixed', 'fit', 'unique', 'frame', 'fill', 'box', 'inherit-origin', 'wash', 'actor', 'insert', 'z-index',
+  'fixed', 'fit', 'unique', 'frame', 'fill', 'box', 'inherit-origin', 'pivot', 'perspective', 'wash', 'actor', 'insert', 'z-index',
   'real-w', 'real-h', 'min-size', 'stretch-x', 'stretch-y',
   'upright', 'sizes', 'viewBox', 'trace', 'trajectory'
 ] as const;

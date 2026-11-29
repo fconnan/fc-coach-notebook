@@ -101,4 +101,22 @@ assert.equal(dropped.items[0]['zone.rect'].w, 1.2);
 assert.equal(dropped.items[0]['zone.rect'].h, 0.84);
 assert.equal(dropped.items[0]['zone.rect'].unit, 'meters');
 
+const run: LibraryEntry = {
+  id: 'arrow.run',
+  name: 'Course',
+  type: 'arrow',
+  dir: 'elements/arrows',
+  file: 'arrow.run.yaml',
+  doc: { actor: 'player_run', insert: 'path', trace: { motif: 'none' } },
+  svgs: []
+};
+const drawn = parse(insertElement(source, run, [])) as {
+  items?: Array<{ 'arrow.run': { p: { x: number }; to: { x: number } } }>;
+  phases?: unknown;
+};
+assert.equal(drawn.phases, undefined);
+assert.equal(drawn.items?.length, 1);
+assert.equal(typeof drawn.items?.[0]['arrow.run'].p.x, 'number');
+assert.equal(drawn.items?.[0]['arrow.run'].to.x, drawn.items?.[0]['arrow.run'].p.x + 3);
+
 console.log('assist insert ok');

@@ -11,6 +11,11 @@ function num(value: number): string {
   return String(round(value));
 }
 
+/** Angle de contre-rotation : l'objet, puis la page, dans le sens qui laisse l'étiquette horizontale. */
+export function uprightAngle(objectAngle: number, pageAngle: number): number {
+  return objectAngle - pageAngle;
+}
+
 /** Valeur `transform` de la correction. L'angle est celui du groupe, en degrés. */
 export function uprightMatrix(angle: number, sx: number, sy: number, px: number, py: number): string {
   const rad = (angle * Math.PI) / 180;

@@ -182,6 +182,202 @@ export function limitPan(from: Camera, toward: Camera, lensW: number, lensH: num
   };
 }
 
+/** Rotation de la page, en degrés dans le sens horaire, et inclinaison `rotateX`. */
+export interface ViewPose {
+  turn: number;
+  tilt: number;
+  depth: number;
+}
+
+export function perspectiveDepth(lensW: number, lensH: number): number {
+  return Math.max(lensW, lensH, 1) * 2;
+}
+
+/**
+ * Agrandit le plan pour que son bord, après inclinaison, reste hors de l'objectif.
+ * Sans inclinaison, le plan a la taille de l'objectif.
+ */
+export function coverScale(lensW: number, lensH: number, pose: ViewPose): number {
+  if (!pose.tilt || !(lensW > 0) || !(lensH > 0)) return 1;
+  const probes = [
+    [0, 0], [lensW, 0], [0, lensH], [lensW, lensH],
+    [lensW / 2, 0], [lensW / 2, lensH], [0, lensH / 2], [lensW, lensH / 2]
+  ];
+  let scale = 1;
+  for (const [x, y] of probes) {
+    const spot = unprojectView(x, y, lensW, lensH, pose);
+    if (!Number.isFinite(spot.x) || !Number.isFinite(spot.y)) continue;
+    scale = Math.max(scale, Math.abs(spot.x - lensW / 2) / (lensW / 2), Math.abs(spot.y - lensH / 2) / (lensH / 2));
+  }
+  return scale * 1.02;
+}
+
+/** Point du plan, en pixels de l'élément agrandi. Le repère d'entrée est celui de l'objectif. */
+export function worldOnPlane(
+  frame: Frame,
+  box: Box,
+  lensW: number,
+  lensH: number,
+  x: number,
+  y: number,
+  scale: number
+): { x: number; y: number } {
+  const px = x + (scale - 1) * lensW / 2;
+  const py = y + (scale - 1) * lensH / 2;
+  return worldInLens(frame, box, lensW * scale, lensH * scale, px, py);
+}
+
+/** Point du monde vers un pixel de l'objectif, quand le plan est agrandi autour du centre. */
+export function planeOnLens(
+  frame: Frame,
+  box: Box,
+  lensW: number,
+  lensH: number,
+  worldX: number,
+  worldY: number,
+  scale: number
+): { x: number; y: number } {
+  const spot = lensPoint(frame, box, lensW * scale, lensH * scale, worldX, worldY);
+  return { x: spot.x - (scale - 1) * lensW / 2, y: spot.y - (scale - 1) * lensH / 2 };
+}
+
+export function flatPose(): ViewPose {
+  return { turn: 0, tilt: 0, depth: 1 };
+}
+
+/** Pixel du plan, avant la vue, vers le pixel de l'objectif. */
+export function projectView(x: number, y: number, lensW: number, lensH: number, pose: ViewPose): { x: number; y: number } {
+  const cx = lensW / 2;
+  const cy = lensH / 2;
+  const turn = (pose.turn * Math.PI) / 180;
+  const cos = Math.cos(turn);
+  const sin = Math.sin(turn);
+  const dx = x - cx;
+  const dy = y - cy;
+  const rx = dx * cos - dy * sin;
+  const ry = dx * sin + dy * cos;
+  const tilt = (pose.tilt * Math.PI) / 180;
+  const y1 = ry * Math.cos(tilt);
+  const z1 = ry * Math.sin(tilt);
+  const depth = pose.depth > 1 ? pose.depth : 1;
+  const w = 1 - z1 / depth;
+  const safe = Math.abs(w) < 1e-3 ? (w < 0 ? -1e-3 : 1e-3) : w;
+  return { x: cx + rx / safe, y: cy + y1 / safe };
+}
+
+/** Pixel de l'objectif vers le pixel du plan, avant la vue. */
+export function unprojectView(x: number, y: number, lensW: number, lensH: number, pose: ViewPose): { x: number; y: number } {
+  const cx = lensW / 2;
+  const cy = lensH / 2;
+  const sx = x - cx;
+  const sy = y - cy;
+  const tilt = (pose.tilt * Math.PI) / 180;
+  const ct = Math.cos(tilt);
+  const st = Math.sin(tilt);
+  const depth = pose.depth > 1 ? pose.depth : 1;
+  const denom = ct + (sy * st) / depth;
+  const ry = Math.abs(denom) < 1e-6 ? 0 : sy / denom;
+  const w = 1 - (ry * st) / depth;
+  const rx = sx * w;
+  const turn = (pose.turn * Math.PI) / 180;
+  const cos = Math.cos(turn);
+  const sin = Math.sin(turn);
+  return { x: cx + rx * cos + ry * sin, y: cy - rx * sin + ry * cos };
+}
+
+function axisSign(scale: number): number {
+  return scale < 0 ? -1 : 1;
+}
+
+/** Déplace la caméra pour qu'un décalage écran suive la vue. */
+export function panByScreen(
+  camera: Camera,
+  frame: Frame,
+  lensW: number,
+  lensH: number,
+  screenDx: number,
+  screenDy: number,
+  pose: ViewPose
+): { worldX: number; worldY: number } {
+  const origin = unprojectView(lensW / 2, lensH / 2, lensW, lensH, pose);
+  const shifted = unprojectView(lensW / 2 + screenDx, lensH / 2 + screenDy, lensW, lensH, pose);
+  return {
+    worldX: camera.worldX + (shifted.x - origin.x) / (axisSign(frame.scaleX) * camera.ppm),
+    worldY: camera.worldY + (shifted.y - origin.y) / (axisSign(frame.scaleY) * camera.ppm)
+  };
+}
+
+/** Nouveau zoom qui garde `world` sous le curseur, compte tenu de la vue. */
+export function zoomAbout(
+  camera: Camera,
+  frame: Frame,
+  lensW: number,
+  lensH: number,
+  cursorX: number,
+  cursorY: number,
+  world: { x: number; y: number },
+  ppm: number,
+  pose: ViewPose
+): Camera {
+  const pre = unprojectView(cursorX, cursorY, lensW, lensH, pose);
+  return {
+    ppm,
+    worldX: world.x - (pre.x - lensW / 2) / (axisSign(frame.scaleX) * ppm),
+    worldY: world.y - (pre.y - lensH / 2) / (axisSign(frame.scaleY) * ppm)
+  };
+}
+
+/** Cadre l'emprise pour que ses coins, après rotation et inclinaison, tiennent dans l'objectif. */
+export function fitView(
+  frame: Frame,
+  extent: { minX: number; minY: number; maxX: number; maxY: number },
+  lensW: number,
+  lensH: number,
+  pose: ViewPose,
+  margin = 0.08
+): Camera | null {
+  const base = fitExtent(frame, extent, lensW, lensH, margin);
+  if (!base || (!pose.turn && !pose.tilt)) return base;
+  if (!(lensW > 0) || !(lensH > 0)) return base;
+  const spanX = Math.max(extent.maxX - extent.minX, 0.05);
+  const spanY = Math.max(extent.maxY - extent.minY, 0.05);
+  const cx = (extent.minX + extent.maxX) / 2;
+  const cy = (extent.minY + extent.maxY) / 2;
+  const corners = [
+    { x: cx - spanX / 2 - spanX * margin, y: cy - spanY / 2 - spanY * margin },
+    { x: cx + spanX / 2 + spanX * margin, y: cy - spanY / 2 - spanY * margin },
+    { x: cx - spanX / 2 - spanX * margin, y: cy + spanY / 2 + spanY * margin },
+    { x: cx + spanX / 2 + spanX * margin, y: cy + spanY / 2 + spanY * margin }
+  ];
+  const signX = axisSign(frame.scaleX);
+  const signY = axisSign(frame.scaleY);
+  const cam = { ...base };
+  for (let step = 0; step < 8; step += 1) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const corner of corners) {
+      const dx = (corner.x - cam.worldX) * signX * cam.ppm;
+      const dy = (corner.y - cam.worldY) * signY * cam.ppm;
+      const spot = projectView(lensW / 2 + dx, lensH / 2 + dy, lensW, lensH, pose);
+      if (!Number.isFinite(spot.x) || !Number.isFinite(spot.y)) return base;
+      minX = Math.min(minX, spot.x);
+      minY = Math.min(minY, spot.y);
+      maxX = Math.max(maxX, spot.x);
+      maxY = Math.max(maxY, spot.y);
+    }
+    const bw = Math.max(maxX - minX, 1);
+    const bh = Math.max(maxY - minY, 1);
+    cam.ppm *= Math.min(lensW / bw, lensH / bh);
+    const mid = unprojectView((minX + maxX) / 2, (minY + maxY) / 2, lensW, lensH, pose);
+    const center = unprojectView(lensW / 2, lensH / 2, lensW, lensH, pose);
+    cam.worldX += (mid.x - center.x) / (signX * cam.ppm);
+    cam.worldY += (mid.y - center.y) / (signY * cam.ppm);
+  }
+  return cam;
+}
+
 export function lensPoint(frame: Frame, box: Box, lensW: number, lensH: number, worldX: number, worldY: number): { x: number; y: number } {
   const spot = svgPoint(frame, worldX, worldY);
   return {

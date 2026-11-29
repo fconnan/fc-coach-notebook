@@ -3,7 +3,7 @@ import path from 'node:path';
 import { loadLibrary } from './library';
 import { elementScene } from './scene';
 import type { SchemaDoc } from './types';
-import { partCenter, uprightMatrix, wrapUpright } from './upright';
+import { partCenter, uprightAngle, uprightMatrix, wrapUpright } from './upright';
 
 type Mat = [number, number, number, number, number, number];
 
@@ -62,6 +62,30 @@ staysPut(90, 0.3, -0.5, 1.2, -0.4);
 staysPut(-40.7, 0.25, -0.25, 0, 0.1);
 staysPut(0, 2, -3, 4, 5);
 assert.equal(uprightMatrix(0, 1, -1, 2, 3), 'matrix(1 0 0 1 0 0)');
+
+/** Après le quart de tour de la page, l'axe du numéro reste horizontal à l'écran. */
+function screenAxis(objectAngle: number, pageAngle: number, sx: number) {
+  const correction = parseMatrix(uprightMatrix(uprightAngle(objectAngle, pageAngle), sx, -sx, 0, 0));
+  const scale: Mat = [sx, 0, 0, -sx, 0, 0];
+  const rad = (objectAngle * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  const rotation: Mat = [c, s, -s, c, 0, 0];
+  const placed = mul(rotation, mul(scale, correction));
+  const wx = placed[0];
+  const wy = placed[1];
+  const page = (pageAngle * Math.PI) / 180;
+  const pc = Math.cos(page);
+  const ps = Math.sin(page);
+  return { x: wx * pc - (-wy) * ps, y: wx * ps + (-wy) * pc };
+}
+for (const objectAngle of [0, 90, -40.7]) {
+  for (const pageAngle of [0, 90, 180, 270]) {
+    const axis = screenAxis(objectAngle, pageAngle, 0.4);
+    close(axis.y, 0);
+    close(axis.x, 0.4);
+  }
+}
 
 const token = partCenter('text', 'y="0.38" font-size="1.1"');
 close(token.x, 0);

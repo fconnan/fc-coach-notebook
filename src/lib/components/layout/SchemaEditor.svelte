@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { onDestroy, untrack, type Snippet } from 'svelte';
+  import { onDestroy, tick, untrack, type Snippet } from 'svelte';
   import { get } from 'svelte/store';
   import { parse } from 'yaml';
   import { readSchema } from '$lib/schema/layout';
   import { insertElement, insertLine, insertShape, pitchOfSource } from '$lib/schema/assist';
-  import { addVia, clearArg, cloneItem, ensureId, groupChildRefs, groupItems, groupSchema, inlineGroup, itemAt, itemOffset, moveKnot, movePoint, readArg, readShape, relocate, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, setAngle, setArg, setSize, setTravel, ungroupItems, writeArrowStyle, writeShape, writeStyle, type KnotRole } from '$lib/schema/edit';
+  import { addVia, clearArg, cloneItem, ensureId, groupChildRefs, groupItems, groupSchema, inlineGroup, itemAt, itemOffset, moveKnot, movePoint, readArg, readShape, recenter, relocate, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, setAngle, setArg, setSize, setTravel, ungroupItems, writeArrowStyle, writeSetting, writeShape, writeStyle, type KnotRole } from '$lib/schema/edit';
   import { refreshLibrary } from '$lib/schema/preview';
   import { directoryNameIssue } from '$lib/workspace/model';
   import { rememberLibraryFile } from '$lib/workspace/state';
@@ -17,12 +17,13 @@
   import { clearSettings, publishSettings, settings, settingsAsk, storeSettings } from '$lib/schema/viewStyles';
   import { behaviorOf } from '$lib/schema/behavior';
   import { genreOf } from '$lib/schema/items';
-  import { frameSize, libraryFor, paramChoicePreview } from '$lib/schema/scene';
+  import { libraryFor, paramChoicePreview, recenterFrame, seatedPitchBoxes } from '$lib/schema/scene';
   import ChoiceDialog, { type ChoiceTile } from './ChoiceDialog.svelte';
   import ShapeStyleDialog from './ShapeStyleDialog.svelte';
   import DrawTools from './DrawTools.svelte';
   import ObjectBar, { type ObjectTools } from './ObjectBar.svelte';
   import StyleDialog from './StyleDialog.svelte';
+  import ViewDialog from './ViewDialog.svelte';
   import DrawingStage from './DrawingStage.svelte';
   import LoadingIcon from './LoadingIcon.svelte';
   import RawWait from './RawWait.svelte';
@@ -62,9 +63,11 @@
   let look = $state<{ x: number; y: number; span?: number } | null>(null);
   let fitHome = $state(true);
   let fitZoom = $state<(() => void) | undefined>(undefined);
+  let objectCenter = $state<(() => { x: number; y: number } | null) | undefined>(undefined);
   let animation = $state<Snippet | undefined>();
   let fileStylesOpen = $state(false);
   let styleOpen = $state(false);
+  let viewOpen = $state(false);
   let boardPhase = $state(0);
   let styleRef = $state('');
   const styleShape = $derived(styleRef ? readShape(source, styleRef) : null);
@@ -153,22 +156,13 @@
       return null;
     }
   });
-  const pageView = $derived.by(() => {
-    const doc = parsedDoc;
-    const meters = (value: number) => `${Math.round(value * 1000) / 1000} m`;
-    if (!doc) return { kind: 'Page', facts: [] as { key: string; value: string }[] };
-    const size = frameSize(doc, libraryFor('', shownLibrary));
-    const origin = doc['inherit-origin']
-      ? 'terrain'
-      : `${doc.origin?.x ?? 0}, ${doc.origin?.y ?? 0}`;
-    const facts = [
-      ...(doc.name ? [{ key: 'name', value: doc.name }] : []),
-      { key: 'width', value: meters(size.width) },
-      { key: 'length', value: meters(size.length) },
-      { key: 'margin', value: meters(size.margin) },
-      { key: 'origin', value: origin }
-    ];
-    return { kind: 'Page', facts };
+  const pageTurn = $derived.by(() => {
+    const turn = typeof parsedDoc?.pivot === 'number' && Number.isFinite(parsedDoc.pivot) ? parsedDoc.pivot : 0;
+    return ((turn % 360) + 360) % 360;
+  });
+  const pageTilt = $derived.by(() => {
+    const tilt = typeof parsedDoc?.perspective === 'number' && Number.isFinite(parsedDoc.perspective) ? parsedDoc.perspective : 0;
+    return Math.min(60, Math.max(0, tilt));
   });
   const fileChoices = $derived(parsedDoc ? documentChoices(parsedDoc, shownLibrary, elementId) : []);
   const fileSelected = $derived(callDefaults(parsedDoc));
@@ -217,6 +211,48 @@
 
   function writeYaml(next: string) {
     commitYaml(next);
+  }
+
+  function acceptView(pose: { turn: number; tilt: number }) {
+    const current = yamlEditor?.getValue() || source;
+    const next = writeSetting(writeSetting(current, 'pivot', pose.turn || null), 'perspective', pose.tilt || null);
+    writeYaml(next);
+  }
+
+  /** Centre le terrain, ou l’emprise des objets, puis cadre le dessin à 100 %. */
+  async function recenterPage() {
+    const current = yamlEditor?.getValue() || source;
+    let aim: { x: number; y: number } | null = null;
+    let frameOrigin: { x: number; y: number } | null = null;
+    try {
+      const doc = readSchema(current);
+      const library = libraryFor('', shownLibrary);
+      const frame = recenterFrame(doc, library);
+      if (frame) {
+        aim = { x: frame.x + frame.width / 2, y: frame.y + frame.length / 2 };
+        frameOrigin = { x: frame.width / 2, y: frame.length / 2 };
+      } else {
+        const seats = seatedPitchBoxes(doc, library);
+        if (seats.length) {
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          for (const seat of seats) {
+            minX = Math.min(minX, seat.x);
+            minY = Math.min(minY, seat.y);
+            maxX = Math.max(maxX, seat.x + seat.width);
+            maxY = Math.max(maxY, seat.y + seat.length);
+          }
+          aim = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+        } else {
+          aim = objectCenter?.() ?? null;
+        }
+      }
+    } catch { /* le fichier reste recentré sur ses objets */ }
+    writeYaml(recenter(current, aim, frameOrigin));
+    await tick();
+    requestAnimationFrame(() => fitZoom?.());
   }
 
   function revealItem(ref: string, focus: boolean) {
@@ -542,7 +578,7 @@
     if (!tile || !entry) return;
     picker = null;
     if (behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && entry.id === currentPitch) return;
-    assist(() => insertElement(source, entry, shownLibrary, look, tile.args, boardPhase));
+    assist(() => insertElement(source, entry, shownLibrary, look, tile.args));
   }
 
   function openParam(key: string, ref = picked) {
@@ -736,14 +772,19 @@
   {#if propertyTools}
     <ObjectBar tools={propertyTools} editable={canModify} onedit={() => { if (picked) openEdit(picked); }} onopen={(key) => openParam(key)} />
   {:else}
-    <ObjectBar page={pageView} />
+    <ObjectBar page={{ kind: 'Page' }} onvue={() => viewOpen = true} />
   {/if}
 {/snippet}
 <div class="flex h-full min-h-0 flex-col" bind:this={root}>
 {#if fault}<p class="fault">{fault}</p>{/if}
+{#snippet zoomButton()}
+  {#if !fitHome}
+    <button type="button" class="zoom" title="Voir tous les objets" onclick={() => fitZoom?.()}>Zoom 100%</button>
+  {/if}
+{/snippet}
 {#snippet board()}
   {#if loaded}
-    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:fitHome bind:fitZoom bind:objectTools bind:phaseIndex={boardPhase} {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onstyles={bare ? undefined : () => fileStylesOpen = true} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onparam={paramItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} />
+    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:fitHome bind:fitZoom bind:objectCenter pageTurn={pageTurn} pageTilt={pageTilt} bind:objectTools bind:phaseIndex={boardPhase} {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onstyles={bare ? undefined : () => fileStylesOpen = true} onrecenter={recenterPage} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onparam={paramItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} />
   {:else}
     <div class="flex h-full items-center justify-center text-body"><LoadingIcon /></div>
   {/if}
@@ -763,9 +804,7 @@
       <DrawTools part="draw" shapes={DRAW_SHAPES} oninsert={drawShape} />
     {/snippet}
     {#snippet zoom()}
-      {#if !fitHome}
-        <button type="button" class="zoom" title="Voir tous les objets" onclick={() => fitZoom?.()}>Zoom 100%</button>
-      {/if}
+      {@render zoomButton()}
     {/snippet}
     {@render board()}
   </DrawingStage>
@@ -799,9 +838,7 @@
       <DrawTools part="draw" shapes={DRAW_SHAPES} oninsert={drawShape} />
     {/snippet}
     {#snippet zoom()}
-      {#if !fitHome}
-        <button type="button" class="zoom" title="Voir tous les objets" onclick={() => fitZoom?.()}>Zoom 100%</button>
-      {/if}
+      {@render zoomButton()}
     {/snippet}
     {#snippet bottom()}
       {#if animation}{@render animation()}{/if}
@@ -828,6 +865,19 @@
   choices={paramTiles}
   onchoose={pickParam}
   oncancel={() => paramKey = null}
+/>
+
+<ViewDialog
+  bind:open={viewOpen}
+  turn={pageTurn}
+  tilt={pageTilt}
+  {source}
+  library={shownLibrary}
+  {at}
+  {exerciseId}
+  {element}
+  {elementId}
+  onok={acceptView}
 />
 
 <ShapeStyleDialog
