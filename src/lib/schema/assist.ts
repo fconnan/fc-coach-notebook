@@ -3,6 +3,7 @@ import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import { behaviorOf, frameCall } from './behavior';
 import { genreHits, genreOf, plainItems } from './items';
 import { readSchema } from './layout';
+import { parseShare } from './size';
 import { callOf } from './scene';
 import { isSvgTag } from './svgShape';
 import { formatSchema } from './format';
@@ -122,6 +123,26 @@ function pitchCenter(source: string, library: LibraryEntry[]): { x: number; y: n
     x: Math.round((width / 2 + shift) * 100) / 100,
     y: Math.round((length / 2) * 100) / 100
   };
+}
+
+/** Grand côté du schéma, ou du terrain qu’il porte. */
+function hostSpan(source: string, library: LibraryEntry[]): number {
+  let doc: SchemaDoc = {};
+  try { doc = readSchema(source); } catch { return 0; }
+  const own = Math.max(Number(doc.width) || 0, Number(doc.length) || 0);
+  if (own > 0) return own;
+  const map = libraryMap(library);
+  const frame = frameCall(doc, map);
+  const known = frame ? map.get(frame.id)?.doc : undefined;
+  return Math.max(Number(known?.width) || Number(frame?.args.width) || 0, Number(known?.length) || Number(frame?.args.length) || 0);
+}
+
+/** Longueur à l’insertion : `insert-length` du grand côté, sinon 3 m. */
+function insertReach(entry: LibraryEntry, source: string, library: LibraryEntry[]): number {
+  const part = parseShare(entry.doc['insert-length']);
+  const span = hostSpan(source, library);
+  if (part === undefined || !(span > 0)) return 3;
+  return Math.round(part * span * 100) / 100;
 }
 
 function dropAt(source: string, library: LibraryEntry[], view?: { x: number; y: number } | null): { x: number; y: number } {
@@ -253,9 +274,10 @@ export function insertLine(
   const entry = library.find(item => item.id === 'arrow.line');
   if (!entry) return source;
   const at = dropAt(source, library, view);
+  const reach = insertReach(entry, source, library);
   const body: Record<string, unknown> = {
     p: { x: at.x, y: at.y },
-    to: { x: at.x + 3, y: at.y },
+    to: { x: at.x + reach, y: at.y },
     curve,
     head: 'end'
   };
@@ -317,13 +339,20 @@ export function insertElement(
     });
   }
   if (behavior.insert === 'path') {
+    const reach = insertReach(entry, source, library);
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      doc.addIn([key], { [entry.id]: { p: { x: at.x, y: at.y }, to: { x: at.x + 3, y: at.y }, ...givenArgs(args) } });
+      doc.addIn([key], { [entry.id]: { p: { x: at.x, y: at.y }, to: { x: at.x + reach, y: at.y }, ...givenArgs(args) } });
     });
   }
   const placed: Record<string, unknown> = { x: at.x, y: at.y, ...givenArgs(args) };
+  if (behavior.insert === 'point' && (entry.doc['stretch-x'] || entry.doc['stretch-y'])) {
+    const part = parseShare(entry.doc['insert-length']);
+    const span = hostSpan(source, library);
+    const real = Number(entry.doc['real-w']) || 0;
+    if (part !== undefined && span > 0 && real > 0) placed.w = Math.max(real, Math.round(part * span * 100) / 100);
+  }
   return rewrite(source, doc => {
     const key = placedKey();
     ensureList(doc, key);

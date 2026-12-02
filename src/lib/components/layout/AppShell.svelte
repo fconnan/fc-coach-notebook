@@ -8,6 +8,8 @@
   import { folderLabel, needsPermission, pickWorkspace, refreshWorkspace, resumeWorkspace, showHome, workspaceOpen } from '$lib/workspace/state';
   import { confirmRefreshLoss, editorsDirty, permitUnload } from '$lib/workspace/editorLeave';
   import SettingsDialog from './SettingsDialog.svelte';
+  import PrintRoot from '$lib/print/PrintRoot.svelte';
+  import { schemaFill, uiDark } from '$lib/schema/chrome';
 
   let { children, fill = false, bar }: { children?: Snippet; fill?: boolean; bar?: Snippet } = $props();
 
@@ -28,8 +30,13 @@
 
   function toggleDark() {
     const dark = document.documentElement.classList.toggle('dark');
+    uiDark.set(dark);
     try { sessionStorage.setItem(DARK, dark ? '1' : '0'); } catch { /* ignore */ }
   }
+
+  onMount(() => {
+    uiDark.set(document.documentElement.classList.contains('dark'));
+  });
 
   async function refresh() {
     const dirty = editorsDirty();
@@ -80,7 +87,8 @@
 
 </script>
 
-<div class="flex h-screen flex-col overflow-hidden bg-gray-100 text-gray-900 dark:bg-gray-950 dark:text-white">
+<div class={['app-shell flex h-screen flex-col overflow-hidden bg-gray-100 text-gray-900 dark:bg-gray-950 dark:text-white', $schemaFill && 'schema-fill']}>
+  {#if !$schemaFill}
   <Navbar fluid class="shrink-0">
     <NavBrand href="#marque" onclick={(e) => { e.preventDefault(); if ($workspaceOpen) void showHome(); }}>
       <img src={logo} alt="" class="me-3 h-10 w-auto object-contain" />
@@ -135,24 +143,28 @@
       </button>
     </div>
   </Navbar>
+  {/if}
   <SettingsDialog
     bind:open={viewOpen}
     choices={$paramCatalog}
     selected={$settings.params}
     toolbar={$settings.toolbar}
     styles={$settings.styles}
+    speed={$settings.speed}
+    visibility={$settings.visibility}
     library={$elementCatalog}
     onapply={replaceSettings}
     onsave={storeSettings}
   />
-  {#if bar}
+  {#if bar && !$schemaFill}
     <div class="flex shrink-0 items-center px-2 py-1.5 sm:px-4" data-scope="app-path">
       {@render bar()}
     </div>
   {/if}
-  <div class={fill ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'min-h-0 flex-1 overflow-y-auto'}>
-    <main class={fill ? 'flex h-full min-h-0 flex-col px-4 py-4' : wide ? 'is-wide w-full px-4 py-6' : 'mx-auto w-full max-w-6xl px-4 py-6'}>
+  <div class={$schemaFill || fill ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'min-h-0 flex-1 overflow-y-auto'}>
+    <main class={$schemaFill ? 'flex h-full min-h-0 flex-col p-0' : fill ? 'flex h-full min-h-0 flex-col px-4 py-4' : wide ? 'is-wide w-full px-4 py-6' : 'mx-auto w-full max-w-6xl px-4 py-6'}>
       {#if children}{@render children()}{/if}
     </main>
   </div>
 </div>
+<PrintRoot />

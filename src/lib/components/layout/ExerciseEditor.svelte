@@ -12,6 +12,7 @@
   import RawWait from './RawWait.svelte';
   import SplitPane from './SplitPane.svelte';
   import SchemaEditor from './SchemaEditor.svelte';
+  import { schemaFill } from '$lib/schema/chrome';
 
   let { at, exerciseId = '' }: { at: string; exerciseId?: string } = $props();
 
@@ -232,7 +233,8 @@
   });
 </script>
 
-<div class="flex h-full min-h-0 flex-col gap-3">
+<div class="flex h-full min-h-0 flex-col" class:gap-3={!$schemaFill}>
+  {#if !$schemaFill}
   <div class="flex shrink-0 items-center gap-3">
     <ButtonGroup size="sm" aria-label="Partie de l’exercice">
       <Button size="sm" color={part === 'description' ? 'brand' : 'alternative'} onclick={() => showPart('description')}>Description</Button>
@@ -245,6 +247,7 @@
       <Button size="sm" color="alternative" disabled={saving} onclick={() => { void closeEditor(); }}>Annuler</Button>
     </div>
   </div>
+  {/if}
   {#if error}<p class="text-sm text-red-700">{error}</p>{/if}
   <div class={part === 'description' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
     <SplitPane view="exercise-description" class="min-h-0 flex-1">
@@ -265,7 +268,7 @@
     </SplitPane>
   </div>
   <div class={part === 'schema' ? 'min-h-0 flex-1' : 'hidden'}>
-    <SchemaEditor source={yaml} {library} {loaded} {at} {exerciseId} onchange={onYaml} />
+    <SchemaEditor source={yaml} {library} {loaded} {at} {exerciseId} caption={at.split('/').pop() || ''} unsaved={dirty} onchange={onYaml} />
   </div>
 </div>
 

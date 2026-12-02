@@ -43,31 +43,14 @@ export function schemaDocument(entries: KnownEntry[]): JSONSchema {
       w: { type: 'number', description: 'Largeur. Avec h, le groupe se pose comme l’élément copié.' },
       h: { type: 'number', description: 'Hauteur. Avec w, le groupe se pose comme l’élément copié.' },
       locked: { type: 'boolean', description: 'Sélection bloquée. Absent : le groupe ne l’est pas.' },
+      title: { description: 'Texte du groupe, au centre. Une chaîne, ou { text, dx, dy }.', oneOf: [{ type: 'string' }, { type: 'object', additionalProperties: false, properties: { text: { type: 'string' }, dx: { type: 'number' }, dy: { type: 'number' } } }] },
       'z-index': { type: 'number', description: 'Ordre de dessin. Absent, il vaut 0.' },
-      settings: { type: 'array', description: 'Réglages de l’élément copié.', items: { type: 'object', additionalProperties: true } },
+      params: { type: 'array', description: 'Paramètres de l’élément copié.', items: { type: 'object', additionalProperties: true } },
       items: { type: 'array', items: { $ref: '#/definitions/item' } }
     }
   };
   const ids = library.map(entry => entry.id).sort((a, b) => a.localeCompare(b, 'fr'));
   if (definitions) {
-    const actionIds = library.filter(entry => {
-      const actor = behaviorOf(entry.doc, new Map(library.map(item => [item.id, item]))).actor;
-      return actor === 'player_run' || actor === 'player_move' || actor === 'ball_move';
-    }).map(entry => entry.id);
-    const phase = definitions.phase;
-    if (phase && typeof phase === 'object' && phase.properties) {
-      phase.properties.items = {
-        type: 'array',
-        description: 'Flèches d’action de la phase : course, conduite, passe.',
-        items: {
-          type: 'object',
-          minProperties: 1,
-          maxProperties: 1,
-          additionalProperties: false,
-          properties: Object.fromEntries(actionIds.map(id => [id, properties[id]]))
-        }
-      };
-    }
     definitions.item = {
       description: 'Un appel. La clé est l’identifiant de l’élément, le nom de son fichier.',
       oneOf: [
@@ -89,11 +72,17 @@ export function schemaDocument(entries: KnownEntry[]): JSONSchema {
 function svgFileSchema(): JSONSchema {
   return {
     type: 'object',
-    description: 'Dessin SVG de l’élément. Le chemin est relatif au fichier. Les autres clés sont des paramètres {{nom}}.',
+    description: 'Dessin SVG. path est le fichier. Un groupe porte l’id d’un élément du dessin : chaque champ est un attribut. Une valeur égale à un paramètre déclaré le lit.',
     properties: {
       path: { type: 'string', description: 'Chemin relatif au fichier YAML.' }
     },
-    additionalProperties: { type: ['string', 'number', 'boolean'], description: 'Paramètre du dessin, par exemple fill ou dash.' }
+    additionalProperties: {
+      description: 'Attribut, ou groupe d’attributs d’un id du dessin.',
+      oneOf: [
+        { type: ['string', 'number'] },
+        { type: 'object', additionalProperties: { type: ['string', 'number'] } }
+      ]
+    }
   };
 }
 
@@ -116,6 +105,17 @@ function svgSchema(tag: string): JSONSchema {
           };
   }
   for (const name of svgPaint()) properties[name] = { type: ['string', 'number'], description: 'Attribut de dessin SVG.' };
+  properties.title = {
+    description: 'Texte du tracé. Une chaîne, ou { text, dx, dy }.',
+    oneOf: [
+      { type: 'string' },
+      { type: 'object', additionalProperties: false, properties: {
+        text: { type: 'string' },
+        dx: { type: 'number' },
+        dy: { type: 'number' }
+      } }
+    ]
+  };
   if (tag === 'text') {
     properties.value = { type: 'string', description: 'Contenu. Ce n’est pas un attribut SVG.' };
     if (properties['font-size']) properties['font-size'] = { type: 'number', description: 'Taille, dans l’unité de la position. Absente, elle vaut 0,5.' };
@@ -132,6 +132,15 @@ function svgSchema(tag: string): JSONSchema {
   };
 }
 
+function paramSchema(param: { key: string; value: string }, names: string[]): JSONSchema {
+  if (names.length) return { type: 'string', enum: names, description: `Paramètre ${param.key}.` };
+  if (param.key === 'lines') return { type: 'number', description: 'Nombre de bandes du terrain, le long de la longueur. 0 ou 1 : un seul aplat.' };
+  if (param.key === 'stripe') return { type: 'string', description: 'Couleur des bandes impaires, en partant d’un but.' };
+  if (param.key === 'shade') return { type: 'string', description: 'Couleur des bandes paires.' };
+  if (/^-?\d+(?:\.\d+)?$/.test(param.value)) return { type: 'number', description: `Paramètre ${param.key}.` };
+  return { type: 'string', description: `Paramètre ${param.key}.` };
+}
+
 function callSchema(id: string, library: LibraryEntry[]): JSONSchema {
   const self = library.find(item => item.id === id);
   const behavior = self ? behaviorOf(self.doc, new Map(library.map(entry => [entry.id, entry]))) : undefined;
@@ -143,9 +152,7 @@ function callSchema(id: string, library: LibraryEntry[]): JSONSchema {
   const declared: Record<string, JSONSchema> = {};
   for (const param of self ? declaredParams(self, library) : []) {
     const names = choices.find(choice => choice.key === param.key)?.names || [];
-    declared[param.key] = names.length
-      ? { type: 'string', enum: names, description: `Paramètre ${param.key}.` }
-      : { type: 'string', description: `Paramètre ${param.key}.` };
+    declared[param.key] = paramSchema(param, names);
   }
   return {
     description: `Élément ${id}.`,
@@ -153,7 +160,17 @@ function callSchema(id: string, library: LibraryEntry[]): JSONSchema {
       { type: 'object',
         properties: {
           name: nameSchema,
-          title: { type: 'string', description: 'Texte écrit dans le dessin, à la place de {{title}}.' },
+          title: {
+            description: 'Texte de l’objet. Une chaîne, ou { text, dx, dy }. Le joueur le porte au-dessus du numéro, la zone en haut à l’intérieur, les autres au centre.',
+            oneOf: [
+              { type: 'string' },
+              { type: 'object', additionalProperties: false, properties: {
+                text: { type: 'string' },
+                dx: { type: 'number', description: 'Décalage vers la droite de l’écran, en mètres.' },
+                dy: { type: 'number', description: 'Décalage vers le haut de l’écran, en mètres.' }
+              } }
+            ]
+          },
           pitch: { type: 'string', description: 'Demi-terrain du document. Le rectangle vient de la zone de ce nom.' },
           ...declared,
           p: { description: 'Position. Un nombre absent vaut 0. Un texte nomme un point du terrain.', oneOf: [{ type: 'string' }, { $ref: '#/definitions/markPoint' }] },
@@ -169,6 +186,7 @@ function callSchema(id: string, library: LibraryEntry[]): JSONSchema {
           padding: { description: 'Marge intérieure au trait.', allOf: [{ $ref: '#/definitions/inset' }] },
           angle: { type: 'number', description: 'Angle, en degrés.' },
           'min-size': { description: 'Minimum lisible de cet objet, en part du grand côté. 5% ou 0 pour la taille réelle.' },
+          style: { type: 'string', description: 'Choisit le test style= de ce nom sur l’élément.' },
           'real-w': { type: 'number', description: 'Largeur réelle de cette pose, en mètres.' },
           'real-h': { type: 'number', description: 'Hauteur réelle de cette pose, en mètres.' },
           'stretch-x': { type: 'string', description: 'Bandes horizontales de cette pose.' },

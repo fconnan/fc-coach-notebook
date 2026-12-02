@@ -60,7 +60,7 @@
         onclick={() => onopen(item)}
         oncontextmenu={(event) => openMenu(event, item)}
       >
-        <span class="frame" class:pitch={item.kind !== 'folder'}>
+        <span class="frame">
           {#if item.kind === 'folder'}
             <FolderOutline class="h-12 w-12 text-gray-500" />
           {:else}
@@ -112,9 +112,9 @@
     justify-content: center;
     aspect-ratio: 1;
     overflow: hidden;
-    border: 1px solid var(--color-default-medium);
+    border: 1px solid #e5e7eb;
     border-radius: var(--radius-base);
-    background: var(--color-neutral-secondary-medium);
+    background: #f4f5f7;
   }
   .mark {
     position: absolute;
@@ -130,7 +130,10 @@
     color: #14532d;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
   }
-  .frame.pitch { background: #166534; }
+  :global(html.dark) .frame {
+    border-color: #374151;
+    background: #1f2937;
+  }
   .thumb:hover .frame,
   .thumb:focus-visible .frame { border-color: var(--color-brand); }
   .name {

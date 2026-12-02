@@ -3,6 +3,9 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { movePoint, itemAt } from './edit';
+import { formatSchema } from './format';
+import { callDefaults } from './parameters';
+import { callOf } from './items';
 import { instanceSetting, readSchema, SchemaLayoutError } from './layout';
 import { loadLibrary } from './library';
 import { behaviorOf } from './behavior';
@@ -10,22 +13,21 @@ import { buildScene } from './scene';
 import type { LibraryEntry, SchemaDoc } from './types';
 
 const flat = readSchema(`version: fccn-schema:1
-settings:
-  - fixed: true
-  - real-w: 0.8
-  - min-size: 3.5%
-define:
-  surface: { x: -20.16, w: 40.32, h: 16.5 }
-  penalty: { y: 11 }
+params:
+  - $layer.fixed: true
+  - $drawing.width: 0.8
+  - $size.min: 3.5%
+  - surface: { x: -20.16, w: 40.32, h: 16.5 }
+  - penalty: { y: 11 }
 items:
   - svg: { path: half-defense.svg }
 `);
 assert.equal(flat.fixed, true);
-assert.equal(readSchema('version: fccn-schema:1\nsettings:\n  - unique: true\n').unique, true);
-const posed = readSchema('version: fccn-schema:1\nsettings:\n  - pivot: 90\n  - perspective: 40\n');
+assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $insert.unique: true\n').unique, true);
+const posed = readSchema('version: fccn-schema:1\nparams:\n  - $view.pivot: 90\n  - $view.perspective: 40\n');
 assert.equal(posed.pivot, 90);
 assert.equal(posed.perspective, 40);
-assert.equal(readSchema('version: fccn-schema:1\nsettings:\n  - frame: true\n  - fill: parent\n  - insert: field\n').frame, true);
+assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $field.frame: true\n  - $layout.fill: parent\n  - $insert.kind: field\n').frame, true);
 const bareZone = behaviorOf({ type: 'zone', id: 'zone.box' }, new Map());
 assert.equal(bareZone.fill, false);
 assert.equal(bareZone.wash, false);
@@ -33,35 +35,38 @@ const barePitch = behaviorOf({ type: 'pitch', id: 'pitch.rect' }, new Map());
 assert.equal(barePitch.frame, false);
 assert.equal(flat['real-w'], 0.8);
 assert.equal(flat['min-size'], '3.5%');
-assert.equal(flat.define?.surface.x, -20.16);
-assert.equal(flat.define?.penalty.y, 11);
-assert.equal(flat.define?.surface.h, 16.5);
-const headed = readSchema('version: fccn-schema:1\nname: Dribble\nsettings:\n  - actor: player_move\n  - real-h: 1\n  - trajectory: { motif: sine }\n');
+assert.equal(flat.parameters?.find(item => 'surface.x' in item)?.['surface.x'], -20.16);
+assert.equal(flat.parameters?.find(item => 'penalty.y' in item)?.['penalty.y'], 11);
+assert.equal(flat.parameters?.find(item => 'surface.h' in item)?.['surface.h'], 16.5);
+const headed = readSchema('version: fccn-schema:1\nname: Dribble\nparams:\n  - $action.role: player_move\n  - $drawing.height: 1\n  - $action.trace: { motif: sine }\n');
 assert.equal(headed.name, 'Dribble');
 assert.equal(headed['real-h'], 1);
 assert.equal(headed.actor, 'player_move');
 assert.equal(headed.trace?.motif, 'sine');
-assert.throws(
-  () => readSchema('version: fccn-schema:1\nname: Dribble\nsettings:\n  - name: Course\n'),
-  (err: unknown) => err instanceof SchemaLayoutError && /écrite deux fois/.test(err.message)
-);
+const titled = readSchema('version: fccn-schema:1\nname: Dribble\nparams:\n  - name: Course\n');
+assert.equal(titled.name, 'Dribble');
+assert.equal(titled.parameters?.[0]?.name, 'Course');
 
 assert.throws(
   () => readSchema('version: fccn-schema:1\nhello: 1\n'),
   (err: unknown) => err instanceof SchemaLayoutError && /hors catégorie/.test(err.message)
 );
 assert.throws(
-  () => readSchema('version: fccn-schema:1\nsettings:\n  - nope: 1\n'),
-  (err: unknown) => err instanceof SchemaLayoutError && /inconnue dans settings/.test(err.message)
+  () => readSchema('version: fccn-schema:1\nparams:\n  - $nope: 1\n'),
+  (err: unknown) => err instanceof SchemaLayoutError && /Clé \$nope inconnue/.test(err.message)
+);
+assert.throws(
+  () => readSchema('version: fccn-schema:1\nsettings:\n  - fixed: true\n'),
+  (err: unknown) => err instanceof SchemaLayoutError && /regroupés dans params/.test(err.message)
 );
 
 const shaped = readSchema(`version: fccn-schema:1
-settings:
-  - real-w: 0.8
-  - min-size: 5%
-  - upright: [ label ]
-  - shape=arms: { real-w: 1.2, min-size: 7% }
-  - shape=token-arrow: { min-size: 4% }
+params:
+  - $drawing.width: 0.8
+  - $size.min: 5%
+  - $drawing.upright: [ label ]
+  - shape=arms: { $drawing.width: 1.2, $size.min: 7% }
+  - shape=token-arrow: { $size.min: 4% }
 `);
 assert.equal(shaped['real-w'], 0.8);
 assert.equal(shaped['min-size'], '5%');
@@ -71,12 +76,28 @@ assert.deepEqual(shaped.whenSettings, [
   { param: 'shape', value: 'token-arrow', doc: { 'min-size': '4%' } }
 ]);
 assert.throws(
-  () => readSchema('version: fccn-schema:1\nsettings:\n  - shape=arms: { name: x }\n'),
-  (err: unknown) => err instanceof SchemaLayoutError && /inconnue dans shape=arms/.test(err.message)
+  () => readSchema('version: fccn-schema:1\nparams:\n  - shape=arms: { $insert.kind: path }\n'),
+  (err: unknown) => err instanceof SchemaLayoutError && /non recouvrable dans shape=arms/.test(err.message)
 );
 assert.throws(
-  () => readSchema('version: fccn-schema:1\ndefine:\n  - surface: { x: 1 }\n  - surface: { y: 2 }\n'),
-  (err: unknown) => err instanceof SchemaLayoutError && /en double dans define/.test(err.message)
+  () => readSchema('version: fccn-schema:1\nparams:\n  - surface.x: 1\n  - surface: { x: 2 }\n'),
+  (err: unknown) => err instanceof SchemaLayoutError && /Clé surface\.x en double/.test(err.message)
+);
+
+const worn = readSchema(`version: fccn-schema:1
+items:
+  - player: { name: 4, $layer.order: 7, $size.min: 3% }
+  - player: { name: 5, z-index: 1 }
+`);
+const wornCall = callOf(worn.items?.[0]);
+assert.equal(wornCall?.args['z-index'], 7);
+assert.equal(wornCall?.args['min-size'], '3%');
+assert.equal(wornCall?.args.name, 4);
+const legacyCall = callOf(worn.items?.[1]);
+assert.equal(legacyCall?.args['z-index'], 1);
+assert.throws(
+  () => readSchema('version: fccn-schema:1\nitems:\n  - player: { $insert.kind: number }\n'),
+  (err: unknown) => err instanceof SchemaLayoutError && /non recouvrable dans appel/.test(err.message)
 );
 
 const zone = `version: fccn-schema:1
@@ -107,11 +128,14 @@ const library = new Map<string, LibraryEntry>([
     width: 68,
     length: 52.5,
     origin: { x: 34, y: 0 },
-    define: {
-      surface: { x: -20.16, w: 40.32, h: 16.5 },
-      penalty: { y: 11 },
-      cercle: { y: 52.5, radius: 9.15 }
-    },
+    parameters: [
+      { 'surface.x': -20.16 },
+      { 'surface.w': 40.32 },
+      { 'surface.h': 16.5 },
+      { 'penalty.y': 11 },
+      { 'cercle.y': 52.5 },
+      { 'cercle.radius': 9.15 }
+    ],
     items: [{ 'object.goal': { x: 0, y: 0 } }]
   }, [{ when: {}, markup: '<rect/>', viewBox: '-36 -54.5 72 56.5' }]),
   entry('pitch.half-attack', { items: [{ 'pitch.half-defense': { mirror: true } }] }),
@@ -150,7 +174,7 @@ assert.ok(Math.abs(surface.h - 16.5) < 1e-6, `hauteur ${surface?.h}`);
 const placed = buildScene({
   width: 40,
   length: 40,
-  defaults: [{ player: { 'min-size': '8%' } }],
+  parameters: [{ 'player.min-size': '8%' }],
   items: [
     { player: { name: 1, x: 4, y: 4 } },
     { player: { name: 2, x: 8, y: 8, 'min-size': '2%' } }
@@ -161,7 +185,36 @@ const fromArg = placed.players.find(player => player.id.endsWith(':2'));
 assert.ok(Math.abs((fromDefaults?.min ?? 0) - 0.08) < 1e-6, `defaults ${fromDefaults?.min}`);
 assert.ok(Math.abs((fromArg?.min ?? 0) - 0.02) < 1e-6, `argument ${fromArg?.min}`);
 
+const raised = new Map<string, LibraryEntry>([
+  entry('player', {
+    actor: 'player',
+    insert: 'number',
+    parameters: [{ shape: 'token' }],
+    whenSettings: [{ param: 'shape', value: 'arms', doc: { 'z-index': 8 } }]
+  }, [{ when: {}, markup: '<g/>', viewBox: '-1 -1 2 2' }])
+].map(item => [item.id, item]));
+const armed = buildScene({
+  width: 20,
+  length: 20,
+  items: [{ player: { name: 1, x: 4, y: 4, shape: 'arms' } }]
+} as SchemaDoc, raised, 0, 0);
+assert.equal(armed.players[0]?.z, 8);
+const plain = buildScene({
+  width: 20,
+  length: 20,
+  items: [{ player: { name: 1, x: 4, y: 4 } }]
+} as SchemaDoc, raised, 0, 0);
+assert.equal(plain.players[0]?.z, 0);
+
 console.log('layout ok');
+
+const paced = readSchema('version: fccn-schema:1\nparams:\n  - $action.speed: { run: 8 }\nitems: []\n');
+assert.equal(paced.speed?.run, 8);
+assert.equal(paced.speed?.dribble, undefined);
+const stepped = readSchema('version: fccn-schema:1\nitems: []\nsteps:\n  - { name: Tir, at: 1.5 }\n');
+assert.equal(stepped.steps?.[0]?.name, 'Tir');
+assert.equal(stepped.steps?.[0]?.at, 1.5);
+assert.throws(() => readSchema('version: fccn-schema:1\nparams:\n  - $action.speed: { run: 0 }\n'), SchemaLayoutError);
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'fccn-when-'));
 try {
@@ -171,12 +224,11 @@ try {
   await writeFile(path.join(dir, 'token.svg'), svg);
   await writeFile(path.join(dir, 'arms.svg'), svg);
   await writeFile(path.join(dir, 'mark.yaml'), `version: fccn-schema:1
-settings:
-  - real-w: 0.8
-  - min-size: 5%
-  - upright: [ label ]
-  - shape=arms: { real-w: 1.2, min-size: 7% }
-parameters:
+params:
+  - $drawing.width: 0.8
+  - $size.min: 5%
+  - $drawing.upright: [ label ]
+  - shape=arms: { $drawing.width: 1.2, $size.min: 7% }
   - shape: token
 items:
   - shape=token:
@@ -185,9 +237,9 @@ items:
       - svg: { path: arms.svg }
 `);
   await writeFile(path.join(dir, 'mark.child.yaml'), `version: fccn-schema:1
-settings:
-  - real-w: 2
-  - shape=token: { real-w: 0.5 }
+params:
+  - $drawing.width: 2
+  - shape=token: { $drawing.width: 0.5 }
 items:
   - mark: {}
 `);
@@ -212,3 +264,52 @@ items:
   await rm(root, { recursive: true, force: true });
 }
 console.log('when settings ok');
+
+const dotted = readSchema('version: fccn-schema:1\nparams:\n  - $insert.kind: path\n');
+const grouped = readSchema('version: fccn-schema:1\nparams:\n  - $insert: { kind: path }\n');
+assert.equal(dotted.insert, 'path');
+assert.equal(grouped.insert, 'path');
+assert.throws(
+  () => readSchema('version: fccn-schema:1\nparams:\n  - $insert.kind: path\n  - $insert: { kind: point }\n'),
+  (err: unknown) => err instanceof SchemaLayoutError && /Clé \$insert\.kind en double/.test(err.message)
+);
+assert.throws(
+  () => readSchema('version: fccn-schema:1\nparams:\n  - $render.theme: blue\n'),
+  (err: unknown) => err instanceof SchemaLayoutError && /\$render\.theme vaut dark ou light/.test(err.message)
+);
+assert.throws(
+  () => readSchema('version: fccn-schema:1\nparams:\n  - $insert.nope: 1\n'),
+  (err: unknown) => err instanceof SchemaLayoutError && /Clé \$insert\.nope inconnue/.test(err.message)
+);
+
+const keptName = readSchema('version: fccn-schema:1\nparams:\n  - name=pitch.full: { ink: red }\n');
+assert.equal(Object.keys(keptName.defaults?.[0] || {})[0], 'name=pitch.full');
+assert.equal((keptName.defaults?.[0]?.['name=pitch.full'] as { ink?: string }).ink, 'red');
+
+const byGroup = readSchema('version: fccn-schema:1\nparams:\n  - pitch: { shape: cross }\n');
+const byDot = readSchema('version: fccn-schema:1\nparams:\n  - pitch.shape: cross\n');
+for (const doc of [byGroup, byDot]) {
+  const maps = [callDefaults(doc)];
+  assert.equal(instanceSetting('shape', {}, maps, ['pitch']), 'cross');
+  assert.equal(instanceSetting('shape', {}, maps, ['pitch.full', 'full', 'pitch']), 'cross');
+}
+const coneColor = readSchema('version: fccn-schema:1\nparams:\n  - object.cone.color: red\n');
+assert.equal(callDefaults(coneColor)['object.cone'].color, 'red');
+
+const odd = new Map<string, LibraryEntry>([
+  entry('pitch.demo', {
+    insert: 'field',
+    parameters: [{ 'surface.x': 1 }, { 'surface.color': 'red' }]
+  }),
+  entry('zone.box', { wash: true, units: 'fill', box: 'full', insert: 'group' })
+].map(item => [item.id, item]));
+assert.throws(
+  () => buildScene({ items: [{ 'zone.box': { r: 'pitch.demo.surface' } }] } as SchemaDoc, odd, 0, 0),
+  (err: unknown) => err instanceof SchemaLayoutError && /color inconnue dans surface/.test(err.message)
+);
+
+const oneField = formatSchema('version: fccn-schema:1\nparams:\n  - $insert: { kind: path }\n');
+assert.match(oneField, /\$insert\.kind: path/);
+const twoFields = formatSchema('version: fccn-schema:1\nparams:\n  - $view.pivot: 90\n  - $view.perspective: 40\n');
+assert.match(twoFields, /\$view:\n\s+pivot: 90\n\s+perspective: 40/);
+console.log('params forms ok');

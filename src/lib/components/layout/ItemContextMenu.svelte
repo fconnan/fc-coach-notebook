@@ -22,6 +22,17 @@
     ungroupTitle = '',
     lockLabel = '',
     background = false,
+    player = null as { owns: boolean; ball: boolean } | null,
+    action = false,
+    kind = '' as '' | 'run' | 'dribble' | 'pass' | 'shoot',
+    playerTarget = false,
+    meet = null as boolean | null,
+    unbind = false,
+    onunbind,
+    onmeet,
+    onball,
+    onact,
+    onrekind,
     onadd,
     onremove,
     ondelete,
@@ -42,6 +53,23 @@
     lockLabel?: string;
     /** Clic sur le fond : styles du schéma et recentrage. */
     background?: boolean;
+    /** Joueur du fichier. `owns` dit s'il a le ballon à la fin de sa séquence. */
+    player?: { owns: boolean; ball: boolean } | null;
+    /** Clic sur une flèche d'action : enchaîner depuis son extrémité. */
+    action?: boolean;
+    /** Type du geste cliqué. */
+    kind?: '' | 'run' | 'dribble' | 'pass' | 'shoot';
+    /** La cible est un joueur : seul une passe peut la garder. */
+    playerTarget?: boolean;
+    /** Course ou conduite qui reçoit une passe à son arrivée. Vrai si `meet: hold` est écrit. */
+    meet?: boolean | null;
+    /** Clic sur le cercle rouge d'une extrémité liée. */
+    unbind?: boolean;
+    onunbind?: () => void;
+    onmeet?: (hold: boolean) => void;
+    onball?: (give: boolean) => void;
+    onact?: (kind: 'run' | 'dribble' | 'pass' | 'shoot') => void;
+    onrekind?: (kind: 'run' | 'dribble' | 'pass' | 'shoot') => void;
     onadd: () => void;
     onremove: () => void;
     ondelete: () => void;
@@ -59,6 +87,12 @@
 
   const own = $derived(canAdd || canRemove);
   const unlocking = $derived(lockLabel.startsWith('Débloquer'));
+  const changes = [
+    { id: 'run' as const, label: 'Course' },
+    { id: 'dribble' as const, label: 'Conduite' },
+    { id: 'pass' as const, label: 'Passe' },
+    { id: 'shoot' as const, label: 'Tir' }
+  ];
 
   $effect(() => {
     x;
@@ -85,6 +119,59 @@
       </button>
     {/if}
   {:else}
+    {#if player}
+      <div class="group" role="group" aria-label="Action">
+        <button type="button" role="menuitem" onclick={() => onball?.(!player.ball)}>
+          <span class="label">{player.ball ? 'Retirer le ballon' : 'Donner le ballon'}</span>
+        </button>
+        <button type="button" role="menuitem" onclick={() => onact?.('run')} disabled={player.owns} title={player.owns ? 'a le ballon' : undefined}>
+          <span class="label">Course</span>
+        </button>
+        <button type="button" role="menuitem" onclick={() => onact?.('dribble')} disabled={!player.owns} title={player.owns ? undefined : "n'a pas le ballon"}>
+          <span class="label">Conduite</span>
+        </button>
+        <button type="button" role="menuitem" onclick={() => onact?.('pass')} disabled={!player.owns} title={player.owns ? undefined : "n'a pas le ballon"}>
+          <span class="label">Passe</span>
+        </button>
+        <button type="button" role="menuitem" onclick={() => onact?.('shoot')} disabled={!player.owns} title={player.owns ? undefined : "n'a pas le ballon"}>
+          <span class="label">Tir</span>
+        </button>
+      </div>
+      <div class="rule" role="separator"></div>
+    {/if}
+    {#if unbind}
+      <button type="button" role="menuitem" onclick={() => onunbind?.()}>
+        <span class="label">Enlever la liaison</span>
+      </button>
+      <div class="rule" role="separator"></div>
+    {/if}
+    {#if action && kind}
+      <div class="group" role="group" aria-label="Changer en">
+        {#each changes as item (item.id)}
+          {#if item.id !== kind}
+            <button type="button" role="menuitem" disabled={playerTarget && item.id !== 'pass'} onclick={() => onrekind?.(item.id)}>
+              <span class="label">{item.label}</span>
+            </button>
+          {/if}
+        {/each}
+      </div>
+      <div class="rule" role="separator"></div>
+    {/if}
+    {#if meet != null}
+      <button type="button" role="menuitem" onclick={() => onmeet?.(!meet)}>
+        <span class="label">{meet ? 'La passe attend la course' : 'Arriver avec le ballon'}</span>
+      </button>
+      <div class="rule" role="separator"></div>
+    {/if}
+    {#if action}
+      <div class="group" role="group" aria-label="Enchaîner">
+        <button type="button" role="menuitem" onclick={() => onact?.('run')}><span class="label">Enchaîner une course</span></button>
+        <button type="button" role="menuitem" onclick={() => onact?.('dribble')}><span class="label">Enchaîner une conduite</span></button>
+        <button type="button" role="menuitem" onclick={() => onact?.('pass')}><span class="label">Enchaîner une passe</span></button>
+        <button type="button" role="menuitem" onclick={() => onact?.('shoot')}><span class="label">Enchaîner un tir</span></button>
+      </div>
+      <div class="rule" role="separator"></div>
+    {/if}
     {#if own}
       <div class="group" role="group" aria-label="Objet">
         {#if canAdd}
@@ -111,7 +198,7 @@
       {/if}
       <button type="button" role="menuitem" onclick={ondelete} aria-keyshortcuts="Delete">
         <TrashBinOutline />
-        <span class="label">Supprimer</span>
+        <span class="label">{action ? "Supprimer l'action" : 'Supprimer'}</span>
         <span class="kbd">Suppr</span>
       </button>
       <button type="button" role="menuitem" onclick={onclone} aria-keyshortcuts="c">

@@ -1,13 +1,22 @@
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
-import { formatSettings, readSettings } from './viewStyles';
+import { ACTION_SPEED } from './play';
+import { DEFAULT_VISIBILITY, formatSettings, readSettings } from './viewStyles';
+
+const visibility = {
+  schema: { ...DEFAULT_VISIBILITY.schema },
+  thumb: { ...DEFAULT_VISIBILITY.thumb },
+  print: { ...DEFAULT_VISIBILITY.print }
+};
+
+const speed = { ...ACTION_SPEED };
 
 assert.equal(readSettings(null), null);
 assert.equal(readSettings({ params: {}, extra: true }), null);
 assert.equal(readSettings({ toolbar: [{ name: '', items: [] }] }), null);
 assert.equal(readSettings({ toolbar: [{ name: 'A', items: [{ 'mauvais id': {} }] }] }), null);
-assert.deepEqual(readSettings({}), { params: {}, toolbar: [], styles: [] });
-assert.deepEqual(readSettings({ hidden: ['ok', 1] }), { params: {}, toolbar: [], styles: [] });
+assert.deepEqual(readSettings({}), { params: {}, toolbar: [], styles: [], speed, visibility });
+assert.deepEqual(readSettings({ hidden: ['ok', 1] }), { params: {}, toolbar: [], styles: [], speed, visibility });
 assert.deepEqual(readSettings({
   params: { player: { shape: 'arms' } },
   hidden: ['player.orange'],
@@ -18,7 +27,9 @@ assert.deepEqual(readSettings({
     name: 'Joueurs',
     items: [{ player: {} }, { player: { team: 'red', name: 'Gardien' } }]
   }],
-  styles: []
+  styles: [],
+  speed,
+  visibility
 });
 
 const settings = readSettings({
@@ -36,7 +47,7 @@ assert.match(text, /- object\.cone\n/);
 assert.deepEqual(readSettings(parse(text)), settings);
 
 const prefixed = readSettings({ toolbar: [{ name: 'Flèches', prefix: 'arrow' }] });
-assert.deepEqual(prefixed, { params: {}, toolbar: [{ name: 'Flèches', prefix: 'arrow', items: [] }], styles: [] });
+assert.deepEqual(prefixed, { params: {}, toolbar: [{ name: 'Flèches', prefix: 'arrow', items: [] }], styles: [], speed, visibility });
 assert.equal(readSettings({ toolbar: [{ name: 'Flèches', prefix: 'arrow bad' }] }), null);
 const prefixedText = formatSettings(prefixed!);
 assert.match(prefixedText, /prefix: arrow\n/);
@@ -44,7 +55,7 @@ assert.equal(prefixedText.includes('items:'), false);
 assert.deepEqual(readSettings(parse(prefixedText)), prefixed);
 
 const varied = readSettings({ toolbar: [{ name: 'Joueurs', prefix: 'player', vary: 'team' }] });
-assert.deepEqual(varied, { params: {}, toolbar: [{ name: 'Joueurs', prefix: 'player', vary: ['team'], items: [] }], styles: [] });
+assert.deepEqual(varied, { params: {}, toolbar: [{ name: 'Joueurs', prefix: 'player', vary: ['team'], items: [] }], styles: [], speed, visibility });
 const many = readSettings({ toolbar: [{ name: 'Joueurs', vary: ['team', 'shape'] }] });
 assert.deepEqual(many?.toolbar[0].vary, ['team', 'shape']);
 assert.equal(readSettings({ toolbar: [{ name: 'Joueurs', vary: 'team bad' }] }), null);
@@ -70,5 +81,26 @@ const blank = readSettings({
 });
 assert.equal(blank?.styles[0].fill, null);
 assert.equal(readSettings(parse(formatSettings(blank!)))?.styles[0].fill, null);
+
+assert.equal(readSettings({ speed: { run: 0 } }), null);
+assert.equal(readSettings({ speed: { run: -2 } }), null);
+assert.equal(readSettings({ speed: { hop: 8 } }), null);
+assert.equal(readSettings({ speed: 8 }), null);
+const paced = readSettings({ speed: { run: 8 } });
+assert.equal(paced?.speed.run, 8);
+assert.equal(paced?.speed.dribble, ACTION_SPEED.dribble);
+assert.equal(paced?.speed.pass, ACTION_SPEED.pass);
+assert.equal(paced?.speed.shoot, ACTION_SPEED.shoot);
+assert.match(formatSettings(paced!), /run: 8/);
+assert.deepEqual(readSettings(parse(formatSettings(paced!)))?.speed, paced?.speed);
+assert.deepEqual(readSettings(parse(formatSettings(paced!)))?.visibility, visibility);
+
+assert.equal(readSettings({ visibility: { schema: { line: -1 } } }), null);
+assert.equal(readSettings({ visibility: { hop: { line: 1 } } }), null);
+const thin = readSettings({ visibility: { thumb: { line: 2 } } });
+assert.equal(thin?.visibility.thumb.line, 2);
+assert.equal(thin?.visibility.thumb.token, undefined);
+assert.equal(thin?.visibility.schema.text, 11);
+assert.deepEqual(readSettings(parse(formatSettings(thin!)))?.visibility.thumb, { line: 2 });
 
 console.log('view settings ok');

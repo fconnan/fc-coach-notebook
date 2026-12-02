@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
+  import { schemaFill } from '$lib/schema/chrome';
   import SeanceBoard from './SeanceBoard.svelte';
   import ExerciseEditor from './ExerciseEditor.svelte';
   import ElementYamlEditor from './ElementYamlEditor.svelte';
@@ -38,7 +39,8 @@
     type LibraryItem, type SeasonInfo, type ThemeInfo, type ThemeSessionInfo, type WorkspaceArea, type WorkspaceDoor
   } from '$lib/workspace/catalog';
   import { WEEKDAYS, longFrenchDate, monthGrid, monthLabel, shiftMonth, todayParts } from '$lib/workspace/calendar';
-  import { skillsMarkerFrom, withoutSkillsMarker, type SkillsMarker } from '$lib/workspace/evaluation';
+  import { parseEvaluation, skillsMarkerFrom, splitSkills, withoutSkillsMarker, type SkillsMarker } from '$lib/workspace/evaluation';
+  import { printNow } from '$lib/print/print';
   import { fillTemplate, readTemplate } from '$lib/workspace/templates';
   import seancesArt from '$lib/assets/door-seances.jpg';
   import seasonArt from '$lib/assets/door-season.jpg';
@@ -328,6 +330,29 @@
     });
     return () => { stop = true; for (const url of owned) if (url.startsWith('blob:')) URL.revokeObjectURL(url); };
   });
+
+  async function printEvaluation() {
+    if (!currentPlayer) return;
+    const photo = shownPhoto || await playerPortraitUrl(currentPlayer.id);
+    const sheet = parseEvaluation(evaluationDraft, skillsMarker);
+    const parts = splitSkills(evaluationDraft, skillsMarker);
+    const context = [
+      sheet.training ? 'Entraînement' : '',
+      sheet.match ? 'Match' : '',
+      sheet.position ? `Poste : ${sheet.position}` : ''
+    ].filter(Boolean).join(' · ');
+    await printNow({
+      kind: 'evaluation',
+      name: currentPlayer.name,
+      photo,
+      date: sheet.title,
+      context,
+      before: parts.before,
+      after: parts.after,
+      markdown: evaluationDraft,
+      marker: skillsMarker
+    });
+  }
 
   function openPlayer(id: string) {
     void openNavChild(id);
@@ -649,7 +674,7 @@
   </div>
 {/snippet}
 
-<div class={editingExercise ? 'flex h-full min-h-0 flex-col' : ''}>
+<div class={editingExercise || $schemaFill ? 'flex h-full min-h-0 flex-col' : ''}>
   {#if $missingPage}
     {@render panelTitle('Page introuvable')}
     <Card size="xl" class="p-6">
@@ -724,6 +749,9 @@
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m5 13 4 4L19 7" /></svg>
             </QuietIconButton>
           {:else}
+            <QuietIconButton label="Imprimer" onclick={() => { void printEvaluation(); }}>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 9V4h10v5M7 17H6a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-1M7 14h10v6H7v-6Z" /></svg>
+            </QuietIconButton>
             <QuietIconButton label="Modifier" onclick={editEvaluation}><PenOutline size="sm" /></QuietIconButton>
           {/if}
         </div>
@@ -1011,6 +1039,11 @@
   .element-editor {
     height: calc(100dvh - 10.5rem);
     min-height: 24rem;
+  }
+  :global(.schema-fill) .element-editor {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;
   }
   .eval-split {
     height: calc(100dvh - 12.5rem);

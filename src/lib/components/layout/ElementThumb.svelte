@@ -1,27 +1,34 @@
 <script lang="ts">
   import { boundsOf, paintArrow } from '$lib/schema/arrowPaint';
+  import { uiDark } from '$lib/schema/chrome';
   import { applyParams } from '$lib/schema/params';
   import { liveElementPreview } from '$lib/schema/preview';
-  import { dottedId } from '$lib/schema/scene';
+  import { settings } from '$lib/schema/viewStyles';
+  import { dottedId, groundColor, thumbSvg } from '$lib/schema/scene';
   import { readSvg } from '$lib/schema/svg';
   import { generateTrajectory } from '$lib/trajectory';
 
   let { file, kind }: { file: string; kind: 'yaml' | 'svg' } = $props();
 
   let markup = $state('');
+  let ground = $state('');
 
   $effect(() => {
     const target = file;
     const shape = kind;
+    const mode = $uiDark ? 'dark' : 'light';
+    const rules = $settings.visibility.thumb;
     let alive = true;
-    void paint(target, shape).then(svg => {
-      if (alive) markup = svg;
+    void paint(target, shape, mode, rules).then(svg => {
+      if (!alive) return;
+      markup = svg;
+      ground = groundColor(svg);
     });
     return () => { alive = false; };
   });
 
   function trackThumb(source: string): string {
-    const path = generateTrajectory({ start: { x: 0, y: 0 }, end: { x: 12, y: 0 }, motif: 'none' });
+    const path = generateTrajectory({ start: { x: 0, y: 0 }, end: { x: 5, y: 0 }, motif: 'none' });
     const markup = paintArrow(readSvg(applyParams(source, {})).markup, path.d, {});
     const box = boundsOf(path.d);
     const pad = 1.2;
@@ -37,15 +44,17 @@
     return applyParams(source.replace(/<script\b[\s\S]*?<\/script>/gi, ''), {});
   }
 
-  async function paint(target: string, shape: 'yaml' | 'svg'): Promise<string> {
+  async function paint(target: string, shape: 'yaml' | 'svg', mode: 'dark' | 'light', rules: { line?: number; text?: number; token?: number }): Promise<string> {
     try {
       const response = await fetch(`/api/elements?file=${encodeURIComponent(target)}`);
       const body = await response.json() as { source?: string };
       if (!response.ok) return '';
       const source = body.source || '';
-      if (shape === 'svg') return drawnSvg(source);
-      const preview = await liveElementPreview(source, dottedId(target.split('/').pop() || ''));
-      return preview.render(0, 0);
+      if (shape === 'svg') return thumbSvg(drawnSvg(source), 131, rules);
+      const preview = await liveElementPreview(source, dottedId(target.split('/').pop() || ''), mode, true);
+      const sceneRules = { ...rules };
+      delete sceneRules.line;
+      return thumbSvg(preview.render(0, false, undefined, {}, undefined, { ppm: 0, pixels: 131, rules: sceneRules }), 131, rules);
     } catch {
       return '';
     }
@@ -53,7 +62,7 @@
 </script>
 
 {#if markup}
-  <span class="draw">{@html markup}</span>
+  <span class="draw" style:background={ground || undefined}>{@html markup}</span>
 {/if}
 
 <style>
@@ -61,7 +70,7 @@
     display: flex;
     width: 100%;
     height: 100%;
-    padding: 0.45rem;
+    padding: 8%;
   }
   .draw :global(svg) { width: 100%; height: 100%; }
 </style>

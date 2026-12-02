@@ -1,11 +1,14 @@
 <script lang="ts">
   import { Button, Label, Modal, Select } from 'flowbite-svelte';
-  import { childFolders, folderEntries, libraryIcon } from '$lib/schema/assist';
+  import { childFolders, folderEntries } from '$lib/schema/assist';
+  import { uiDark } from '$lib/schema/chrome';
+  import { callPreview, libraryFor } from '$lib/schema/scene';
   import { paramChoices, type ParamChoice, type ParamSession } from '$lib/schema/parameters';
   import { toolbarTiles } from '$lib/schema/toolbar';
   import type { LibraryEntry } from '$lib/schema/types';
   import type { ShapeStyle } from '$lib/schema/shapeStyle';
-  import type { AppSettings, ToolbarCall, ToolbarCategory } from '$lib/schema/viewStyles';
+  import { ACTION_SPEED, type ActionSpeed } from '$lib/schema/play';
+  import { DEFAULT_VISIBILITY, type AppSettings, type ToolbarCall, type ToolbarCategory, type VisibilityFloor, type VisibilitySettings } from '$lib/schema/viewStyles';
   import StyleSwatch from './StyleSwatch.svelte';
 
   let {
@@ -14,6 +17,8 @@
     selected,
     toolbar,
     styles,
+    speed,
+    visibility,
     library,
     onapply,
     onsave
@@ -23,6 +28,10 @@
     selected: ParamSession;
     toolbar: ToolbarCategory[];
     styles: ShapeStyle[];
+    speed: ActionSpeed;
+    visibility: VisibilitySettings;
+    library: LibraryEntry[];
+    onapply: (next: AppSettings) => void;
     onsave: (next: AppSettings) => Promise<boolean>;
   } = $props();
 
@@ -35,7 +44,33 @@
   let pending = $state<LibraryEntry | null>(null);
   let pendingArgs = $state<Record<string, string>>({});
   let varyText = $state('');
-  let draft = $state<AppSettings>({ params: {}, toolbar: [], styles: [] });
+  const paceFields = [
+    { key: 'run', label: 'Course' },
+    { key: 'dribble', label: 'Conduite' },
+    { key: 'pass', label: 'Passe' },
+    { key: 'shoot', label: 'Tir' }
+  ] as const;
+  const surfaces = [
+    { key: 'schema', label: 'Schéma' },
+    { key: 'thumb', label: 'Vignette' },
+    { key: 'print', label: 'Impression' }
+  ] as const;
+  const floors = [
+    { key: 'line', label: 'Trait' },
+    { key: 'text', label: 'Texte' },
+    { key: 'token', label: 'Jeton' }
+  ] as const;
+  let draft = $state<AppSettings>({
+    params: {},
+    toolbar: [],
+    styles: [],
+    speed: { ...ACTION_SPEED },
+    visibility: {
+      schema: { ...DEFAULT_VISIBILITY.schema },
+      thumb: { ...DEFAULT_VISIBILITY.thumb },
+      print: { ...DEFAULT_VISIBILITY.print }
+    }
+  });
   let draftParams = $state<ParamSession>({});
   let saving = $state(false);
   let fault = $state('');
@@ -53,10 +88,48 @@
     };
   }
 
-  function copySettings(params: ParamSession, categories: readonly ToolbarCategory[], named: readonly ShapeStyle[]): AppSettings {
+  function copyFloor(floor: VisibilityFloor | undefined, fallback: VisibilityFloor): VisibilityFloor {
+    const source = floor || fallback;
+    return {
+      ...(source.line ? { line: source.line } : {}),
+      ...(source.text ? { text: source.text } : {}),
+      ...(source.token ? { token: source.token } : {})
+    };
+  }
+
+  function copySettings(params: ParamSession, categories: readonly ToolbarCategory[], named: readonly ShapeStyle[], pace: ActionSpeed, seen: VisibilitySettings): AppSettings {
     const next: ParamSession = {};
     for (const [element, bag] of Object.entries(params)) next[element] = { ...bag };
-    return { params: next, toolbar: categories.map(copyCategory), styles: named.map(style => ({ ...style })) };
+    return {
+      params: next,
+      toolbar: categories.map(copyCategory),
+      styles: named.map(style => ({ ...style })),
+      speed: { ...ACTION_SPEED, ...pace },
+      visibility: {
+        schema: copyFloor(seen.schema, DEFAULT_VISIBILITY.schema),
+        thumb: copyFloor(seen.thumb, DEFAULT_VISIBILITY.thumb),
+        print: copyFloor(seen.print, DEFAULT_VISIBILITY.print)
+      }
+    };
+  }
+
+  function setFloor(surface: typeof surfaces[number]['key'], key: typeof floors[number]['key'], raw: string) {
+    const text = raw.trim();
+    const floor = { ...draft.visibility[surface] };
+    if (!text) {
+      delete floor[key];
+    } else {
+      const value = Number(text);
+      if (!Number.isFinite(value) || value <= 0) return;
+      floor[key] = value;
+    }
+    draft = { ...draft, visibility: { ...draft.visibility, [surface]: floor } };
+  }
+
+  function setSpeed(key: typeof paceFields[number]['key'], raw: string) {
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value <= 0) return;
+    draft = { ...draft, speed: { ...draft.speed, [key]: value } };
   }
 
   function varyNames(names: string[]): string[] {
@@ -93,10 +166,14 @@
   const bases = $derived([...new Set(choices.map(choice => choice.element.split('.')[0]))].sort((a, b) => a.localeCompare(b, 'fr')));
   const asked = $derived(paramBase ? choices.filter(choice => choice.element.split('.')[0] === paramBase) : []);
   const askedElements = $derived(new Set(asked.map(choice => choice.element)));
-  const categoryTiles = $derived(categoryDraft ? toolbarTiles(categoryDraft, library) : []);
+  const categoryTiles = $derived(categoryDraft ? toolbarTiles(categoryDraft, library, $uiDark ? 'dark' : 'light') : []);
   const browseFolders = $derived(browse ? childFolders(library, browseDir) : []);
   const browseEntries = $derived(browse ? folderEntries(library, browseDir) : []);
   const pendingChoices = $derived(pending ? paramChoices(pending, library) : []);
+
+  function glyphOf(entry: LibraryEntry): string {
+    return callPreview(entry.id, { x: 0, y: 0 }, libraryFor('', library), $uiDark ? 'dark' : 'light', { ppm: 0, pixels: 36, rules: draft.visibility.thumb });
+  }
 
   function openParams(base: string) {
     const next: ParamSession = {};
@@ -306,7 +383,7 @@
   }
 
   function snapshot(): AppSettings {
-    return copySettings(draft.params, draft.toolbar, draft.styles);
+    return copySettings(draft.params, draft.toolbar, draft.styles, draft.speed, draft.visibility);
   }
 
   function confirm() {
@@ -338,7 +415,7 @@
   }
 
   $effect(() => {
-    if (open && !openedOnce) draft = copySettings(selected, toolbar, styles);
+    if (open && !openedOnce) draft = copySettings(selected, toolbar, styles, speed, visibility);
     openedOnce = open;
     categoryIndex = null;
     categoryDraft = null;
@@ -352,6 +429,29 @@
 
 <Modal title="Réglages" bind:open size="md">
   <div class="flex max-h-[70vh] flex-col gap-5 overflow-auto">
+    <section class="flex flex-col gap-2">
+      <h4 class="text-sm font-semibold">Vitesses, en m/s</h4>
+      <div class="grid grid-cols-2 gap-2">
+        {#each paceFields as item (item.key)}
+          <Label>{item.label}
+            <input class="field mt-1" type="number" min="0.1" step="0.1" value={draft.speed[item.key]} oninput={(event) => setSpeed(item.key, event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : '')} />
+          </Label>
+        {/each}
+      </div>
+    </section>
+    <section class="flex flex-col gap-2">
+      <h4 class="text-sm font-semibold">Lisibilité, en pixels</h4>
+      {#each surfaces as surface (surface.key)}
+        <div class="grid grid-cols-[6rem_1fr_1fr_1fr] items-end gap-2">
+          <span class="pb-2 text-sm">{surface.label}</span>
+          {#each floors as floor (floor.key)}
+            <Label>{floor.label}
+              <input class="field mt-1" type="number" min="0.1" step="0.1" value={draft.visibility[surface.key][floor.key] ?? ''} oninput={(event) => setFloor(surface.key, floor.key, event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : '')} />
+            </Label>
+          {/each}
+        </div>
+      {/each}
+    </section>
     <section class="flex flex-col gap-2">
       <h4 class="text-sm font-semibold">Paramètres par défaut</h4>
       {#if bases.length}
@@ -502,7 +602,7 @@
         <div class="icons">
           {#each browseEntries as entry (entry.id)}
             <button type="button" class="icon pick" onclick={() => pickEntry(entry)}>
-              <span class="glyph" aria-hidden="true">{#if libraryIcon(entry)}{@html libraryIcon(entry)}{/if}</span>
+              <span class="glyph" aria-hidden="true">{#if glyphOf(entry)}{@html glyphOf(entry)}{/if}</span>
               <span class="caption">{entryLabel(entry)}</span>
             </button>
           {/each}

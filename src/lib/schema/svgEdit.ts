@@ -75,6 +75,49 @@ export function setAttr(source: string, index: number, name: string, value: stri
   return source.slice(0, tag.start) + next + source.slice(tag.openEnd);
 }
 
+export function removeAttr(source: string, index: number, name: string): string {
+  const tag = graphicTags(source)[index];
+  if (!tag || !/^[\w:-]+$/.test(name)) return source;
+  const open = source.slice(tag.start, tag.openEnd);
+  const found = new RegExp(`\\s${name}\\s*=\\s*"[^"]*"`, 'i');
+  if (!found.test(open)) return source;
+  return source.slice(0, tag.start) + open.replace(found, '') + source.slice(tag.openEnd);
+}
+
+function rangesOverlap(a: SvgTag, b: SvgTag): boolean {
+  return a.start < b.end && b.start < a.end;
+}
+
+/** Échange la balise avec la voisine qui ne la contient pas. `dir` vaut -1 vers le début, 1 vers la fin. */
+export function moveTag(source: string, index: number, dir: -1 | 1): string {
+  const tags = graphicTags(source);
+  const tag = tags[index];
+  if (!tag) return source;
+  let cursor = index + dir;
+  while (tags[cursor] && rangesOverlap(tag, tags[cursor])) cursor += dir;
+  const other = tags[cursor];
+  if (!other || rangesOverlap(tag, other)) return source;
+  const chunk = source.slice(tag.start, tag.end);
+  const swap = source.slice(other.start, other.end);
+  if (other.start < tag.start) {
+    return source.slice(0, other.start) + chunk + source.slice(other.end, tag.start) + swap + source.slice(tag.end);
+  }
+  return source.slice(0, tag.start) + swap + source.slice(tag.end, other.start) + chunk + source.slice(other.end);
+}
+
+export function setText(source: string, index: number, value: string): string {
+  const tag = graphicTags(source)[index];
+  if (!tag || tag.name !== 'text') return source;
+  const safe = value.replace(/[<>]/g, '');
+  const body = source.slice(tag.openEnd, tag.end);
+  const close = body.match(/<\/text>\s*$/i);
+  if (!close) {
+    const open = source.slice(tag.start, tag.openEnd).replace(/\s*\/>\s*$/, '>');
+    return source.slice(0, tag.start) + `${open}${safe}</text>` + source.slice(tag.openEnd);
+  }
+  return source.slice(0, tag.openEnd) + safe + source.slice(tag.end - close[0].length);
+}
+
 export function removeTag(source: string, index: number): string {
   const tag = graphicTags(source)[index];
   if (!tag) return source;

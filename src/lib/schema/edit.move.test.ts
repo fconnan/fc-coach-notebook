@@ -134,8 +134,8 @@ assert.equal(brought.items[2]['arrow.dribble'].p.x, 57.5);
 assert.equal(brought.items[2]['arrow.dribble'].to.x, 97.5);
 
 const followed = `version: fccn-schema:1
-settings:
-  - inherit-origin: true
+params:
+  - $field.inherit-origin: true
 items:
   - pitch.half: { x: 10, y: 4 }
   - player: { name: 1, x: 12, y: 6 }
@@ -149,21 +149,23 @@ assert.equal(withPitch.items[1].player.x, 2);
 assert.equal(withPitch.items[1].player.y, -24.25);
 
 const framed = `version: fccn-schema:1
-settings:
-  - inherit-origin: true
+params:
+  - $field.inherit-origin: true
 items:
   - pitch.full
   - player: { name: 8, x: 10, y: 4 }
 `;
 const movedFrame = recenter(framed, { x: 0, y: 26.25 }, { x: 34, y: 26.25 });
 const framedDoc = parse(movedFrame) as {
-  settings: Array<Record<string, unknown>>;
+  params: Array<Record<string, unknown>>;
   items: [string, { player: { x: number; y: number } }];
 };
 assert.equal(framedDoc.items[0], 'pitch.full');
 assert.equal(framedDoc.items[1].player.x, 10);
 assert.equal(framedDoc.items[1].player.y, -22.25);
-assert.deepEqual(framedDoc.settings.find(entry => entry.origin), { origin: { x: 34, y: 26.25 } });
+assert.deepEqual(framedDoc.params.find(entry => '$field' in entry), {
+  $field: { 'inherit-origin': true, origin: { x: 34, y: 26.25 } }
+});
 assert.equal(recenter(framed, { x: 0, y: 0 }, { x: 34, y: 52.5 }), framed);
 const again = parse(recenter(recenter(parked))) as { items: [{ player: { x: number; y: number } }] };
 assert.equal(again.items[0].player.x, -3);
@@ -179,16 +181,15 @@ assert.equal(movedGroup.items[0].group.y, -1);
 assert.equal(movedGroup.items[0].group.items[0].player.x, 1);
 
 const page = `version: fccn-schema:1
-settings:
-  - inherit-origin: true
+params:
+  - $field.inherit-origin: true
 items:
   - pitch.full
 `;
 const turned = writeSetting(page, 'pivot', 90);
 const both = writeSetting(turned, 'perspective', 40);
-const posed = parse(both) as { settings: Array<Record<string, unknown>> };
-assert.deepEqual(posed.settings.find(entry => 'pivot' in entry), { pivot: 90 });
-assert.deepEqual(posed.settings.find(entry => 'perspective' in entry), { perspective: 40 });
+const posed = parse(both) as { params: Array<Record<string, unknown>> };
+assert.deepEqual(posed.params.find(entry => '$view' in entry), { $view: { pivot: 90, perspective: 40 } });
 const stepped = writeSetting(both, 'pivot', 180);
 assert.match(stepped, /pivot: 180/);
 assert.equal(stepped.includes('pivot: 90'), false);
@@ -200,6 +201,6 @@ const plain = `version: fccn-schema:1
 items:
   - player: { name: 1, x: 0, y: 0 }
 `;
-assert.match(writeSetting(plain, 'perspective', 20), /settings:\n  - perspective: 20\n/);
+assert.match(writeSetting(plain, 'perspective', 20), /params:\n  - \$view\.perspective: 20\n/);
 
 console.log('edit move ok');

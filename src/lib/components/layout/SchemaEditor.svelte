@@ -1,34 +1,37 @@
 <script lang="ts">
+  import { browser } from '$app/environment';
   import { onDestroy, tick, untrack, type Snippet } from 'svelte';
-  import { get } from 'svelte/store';
   import { parse } from 'yaml';
   import { readSchema } from '$lib/schema/layout';
   import { insertElement, insertLine, insertShape, pitchOfSource } from '$lib/schema/assist';
-  import { addVia, clearArg, cloneItem, ensureId, groupChildRefs, groupItems, groupSchema, inlineGroup, itemAt, itemOffset, moveKnot, movePoint, readArg, readShape, recenter, relocate, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, setAngle, setArg, setSize, setTravel, ungroupItems, writeArrowStyle, writeSetting, writeShape, writeStyle, type KnotRole } from '$lib/schema/edit';
+  import { actionAimsPlayer, addAction, addVia, clearArg, cloneItem, ensureId, groupBlocksUngroup, groupChildRefs, groupHasBox, groupItems, groupSchema, inlineGroup, itemAt, itemOffset, moveKnot, movePoint, passAimsAt, readArg, readKnotTitle, readTitleAt, recenter, rekind, relocate, removeAction, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, retargetPass, setAngle, setArg, setSize, setTravel, shiftEnd, unbindEnd, ungroupItems, writeArg, writeArgToken, writeArrowStyle, writeEngine, writeKnotTitle, writeShape, writeStyle, writeTitle, type KnotRole } from '$lib/schema/edit';
   import { refreshLibrary } from '$lib/schema/preview';
   import { directoryNameIssue } from '$lib/workspace/model';
   import { rememberLibraryFile } from '$lib/workspace/state';
   import type ElementEditDialogComponent from './ElementEditDialog.svelte';
   import { DRAW_SHAPES } from '$lib/editor/drawShapes';
-  import { callDefaults, documentChoices, paramChoices, writeDefaults } from '$lib/schema/parameters';
+  import { callDefaults, declaredParams, documentChoices, paramChoices, writeDefaults, writeParam } from '$lib/schema/parameters';
   import type { LibraryEntry } from '$lib/schema/types';
-  import { toolbarTiles } from '$lib/schema/toolbar';
+  import { toolbarTiles, type ToolbarTile } from '$lib/schema/toolbar';
   import { arrowWrites, styleKind, styleWrites, type ArrowStyle, type ShapeStyle } from '$lib/schema/shapeStyle';
-  import { clearSettings, publishSettings, settings, settingsAsk, storeSettings } from '$lib/schema/viewStyles';
+  import { clearSettings, publishSettings, settings, settingsAsk } from '$lib/schema/viewStyles';
   import { behaviorOf } from '$lib/schema/behavior';
-  import { genreOf } from '$lib/schema/items';
+  import { argsAt, genreOf } from '$lib/schema/items';
+  import { engineField } from '$lib/schema/engineFields';
+  import { buildInspector } from '$lib/schema/inspectorBuild';
   import { libraryFor, paramChoicePreview, recenterFrame, seatedPitchBoxes } from '$lib/schema/scene';
   import ChoiceDialog, { type ChoiceTile } from './ChoiceDialog.svelte';
-  import ShapeStyleDialog from './ShapeStyleDialog.svelte';
   import DrawTools from './DrawTools.svelte';
-  import ObjectBar, { type ObjectTools } from './ObjectBar.svelte';
-  import StyleDialog from './StyleDialog.svelte';
-  import ViewDialog from './ViewDialog.svelte';
+  import type { ObjectTools } from './objectTools';
+  import SchemaInspector from './SchemaInspector.svelte';
+  import SchemaPalette from './SchemaPalette.svelte';
   import DrawingStage from './DrawingStage.svelte';
   import LoadingIcon from './LoadingIcon.svelte';
   import RawWait from './RawWait.svelte';
   import SchemaPreview from './SchemaPreview.svelte';
   import SplitPane from './SplitPane.svelte';
+  import { schemaFill, uiDark } from '$lib/schema/chrome';
+  import { printNow } from '$lib/print/print';
 
   let {
     source,
@@ -39,6 +42,9 @@
     element = false,
     elementId = '',
     bare = false,
+    pane = 'both' as 'raw' | 'schema' | 'both',
+    caption = '',
+    unsaved = false,
     onchange
   }: {
     source: string;
@@ -50,6 +56,12 @@
     elementId?: string;
     /** Édition d’un élément dans une boîte : Monaco et l’aperçu, sans les barres d’éléments, de propriétés et d’animation. */
     bare?: boolean;
+    /** `raw` le YAML, `schema` le dessin, `both` les deux. */
+    pane?: 'raw' | 'schema' | 'both';
+    /** Nom du fichier, affiché dans la barre du schéma. */
+    caption?: string;
+    /** Vrai tant que le fichier diffère de la copie enregistrée. */
+    unsaved?: boolean;
     onchange: (text: string) => void;
   } = $props();
 
@@ -59,20 +71,24 @@
   let fault = $state('');
   let picked = $state('');
   let picker = $state<number | null>(null);
-  let paramKey = $state<string | null>(null);
   let look = $state<{ x: number; y: number; span?: number } | null>(null);
   let fitHome = $state(true);
   let fitZoom = $state<(() => void) | undefined>(undefined);
   let objectCenter = $state<(() => { x: number; y: number } | null) | undefined>(undefined);
   let animation = $state<Snippet | undefined>();
-  let fileStylesOpen = $state(false);
-  let styleOpen = $state(false);
-  let viewOpen = $state(false);
-  let boardPhase = $state(0);
-  let styleRef = $state('');
-  const styleShape = $derived(styleRef ? readShape(source, styleRef) : null);
+  let knot = $state<{ ref: string; role: 'start' | 'via' | 'end'; index: number } | null>(null);
+  let chosen = $state<string[]>([]);
+  let previewApi = $state<{ ungroupFrame: (ref: string) => { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } } | null } | null>(null);
+  const storedPanels = browser ? readPanels() : { left: false, right: false, leftWidth: 240, rightWidth: 256 };
+  let leftFold = $state(storedPanels.left);
+  let rightFold = $state(storedPanels.right);
+  let leftWidth = $state(storedPanels.leftWidth);
+  let rightWidth = $state(storedPanels.rightWidth);
+  let filled = $state(false);
   let objectTools = $state<ObjectTools | null>(null);
-  const propertyTools = $derived(objectTools?.kind ? objectTools : null);
+  let undoField = '';
+  let undoAt = 0;
+  let undoTimer = 0;
   const canModify = $derived.by(() => {
     source;
     return Boolean(picked && canEdit(picked));
@@ -98,6 +114,7 @@
     revealPositionInCenter(position: { lineNumber: number; column: number }): void;
     pushUndoStop(): void;
     trigger(source: string, handlerId: string, payload: null): void;
+    layout(): void;
     executeEdits(source: string, edits: { range: { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number }; text: string }[]): void;
   };
   let yamlEditor: YamlEditor | null = null;
@@ -109,7 +126,7 @@
 
   const currentPitch = $derived(pitchOfSource(source));
   const pickerCategory = $derived(picker === null ? null : $settings.toolbar[picker] || null);
-  const pickerTiles = $derived(pickerCategory ? toolbarTiles(pickerCategory, shownLibrary).filter(tile => tile.entry) : []);
+  const pickerTiles = $derived(pickerCategory ? toolbarTiles(pickerCategory, shownLibrary, $uiDark ? 'dark' : 'light').filter(tile => tile.entry) : []);
   const pickerTitle = $derived(pickerCategory?.name || 'Éléments');
   const elementChoices = $derived<ChoiceTile[]>(pickerTiles.map((tile, index) => ({
     id: String(index),
@@ -117,37 +134,6 @@
     preview: tile.preview,
     current: Boolean(tile.entry && behaviorOf(tile.entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && tile.entry.id === currentPitch)
   })));
-  const curves: { id: 'smooth' | 'line' | 'free'; label: string }[] = [
-    { id: 'smooth', label: 'Courbe' },
-    { id: 'line', label: 'Segments' },
-    { id: 'free', label: 'Bézier' }
-  ];
-  const paramTiles = $derived.by((): ChoiceTile[] => {
-    const key = paramKey;
-    if (!key || !picked || !objectTools) return [];
-    const map = libraryFor('', shownLibrary);
-    if (key === 'curve' && objectTools.shape?.kind) {
-      const kind = objectTools.shape.kind;
-      return curves.map(item => ({
-        id: item.id,
-        label: item.label,
-        current: kind === item.id,
-        preview: paramChoicePreview(source, map, picked, 'curve', item.id)
-      }));
-    }
-    const section = objectTools.sections.find(item => item.key === key);
-    if (!section) return [];
-    const names = section.current && !section.names.includes(section.current) ? [section.current, ...section.names] : section.names;
-    return [
-      { id: '', label: 'Défaut', current: !section.current, preview: paramChoicePreview(source, map, picked, section.key, '') },
-      ...names.map(name => ({
-        id: name,
-        label: name,
-        current: section.current === name,
-        preview: paramChoicePreview(source, map, picked, section.key, name)
-      }))
-    ];
-  });
   const parsedDoc = $derived.by(() => {
     try {
       const doc = readSchema(source);
@@ -177,14 +163,28 @@
     publishSettings(defaultChoices, shownLibrary);
   });
 
-  onDestroy(() => {
-    if (!bare) clearSettings();
+  let fillReady = false;
+  $effect(() => {
+    if (bare) return;
+    const next = filled;
+    if (!fillReady) {
+      fillReady = true;
+      if (browser && sessionStorage.getItem('fctactics.schema.fill') === '1') {
+        filled = true;
+        return;
+      }
+    }
+    schemaFill.set(next);
+    if (browser) sessionStorage.setItem('fctactics.schema.fill', next ? '1' : '0');
   });
 
-  function pickFileStyle(element: string, key: string, value: string) {
-    if ((fileSelected[element]?.[key] || '') === value) return;
-    writeYaml(writeDefaults(source, element, key, value));
-  }
+  onDestroy(() => {
+    window.clearTimeout(undoTimer);
+    if (!bare) {
+      clearSettings();
+      schemaFill.set(false);
+    }
+  });
 
   function choicesOf(element: string) {
     const entry = shownLibrary.find(item => item.id === element);
@@ -195,8 +195,236 @@
     animation = bar;
   }
 
+  function readPanels(): { left: boolean; right: boolean; leftWidth: number; rightWidth: number } {
+    const fallback = { left: false, right: false, leftWidth: 240, rightWidth: 256 };
+    try {
+      const raw = JSON.parse(sessionStorage.getItem('fctactics.schema.panels') || '');
+      const width = (value: unknown, base: number) => {
+        const next = Number(value);
+        return Number.isFinite(next) && next >= 160 ? next : base;
+      };
+      return {
+        left: raw?.left === true,
+        right: raw?.right === true,
+        leftWidth: width(raw?.leftWidth, fallback.leftWidth),
+        rightWidth: width(raw?.rightWidth, fallback.rightWidth)
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  function togglePanel(side: 'left' | 'right') {
+    if (side === 'left') leftFold = !leftFold;
+    else rightFold = !rightFold;
+    savePanels();
+  }
+
+  async function toggleFill() {
+    filled = !filled;
+    await tick();
+    requestAnimationFrame(() => requestAnimationFrame(() => fitZoom?.()));
+  }
+
+  function savePanels() {
+    if (!browser) return;
+    sessionStorage.setItem('fctactics.schema.panels', JSON.stringify({
+      left: leftFold,
+      right: rightFold,
+      leftWidth,
+      rightWidth
+    }));
+  }
+
+  function startGrip(event: PointerEvent, side: 'left' | 'right') {
+    if (event.button !== 0) return;
+    const handle = event.currentTarget;
+    if (!(handle instanceof HTMLElement)) return;
+    const desk = handle.closest('.desk');
+    if (!(desk instanceof HTMLElement)) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const folded = side === 'left' ? leftFold : rightFold;
+    const startWidth = side === 'left' ? leftWidth : rightWidth;
+    let moved = false;
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (Math.abs(dx) < 3) return;
+      moved = true;
+      const delta = side === 'left' ? dx : -dx;
+      const other = side === 'left' ? (rightFold ? 0 : rightWidth) : (leftFold ? 0 : leftWidth);
+      const room = desk.clientWidth - other - 12 - 120;
+      const next = Math.min(Math.max(160, (folded ? 0 : startWidth) + delta), Math.max(160, room));
+      if (side === 'left') {
+        leftWidth = next;
+        leftFold = false;
+      } else {
+        rightWidth = next;
+        rightFold = false;
+      }
+    };
+    const onUp = () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      if (!moved) {
+        if (side === 'left') leftFold = !leftFold;
+        else rightFold = !rightFold;
+      }
+      savePanels();
+    };
+    try { handle.setPointerCapture(event.pointerId); } catch { /* le pointeur n’est plus actif */ }
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+  }
+
+  function selectionKind(ref: string): { id: string; label: string } {
+    if (knot && knot.ref === ref) return { id: 'knot', label: 'Nœud' };
+    if (!ref) return { id: 'page', label: 'Page' };
+    if (/\/actions\/\d+\/(?:run|dribble|pass|shoot)$/.test(ref)) return { id: 'action', label: 'Action' };
+    const name = ref.split('/').pop() || '';
+    const genre = genreOf(name);
+    if (genre === 'pitch') return { id: 'pitch', label: 'Terrain' };
+    if (genre === 'player') return { id: 'actor', label: 'Joueur' };
+    if (genre === 'zone') return { id: 'zone', label: 'Zone' };
+    if (genre === 'svg' || genre === 'arrow') return { id: 'drawing', label: 'Dessin' };
+    return { id: 'element', label: 'Élément' };
+  }
+
+  const selection = $derived(selectionKind(picked));
+  function gestureOf(ref: string, text: string) {
+    const leaf = ref.split('/').pop();
+    const actionKind = leaf === 'run' || leaf === 'dribble' || leaf === 'pass' || leaf === 'shoot' ? leaf : '';
+    const aimsPlayer = Boolean(actionKind && actionAimsPlayer(text, ref));
+    const meet = (actionKind === 'run' || actionKind === 'dribble') && passAimsAt(text, ref)
+      ? readArg(text, ref, 'meet') === 'hold'
+      : null;
+    return { actionKind, aimsPlayer, meet };
+  }
+  const heading = $derived.by(() => {
+    const focus = knot && knot.ref === picked ? knot : null;
+    if (focus) return readKnotTitle(source, focus.ref, focus.role, focus.index);
+    return readTitleAt(source, picked);
+  });
+  const placeHint = $derived(selection.id === 'actor' ? 'Au-dessus du joueur' : selection.id === 'zone' ? 'En haut, dans la zone' : 'Centré');
+  const lockedNow = $derived.by(() => {
+    if (!picked) return false;
+    const raw = readArg(source, picked, 'locked');
+    if (raw == null) return genreOf(picked.split('/').pop() || '') === 'pitch';
+    return raw === 'true';
+  });
+  const canGroupNow = $derived.by(() => {
+    if (chosen.length < 2) return false;
+    const parent = (item: string) => item.split('/').slice(0, -2).join('/');
+    const key = parent(chosen[0]);
+    return chosen.every(item => parent(item) === key);
+  });
+  const canUngroupNow = $derived(chosen.length === 1 && chosen[0].endsWith('/group') && !groupHasBox(source, chosen[0]));
+  const ungroupHint = $derived(chosen.length === 1 && groupBlocksUngroup(source, chosen[0]) ? 'le groupe parent a déjà un terrain' : '');
+  const inspector = $derived.by(() => {
+    const page = !picked;
+    const knotOnly = selection.id === 'knot';
+    const map = libraryFor('', shownLibrary);
+    const params: Array<{ key: string; names: string[]; current: string; options: { value: string; label: string; preview?: string }[] }> = [];
+    if (!page && !knotOnly && picked) {
+      if (objectTools?.shape?.kind) {
+        const names = [
+          { value: 'smooth', label: 'Courbe' },
+          { value: 'line', label: 'Segments' },
+          { value: 'free', label: 'Bézier' }
+        ];
+        params.push({
+          key: 'curve',
+          names: names.map(item => item.value),
+          current: objectTools.shape.kind,
+          options: names.map(item => ({ ...item, preview: paramChoicePreview(source, map, picked, 'curve', item.value) }))
+        });
+      }
+      for (const section of objectTools?.sections || []) {
+        const names = section.current && !section.names.includes(section.current) ? [section.current, ...section.names] : section.names;
+        params.push({
+          key: section.key,
+          names,
+          current: section.current,
+          options: [
+            { value: '', label: 'Défaut', preview: paramChoicePreview(source, map, picked, section.key, '') },
+            ...names.map(name => ({ value: name, label: name, preview: paramChoicePreview(source, map, picked, section.key, name) }))
+          ]
+        });
+      }
+    }
+    const entry = element
+      ? shownLibrary.find(item => item.id === elementId || item.file === elementId || item.file.endsWith(`/${elementId}`))
+      : undefined;
+    const selfName = entry?.id.split('.').pop() || '';
+    const choiceNames = new Map((entry ? paramChoices(entry, shownLibrary) : []).map(item => [item.key, item.names]));
+    return buildInspector({
+      page,
+      knot: knotOnly,
+      label: page ? 'Fond' : selection.label,
+      editable: canModify,
+      locked: lockedNow,
+      canGroup: canGroupNow,
+      canUngroup: canUngroupNow,
+      ungroupTitle: ungroupHint,
+      title: heading.text,
+      dx: heading.dx,
+      dy: heading.dy,
+      placeHint,
+      doc: parsedDoc,
+      author: page && entry ? declaredParams(entry, shownLibrary).map(item => ({ key: item.key, value: item.value, names: choiceNames.get(item.key) || [] })) : [],
+      defaults: page
+        ? fileChoices
+          .filter(item => !element || (item.element !== selfName && item.element !== entry?.id))
+          .map(item => ({ element: item.element, key: item.key, names: item.names, current: fileSelected[item.element]?.[item.key] || '' }))
+        : [],
+      params,
+      name: picked ? readArg(source, picked, 'name') || '' : '',
+      args: parsedDoc && picked ? argsAt(parsedDoc, picked) : null,
+      style: knotOnly ? null : objectTools?.style || null,
+      styles: $settings.styles || [],
+      arrow: knotOnly || page ? null : objectTools?.arrowStyle || null,
+      canAdd: Boolean(objectTools?.shape?.canAdd || objectTools?.arrow?.canAdd),
+      canRemove: Boolean(objectTools?.shape?.canRemove || objectTools?.arrow?.canRemove),
+      canDelete: Boolean(picked && !knotOnly && objectTools),
+      ...gestureOf(page || knotOnly ? '' : picked, source)
+    });
+  });
+
+  function titleItem(ref: string, role: 'start' | 'via' | 'end' | null, index: number, text: string, dx: number, dy: number) {
+    const editor = yamlEditor;
+    if (!editor) return;
+    const current = editor.getValue();
+    const next = role
+      ? writeKnotTitle(current, ref, role, index, text, dx, dy)
+      : writeTitle(current, ref, text, dx, dy);
+    writeItem(ref && ref !== 'page' ? ref : '', next, false);
+  }
+
+  function commitTitle(text: string, dx: number, dy: number) {
+    const focus = knot && knot.ref === picked ? knot : null;
+    titleItem(focus?.ref || picked || 'page', focus?.role ?? null, focus?.index ?? 0, text, dx, dy);
+  }
+
+  function insertTile(tile: ToolbarTile) {
+    const entry = tile.entry;
+    if (!entry) return;
+    if (behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && entry.id === currentPitch) return;
+    assist(() => insertElement(source, entry, shownLibrary, look, tile.args));
+  }
+
+  function groupSelection() {
+    if (chosen.length >= 2) groupDrawn(chosen);
+  }
+
+  function ungroupSelection() {
+    const ref = picked;
+    const frame = previewApi?.ungroupFrame(ref);
+    if (!frame) return;
+    ungroupDrawn(ref, frame);
+  }
+
   /** Une action du dessin = un pas d’annulation Monaco. Sans arrêt, Ctrl+Z revient au début. */
-  function commitYaml(next: string) {
+  function commitYaml(next: string, field = '') {
     const editor = yamlEditor;
     const model = editor?.getModel();
     if (!editor || !model) {
@@ -204,19 +432,24 @@
       return;
     }
     if (next === editor.getValue()) return;
-    editor.pushUndoStop();
+    const now = Date.now();
+    const merge = Boolean(field && field === undoField && now - undoAt < 600);
+    if (!merge) editor.pushUndoStop();
+    const keep = picked;
     editor.executeEdits('schema', [{ range: model.getFullModelRange(), text: next }]);
-    editor.pushUndoStop();
+    undoField = field;
+    undoAt = now;
+    window.clearTimeout(undoTimer);
+    if (field) undoTimer = window.setTimeout(() => editor.pushUndoStop(), 600);
+    else editor.pushUndoStop();
+    if (keep) {
+      picked = keep;
+      revealItem(keep, false);
+    }
   }
 
   function writeYaml(next: string) {
     commitYaml(next);
-  }
-
-  function acceptView(pose: { turn: number; tilt: number }) {
-    const current = yamlEditor?.getValue() || source;
-    const next = writeSetting(writeSetting(current, 'pivot', pose.turn || null), 'perspective', pose.tilt || null);
-    writeYaml(next);
   }
 
   /** Centre le terrain, ou l’emprise des objets, puis cadre le dessin à 100 %. */
@@ -285,7 +518,7 @@
     const editor = yamlEditor;
     if (!editor) return;
     const current = editor.getValue();
-    writeItem(ref, value ? setArg(current, ref, key, value) : clearArg(current, ref, key), false);
+    writeItem(ref, value ? writeArg(current, ref, key, value) : clearArg(current, ref, key), false);
   }
 
   function turnItem(ref: string, angle: number) {
@@ -519,9 +752,33 @@
     revealItem(ref, focus);
   }
 
-  function knotItem(ref: string, role: KnotRole, index: number, x: number, y: number, bind?: { link?: string; at?: string; owner?: string } | null) {
+  function knotItem(ref: string, role: KnotRole, index: number, x: number, y: number, bind?: { link?: string; at?: string; owner?: string } | { pair: true } | null) {
     const editor = yamlEditor;
     if (!editor) return;
+    if (bind && 'pair' in bind) {
+      writeItem(ref, shiftEnd(editor.getValue(), ref, role === 'start' ? 'start' : 'end', x, y, undefined));
+      return;
+    }
+    if (/\/actions\/\d+\/pass$/.test(ref) && role === 'end' && bind && (bind.link || '').includes(':')) {
+      let current = editor.getValue();
+      const link = bind.link || '';
+      const cut = link.indexOf(':');
+      const team = link.slice(0, cut);
+      const raw = link.slice(cut + 1);
+      const name = /^-?\d+$/.test(raw) ? Number(raw) : raw;
+      let moment = 'start';
+      if (bind.at === 'end' && bind.owner) {
+        const made = ensureId(current, bind.owner);
+        current = made.source;
+        if (made.id) moment = made.id;
+      }
+      writeItem(ref, retargetPass(current, ref, { team, name, at: moment }));
+      return;
+    }
+    if (/\/actions\/\d+\/pass$/.test(ref) && role === 'end' && !bind) {
+      writeItem(ref, retargetPass(editor.getValue(), ref, { x, y }));
+      return;
+    }
     let current = editor.getValue();
     let link = bind?.link || '';
     if (bind && !link && bind.owner) {
@@ -530,7 +787,17 @@
       link = made.id;
     }
     const tied = bind && link ? { link, at: bind.at || 'c' } : bind === undefined ? undefined : null;
+    if (role === 'start' || role === 'end') {
+      writeItem(ref, shiftEnd(current, ref, role, x, y, tied));
+      return;
+    }
     writeItem(ref, moveKnot(current, ref, role, index, x, y, tied));
+  }
+
+  function unbindItem(ref: string, end: 'start' | 'end', point?: { x: number; y: number }) {
+    const editor = yamlEditor;
+    if (!editor) return;
+    writeItem(ref, unbindEnd(editor.getValue(), ref, end, point), false);
   }
 
   function viaItem(ref: string, action: 'add' | 'remove', index: number, x = 0, y = 0) {
@@ -568,10 +835,6 @@
     }
   }
 
-  function openPicker(index: number) {
-    picker = index;
-  }
-
   function pickElement(id: string) {
     const tile = pickerTiles[Number(id)];
     const entry = tile?.entry;
@@ -581,41 +844,170 @@
     assist(() => insertElement(source, entry, shownLibrary, look, tile.args));
   }
 
-  function openParam(key: string, ref = picked) {
-    if (key === 'style') {
-      styleRef = ref || picked;
-      styleOpen = true;
-      return;
-    }
-    paramKey = key;
-  }
-
-  function applyStyle(ref: string, next: ShapeStyle) {
+  function applyStyle(ref: string, next: ShapeStyle, field = '') {
     const kind = styleKind(ref);
     if (!kind) return;
     const current = yamlEditor?.getValue() || source;
-    commitYaml(writeStyle(current, ref, styleWrites(kind, next)));
+    commitYaml(writeStyle(current, ref, styleWrites(kind, next)), field);
   }
 
-  function applyArrow(ref: string, next: ArrowStyle) {
+  function applyArrow(ref: string, next: ArrowStyle, field = '') {
     const current = yamlEditor?.getValue() || source;
-    commitYaml(writeArrowStyle(current, ref, arrowWrites(next)));
+    commitYaml(writeArrowStyle(current, ref, arrowWrites(next)), field);
   }
 
-  function storeNamed(next: ShapeStyle[]): Promise<boolean> {
-    return storeSettings({ ...get(settings), styles: next });
+  function enginePayload(path: string, value: string): unknown {
+    const field = engineField(path);
+    if (!field || value === '') return null;
+    if (field.kind === 'bool') return value === 'true';
+    if (field.kind === 'number') {
+      const number = Number(value);
+      return Number.isFinite(number) ? number : null;
+    }
+    if (field.kind === 'list') return value.trim().split(/\s+/).filter(Boolean);
+    if (field.path === 'field.origin') {
+      const [x, y] = value.trim().split(/[\s,]+/).map(Number);
+      return { x: Number.isFinite(x) ? x : 0, y: Number.isFinite(y) ? y : 0 };
+    }
+    if (field.kind === 'object') {
+      try { return JSON.parse(value) as unknown; } catch { return null; }
+    }
+    return value;
   }
 
-  function pickParam(value: string) {
-    const key = paramKey;
-    const tools = objectTools;
-    paramKey = null;
-    if (!key || !tools) return;
-    if (key === 'curve' && (value === 'smooth' || value === 'line' || value === 'free')) {
-      tools.setKind(value);
+  function writeItemEngine(current: string, ref: string, path: string, value: string): string {
+    const field = engineField(path);
+    if (!field) return current;
+    const key = `$${path}`;
+    let next = current;
+    if (!value) next = clearArg(next, ref, key);
+    else if (field.kind === 'list') {
+      const names = value.trim().split(/\s+/).filter(Boolean);
+      next = names.length ? writeArgToken(current, ref, key, `[${names.join(', ')}]`) : clearArg(current, ref, key);
+    } else next = writeArg(current, ref, key, value);
+    if (field.legacy) next = clearArg(next, ref, field.legacy);
+    return next;
+  }
+
+  function patchStyle(id: string, value: string, live: boolean) {
+    const style = objectTools?.style;
+    if (!style || !picked) return;
+    const next: ShapeStyle = { ...style };
+    if (id === 'style.fill') next.fill = value || null;
+    else if (id === 'style.fillOpacity') next.fillOpacity = Number(value);
+    else if (id === 'style.stroke') next.stroke = value || null;
+    else if (id === 'style.strokeWidth') next.strokeWidth = Number(value);
+    else if (id === 'style.dash' && (value === 'plein' || value === 'pointille' || value === 'tirets' || value === 'tiret-point')) next.dash = value;
+    else return;
+    applyStyle(picked, next, live ? id : '');
+  }
+
+  function patchArrow(id: string, value: string, live: boolean) {
+    const arrow = objectTools?.arrowStyle;
+    if (!arrow || !picked) return;
+    const next: ArrowStyle = { ...arrow };
+    if (id === 'arrow.motif' && (value === 'none' || value === 'sine' || value === 'zigzag')) next.motif = value;
+    else if (id === 'arrow.wave') next.wave = Number(value);
+    else if (id === 'arrow.amp') next.amp = Number(value);
+    else if (id === 'arrow.head' && (value === 'none' || value === 'start' || value === 'end' || value === 'both')) next.head = value;
+    else if (id === 'arrow.width') next.width = Number(value);
+    else if (id === 'arrow.dash' && (value === 'plein' || value === 'pointille' || value === 'tirets' || value === 'tiret-point')) next.dash = value;
+    else if (id === 'arrow.ink') next.ink = value || next.ink;
+    else if (id === 'arrow.curve' && (value === 'line' || value === 'smooth' || value === 'free')) next.curve = value;
+    else return;
+    applyArrow(picked, next, live ? id : '');
+  }
+
+  function onInspector(id: string, value: string, live: boolean) {
+    const current = yamlEditor?.getValue() || source;
+    const field = live ? id : '';
+    if (id.startsWith('style.')) {
+      patchStyle(id, value, live);
       return;
     }
-    tools.setParam(key, value);
+    if (id.startsWith('arrow.')) {
+      patchArrow(id, value, live);
+      return;
+    }
+    if (id.startsWith('author:')) {
+      commitYaml(writeParam(current, id.slice(7), value), field);
+      return;
+    }
+    if (id.startsWith('default:')) {
+      const rest = id.slice(8);
+      const cut = rest.lastIndexOf(':');
+      if (cut <= 0) return;
+      commitYaml(writeDefaults(current, rest.slice(0, cut), rest.slice(cut + 1), value), field);
+      return;
+    }
+    if (id.startsWith('param:')) {
+      const key = id.slice(6);
+      if (key === 'curve' && (value === 'smooth' || value === 'line' || value === 'free')) {
+        objectTools?.setKind(value);
+        return;
+      }
+      if (objectTools) objectTools.setParam(key, value);
+      else if (picked) paramItem(picked, key, value);
+      return;
+    }
+    if (id === 'name' && picked) {
+      commitYaml(value ? writeArg(current, picked, 'name', value) : clearArg(current, picked, 'name'), field);
+      return;
+    }
+    if (id === 'ball' && picked) {
+      ballItem(picked, value === 'true');
+      return;
+    }
+    if (id === 'action:kind' && picked && (value === 'run' || value === 'dribble' || value === 'pass' || value === 'shoot')) {
+      rekindItem(picked, value);
+      return;
+    }
+    if (id === 'action:meet' && picked) {
+      meetItem(picked, value === 'true');
+      return;
+    }
+    if (id.startsWith('engine:')) {
+      const path = id.slice(7);
+      if (!picked) commitYaml(writeEngine(current, path, enginePayload(path, value)), field);
+      else commitYaml(writeItemEngine(current, picked, path, value), field);
+      return;
+    }
+    if (id === 'place:lock') {
+      if (picked) lockItem(picked, value === 'true');
+      return;
+    }
+    if (id === 'place:title') {
+      commitTitle(value, heading.dx, heading.dy);
+      return;
+    }
+    if (id === 'place:dx' || id === 'place:dy') {
+      const dx = id === 'place:dx' ? Number(value) : heading.dx;
+      const dy = id === 'place:dy' ? Number(value) : heading.dy;
+      commitTitle(heading.text, dx, dy);
+      return;
+    }
+    if (id === 'place:angle' && picked) {
+      commitYaml(setAngle(current, picked, Number(value) || 0), field);
+      return;
+    }
+    if (id === 'place:mirror' && picked) {
+      commitYaml(value === 'true' ? writeArg(current, picked, 'mirror', 'true') : clearArg(current, picked, 'mirror'), field);
+      return;
+    }
+    if (id.startsWith('place:') && picked) {
+      const key = id.slice(6);
+      commitYaml(value ? writeArg(current, picked, key, value) : clearArg(current, picked, key), field);
+    }
+  }
+
+  function onInspectorAction(id: string) {
+    if (id === 'group') groupSelection();
+    else if (id === 'ungroup') ungroupSelection();
+    else if (id === 'recenter') void recenterPage();
+    else if (id === 'edit' && picked) openEdit(picked);
+    else if (id === 'add-point') objectTools?.addPoint();
+    else if (id === 'remove-point') objectTools?.removePoint();
+    else if (id === 'remove') objectTools?.remove();
   }
 
   function drawShape(kind: string) {
@@ -686,9 +1078,46 @@
   function forgetDrawn(ref: string | string[]) {
     const refs = (Array.isArray(ref) ? ref : [ref]).filter(Boolean);
     if (!refs.length) return;
-    const current = yamlEditor?.getValue() || source;
-    writeYaml(removeItems(current, refs));
+    const actions = refs.filter(item => /\/actions\/\d+\//.test(item))
+      .sort((a, b) => Number(b.match(/\/actions\/(\d+)\//)?.[1] || 0) - Number(a.match(/\/actions\/(\d+)\//)?.[1] || 0));
+    const rest = refs.filter(item => !/\/actions\/\d+\//.test(item));
+    let current = yamlEditor?.getValue() || source;
+    for (const item of actions) current = removeAction(current, item);
+    if (rest.length) current = removeItems(current, rest);
+    writeYaml(current);
     if (refs.includes(picked)) picked = '';
+  }
+
+  function rekindItem(ref: string, kind: 'run' | 'dribble' | 'pass' | 'shoot') {
+    const editor = yamlEditor;
+    if (!editor) return;
+    const made = rekind(editor.getValue(), ref, kind);
+    if (!made.ref) return;
+    if (picked === ref) picked = made.ref;
+    writeItem(made.ref, made.source, false);
+  }
+
+  function actItem(playerRef: string, kind: 'run' | 'dribble' | 'pass' | 'shoot', to: { x: number; y: number }, at?: number) {
+    const editor = yamlEditor;
+    if (!editor) return;
+    const made = addAction(editor.getValue(), playerRef, kind, to, at);
+    if (!made.ref) return;
+    picked = made.ref;
+    writeItem(made.ref, made.source, false);
+  }
+
+  function ballItem(playerRef: string, give: boolean) {
+    const editor = yamlEditor;
+    if (!editor) return;
+    const current = editor.getValue();
+    writeItem(playerRef, give ? setArg(current, playerRef, 'ball', 'true') : clearArg(current, playerRef, 'ball'), false);
+  }
+
+  function meetItem(ref: string, hold: boolean) {
+    const editor = yamlEditor;
+    if (!editor) return;
+    const current = editor.getValue();
+    writeItem(ref, hold ? setArg(current, ref, 'meet', 'hold') : clearArg(current, ref, 'meet'), false);
   }
 
   function reshape(ref: string, attrs: Record<string, string>, tag?: string) {
@@ -705,10 +1134,7 @@
     if (own) {
       if (top !== own) return;
     } else if (open.length || [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].length) return;
-    if (event.key === 'Escape') {
-      picker = null;
-      paramKey = null;
-    }
+    if (event.key === 'Escape') picker = null;
     const target = event.target;
     if (!(target instanceof Element) || !yamlEditor) return;
     if (target.closest('input, textarea, select, [contenteditable="true"], .monaco-editor')) return;
@@ -721,16 +1147,6 @@
     event.preventDefault();
     yamlEditor.trigger('keyboard', undo ? 'undo' : 'redo', null);
   }
-
-  $effect(() => {
-    const key = paramKey;
-    if (!key) return;
-    const tools = objectTools;
-    const known = key === 'curve'
-      ? Boolean(tools?.shape?.kind)
-      : Boolean(tools?.sections.some(section => section.key === key));
-    if (!known) paramKey = null;
-  });
 
   $effect(() => {
     if (!loaded) return;
@@ -764,17 +1180,15 @@
       editorReady = false;
     };
   });
+
+  $effect(() => {
+    if (pane === 'schema') return;
+    yamlEditor?.layout();
+  });
 </script>
 
 <svelte:window onkeydown={onPickerKey} />
 
-{#snippet propertyBar()}
-  {#if propertyTools}
-    <ObjectBar tools={propertyTools} editable={canModify} onedit={() => { if (picked) openEdit(picked); }} onopen={(key) => openParam(key)} />
-  {:else}
-    <ObjectBar page={{ kind: 'Page' }} onvue={() => viewOpen = true} />
-  {/if}
-{/snippet}
 <div class="flex h-full min-h-0 flex-col" bind:this={root}>
 {#if fault}<p class="fault">{fault}</p>{/if}
 {#snippet zoomButton()}
@@ -784,13 +1198,13 @@
 {/snippet}
 {#snippet board()}
   {#if loaded}
-    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:fitHome bind:fitZoom bind:objectCenter pageTurn={pageTurn} pageTilt={pageTilt} bind:objectTools bind:phaseIndex={boardPhase} {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onstyles={bare ? undefined : () => fileStylesOpen = true} onrecenter={recenterPage} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onparam={paramItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} />
+    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:this={previewApi} bind:knot bind:chosen bind:fitHome bind:fitZoom bind:objectCenter pageTurn={pageTurn} pageTilt={pageTilt} bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onrecenter={recenterPage} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onparam={paramItem} onact={actItem} onrekind={rekindItem} onunbind={unbindItem} onball={ballItem} onmeet={meetItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} ontitle={titleItem} />
   {:else}
     <div class="flex h-full items-center justify-center text-body"><LoadingIcon /></div>
   {/if}
 {/snippet}
 {#if bare}
-<SplitPane view="element-yaml" class="min-h-0 flex-1">
+<SplitPane view="element-yaml" solo={pane === 'raw' ? 'left' : pane === 'schema' ? 'right' : null} class="min-h-0 flex-1">
   {#snippet left()}
   <div class="panel editor">
     <RawWait ready={editorReady} error={fault}>
@@ -811,7 +1225,7 @@
   {/snippet}
 </SplitPane>
 {:else}
-<SplitPane view={element ? 'element-yaml' : 'exercise-schema'} class="min-h-0 flex-1">
+<SplitPane view={element ? 'element-yaml' : 'exercise-schema'} solo={pane === 'raw' ? 'left' : pane === 'schema' ? 'right' : null} class="min-h-0 flex-1">
   {#snippet left()}
   <div class="panel editor">
     <RawWait ready={editorReady} error={fault}>
@@ -820,31 +1234,69 @@
   </div>
   {/snippet}
   {#snippet right()}
-  <DrawingStage class="schema-stage" context={propertyBar}>
-    {#snippet top()}
-      {#if loaded}
-        {#if $settings.toolbar.length}
-          {#each $settings.toolbar as category, index (`${category.name}:${index}`)}
-            <button type="button" class="tool" onclick={() => openPicker(index)}>{category.name}</button>
-          {/each}
+  <div class="desk">
+    <div class="toolbar">
+      <button type="button" class="pane" aria-pressed={!leftFold} aria-label={leftFold ? 'Afficher la palette' : 'Masquer la palette'} title={leftFold ? 'Afficher la palette' : 'Masquer la palette'} onclick={() => togglePanel('left')}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M9 4.5v15" stroke="currentColor" stroke-width="1.6"/>
+          {#if !leftFold}<rect x="4.3" y="5.3" width="4" height="13.4" fill="currentColor" opacity="0.28"/>{/if}
+        </svg>
+      </button>
+      <span class="caption">{caption}{#if unsaved && caption}*{/if}</span>
+      <div class="tools">
+      <button type="button" class="print" aria-label="Imprimer" title="Imprimer" onclick={() => { void printNow({ kind: 'schema', at, id: exerciseId, source, element, elementId }); }}>Imprimer</button>
+      <button type="button" class="pane" aria-pressed={!rightFold} aria-label={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} title={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} onclick={() => togglePanel('right')}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M15 4.5v15" stroke="currentColor" stroke-width="1.6"/>
+          {#if !rightFold}<rect x="15.7" y="5.3" width="4" height="13.4" fill="currentColor" opacity="0.28"/>{/if}
+        </svg>
+      </button>
+      <span class="sep"></span>
+      <button type="button" class="pane" aria-pressed={filled} aria-label={filled ? 'Restaurer' : 'Agrandir'} title={filled ? 'Restaurer' : 'Agrandir'} onclick={toggleFill}>
+        {#if filled}
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path d="M9 4.5v4.5H4.5M15 4.5v4.5h4.5M9 19.5v-4.5H4.5M15 19.5v-4.5h4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
         {:else}
-          <button type="button" class="tool" onclick={() => settingsAsk.set(true)}>Réglages</button>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
         {/if}
-      {:else}
-        <LoadingIcon />
-      {/if}
-    {/snippet}
-    {#snippet draw()}
-      <DrawTools part="draw" shapes={DRAW_SHAPES} oninsert={drawShape} />
-    {/snippet}
-    {#snippet zoom()}
-      {@render zoomButton()}
-    {/snippet}
-    {#snippet bottom()}
-      {#if animation}{@render animation()}{/if}
-    {/snippet}
-    {@render board()}
-  </DrawingStage>
+      </button>
+      </div>
+    </div>
+    <div class="columns">
+    {#if !leftFold}
+      <div class="slot" style:width="{leftWidth}px">
+        <SchemaPalette library={shownLibrary} oninsert={insertTile} ondraw={drawShape} onsettings={() => settingsAsk.set(true)} />
+        <button type="button" class="grip" aria-label="Replier la palette" onpointerdown={(event) => startGrip(event, 'left')}></button>
+      </div>
+    {/if}
+    <DrawingStage class="schema-stage">
+      {#snippet zoom()}
+        {@render zoomButton()}
+      {/snippet}
+      {#snippet bottom()}
+        {#if animation}{@render animation()}{/if}
+      {/snippet}
+      {@render board()}
+    </DrawingStage>
+    {#if !rightFold}
+    <div class="slot" style:width="{rightWidth}px">
+    <button type="button" class="grip edge-left" aria-label="Replier les propriétés" onpointerdown={(event) => startGrip(event, 'right')}></button>
+    <SchemaInspector
+      title={inspector.title}
+      tabs={inspector.tabs}
+      onfield={onInspector}
+      onaction={onInspectorAction}
+      onswatch={(style) => { if (picked) applyStyle(picked, style); }}
+    />
+    </div>
+    {/if}
+    </div>
+  </div>
   {/snippet}
 </SplitPane>
 {/if}
@@ -859,47 +1311,120 @@
   onchoose={pickElement}
   oncancel={() => picker = null}
 />
-<ChoiceDialog
-  open={paramKey !== null}
-  title={paramKey || ''}
-  choices={paramTiles}
-  onchoose={pickParam}
-  oncancel={() => paramKey = null}
-/>
-
-<ViewDialog
-  bind:open={viewOpen}
-  turn={pageTurn}
-  tilt={pageTilt}
-  {source}
-  library={shownLibrary}
-  {at}
-  {exerciseId}
-  {element}
-  {elementId}
-  onok={acceptView}
-/>
-
-<ShapeStyleDialog
-  bind:open={styleOpen}
-  style={objectTools?.style}
-  arrow={objectTools?.arrowStyle}
-  shape={styleShape}
-  styles={$settings.styles}
-  onok={(next) => { if (styleRef) applyStyle(styleRef, next); }}
-  onarrow={(next) => { if (styleRef) applyArrow(styleRef, next); }}
-  onstore={storeNamed}
-/>
-
-<StyleDialog
-  bind:open={fileStylesOpen}
-  title="Styles du schéma"
-  choices={fileChoices}
-  selected={fileSelected}
-  onpick={pickFileStyle}
-/>
-
 <style>
+  .desk {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+    border: 1px solid var(--color-default-medium);
+    border-radius: var(--radius-base);
+    background: var(--color-neutral-primary);
+  }
+  .toolbar {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.15rem;
+    min-height: 2.25rem;
+    border-bottom: 1px solid var(--color-default-medium);
+    background: var(--color-neutral-primary);
+    padding: 0.2rem 0.45rem;
+  }
+  .caption {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    padding: 0 0.45rem;
+    color: var(--color-heading);
+    font-size: 0.8rem;
+    font-weight: 400;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tools {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.15rem;
+  }
+  .print {
+    height: 1.85rem;
+    padding: 0 0.45rem;
+    border: 0;
+    background: transparent;
+    color: var(--color-heading);
+    cursor: pointer;
+    font-size: 0.8rem;
+  }
+  .pane {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.85rem;
+    height: 1.85rem;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    padding: 0;
+    color: var(--color-heading);
+    box-shadow: none;
+    cursor: pointer;
+  }
+  .pane:hover,
+  .pane[aria-pressed="true"] { background: transparent; }
+  .pane svg { width: 18px; height: 18px; flex: 0 0 auto; }
+  .sep {
+    width: 1px;
+    height: 1.1rem;
+    margin: 0 0.2rem;
+    background: var(--color-default-medium);
+  }
+  .columns {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  .slot {
+    position: relative;
+    display: flex;
+    flex: 0 0 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  .grip {
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    bottom: 0;
+    right: -3px;
+    width: 6px;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    cursor: col-resize;
+  }
+  .grip.edge-left { right: auto; left: -3px; }
+  .grip::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 2px;
+    width: 1px;
+    background: var(--color-default-medium);
+  }
+  .grip:hover,
+  .grip:focus-visible { background: color-mix(in srgb, var(--color-heading) 18%, transparent); }
+  .desk :global(.schema-stage) {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: 0;
+    border-radius: 0;
+  }
   .editor { overflow: hidden; }
   .editor {
     display: flex;
@@ -918,7 +1443,7 @@
     border-radius: var(--radius-base);
     background: var(--color-neutral-primary);
   }
-  .tool, .zoom {
+  .zoom {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -936,7 +1461,7 @@
     cursor: pointer;
     transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
   }
-  .tool:hover, .zoom:hover {
+  .zoom:hover {
     border-color: #166534;
     box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12);
     transform: translateY(-1px);

@@ -14,8 +14,9 @@ const scene: Scene = {
   players: [],
   marks: [],
   arrows: [],
-  ball: { x: 29.5, y: 52.5, svg: '', radius: 0.2 },
-  phases: []
+  balls: [{ x: 29.5, y: 52.5, svg: '', radius: 0.2 }],
+  steps: [],
+  duration: 0
 };
 
 const svg = renderSvg(scene);

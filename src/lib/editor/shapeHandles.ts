@@ -6,6 +6,15 @@ export function holdRotateCursor(): () => void {
   return () => document.documentElement.classList.remove('fc-spinning');
 }
 
+/** Trait ouvert : il ne se translate pas, seuls ses points bougent. */
+export function openStroke(tag: string, fill = ''): boolean {
+  const name = tag.toLowerCase();
+  if (name === 'line' || name === 'polyline') return true;
+  if (name !== 'path') return false;
+  const ink = fill.trim().toLowerCase();
+  return !ink || ink === 'none' || ink === 'transparent';
+}
+
 const NS = 'http://www.w3.org/2000/svg';
 
 export type ShapeBinding = {
@@ -28,7 +37,28 @@ export type ShapeBinding = {
   snap?: (event: PointerEvent, start: PointerEvent, moving: { x: number; y: number }[]) => { clientX: number; clientY: number };
   /** Retire les repères au relâchement. */
   snapEnd?: () => void;
+  /** Cible sous le pointeur, pour une extrémité. */
+  aim?: (event: PointerEvent) => { link?: string; at?: string; owner?: string } | null;
+  /** Cette extrémité est déjà liée. */
+  bound?: (end: 'start' | 'end') => boolean;
+  /** Liée à un objet, pas à une autre extrémité : le point ne se prend pas. */
+  pinned?: (end: 'start' | 'end') => boolean;
+  /**
+   * Relâchement d'une extrémité.
+   * `commit` écrit la géométrie seule. `keep` : l'appelant a écrit. `back` : revenir au départ.
+   */
+  finish?: (end: 'start' | 'end', attrs: ShapeAttrs, hit: { link?: string; at?: string; owner?: string } | null) => 'commit' | 'keep' | 'back';
 };
+
+function extremity(tag: string, knots: { role: string }[], index: number): 'start' | 'end' | null {
+  const name = tag.toLowerCase();
+  if (name !== 'line' && name !== 'path' && name !== 'polyline' && name !== 'polygon') return null;
+  const anchors = knots.map((knot, at) => ({ knot, at })).filter(item => item.knot.role === 'anchor');
+  if (anchors.length < 2) return null;
+  if (anchors[0].at === index) return 'start';
+  if (anchors[anchors.length - 1].at === index) return 'end';
+  return null;
+}
 
 function unitOf(root: SVGSVGElement, pixels: number): number {
   const scale = root.getScreenCTM()?.a;
@@ -96,6 +126,7 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
   const knotsOn = binding.knots !== false;
   let attrs = { ...binding.attrs };
   let body: ((event: PointerEvent) => void) | null = null;
+  let live: { end: 'start' | 'end'; on: boolean } | null = null;
 
   const paint = () => {
     group.querySelectorAll('[data-shape-ui]').forEach(item => item.remove());
@@ -121,20 +152,35 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
           group.appendChild(line);
         }
       }
+      const end = extremity(tag, knots, index);
+      const pinned = end ? binding.pinned?.(end) === true : false;
+      const linked = end ? (live?.end === end ? live.on : binding.bound?.(end) === true) : false;
       const handle = document.createElementNS(NS, 'circle');
       handle.setAttribute('data-shape-ui', '1');
       handle.setAttribute('cx', String(at.x));
       handle.setAttribute('cy', String(at.y));
       handle.setAttribute('r', String(unitOf(root, knot.role === 'control' ? 4 : 6)));
-      handle.setAttribute('fill', knot.role === 'control' ? '#fde047' : '#ffffff');
-      handle.setAttribute('stroke', '#111827');
+      handle.setAttribute('fill', linked ? '#ef4444' : knot.role === 'control' ? '#fde047' : '#ffffff');
+      handle.setAttribute('stroke', linked ? '#7f1d1d' : '#111827');
       handle.setAttribute('stroke-width', String(unit));
-      handle.setAttribute('cursor', 'grab');
+      handle.setAttribute('cursor', pinned ? 'default' : 'grab');
+      if (pinned) handle.setAttribute('data-pinned', '1');
+      if (linked) handle.setAttribute('class', 'fc-bound');
+      if (end) handle.setAttribute('data-end', end);
       if (tag.toLowerCase() === 'path' && knot.role === 'anchor') {
         handle.setAttribute('data-path-anchor', String(anchorAt));
         anchorAt += 1;
       }
-      handle.addEventListener('pointerdown', (event) => beginKnot(event, index));
+      handle.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;
+        if (pinned) {
+          event.preventDefault();
+          event.stopPropagation();
+          onSelect?.();
+          return;
+        }
+        beginKnot(event, index);
+      });
       handle.addEventListener('click', (event) => event.stopPropagation());
       group.appendChild(handle);
     });
@@ -186,7 +232,8 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
   const gesture = (
     event: PointerEvent,
     update: (pointer: { clientX: number; clientY: number }) => ShapeAttrs | null,
-    magnet: { x: number; y: number }[] | null
+    magnet: { x: number; y: number }[] | null,
+    settle?: (latest: ShapeAttrs, moved: boolean) => 'commit' | 'keep' | 'back'
   ) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -199,7 +246,7 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
       if (!moved && Math.hypot(pointer.clientX - event.clientX, pointer.clientY - event.clientY) < 3) return;
       moved = true;
       const shifted = magnet && binding.snap ? binding.snap(pointer, event, magnet) : pointer;
-      const next = update(shifted);
+      const next = update(Object.assign({}, shifted, { altKey: pointer.altKey }));
       if (next) {
         latest = next;
         preview(next);
@@ -208,9 +255,18 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      group.removeAttribute('data-dragging');
+      live = null;
       binding.snapEnd?.();
+      if (settle) {
+        const choice = settle(latest, moved);
+        if (choice === 'back') preview(origin);
+        else if (choice === 'commit' && moved) onEdit(latest, true);
+        return;
+      }
       if (moved) onEdit(latest, true);
     };
+    group.setAttribute('data-dragging', '1');
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
@@ -242,16 +298,26 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
     }
     const knots = shapeKnots(tag, attrs);
     const knot = knots[index];
+    const end = extremity(tag, knots, index);
     const at = knot ? toRoot(node, root, knot.x, knot.y) : null;
     const ctm = root.getScreenCTM();
     const screen = at && ctm ? new DOMPoint(at.x, at.y).matrixTransform(ctm) : null;
+    let aim: { link?: string; at?: string; owner?: string } | null = null;
     gesture(event, (pointer) => {
+      if (end) {
+        const flags = pointer as { altKey?: boolean; clientX: number; clientY: number };
+        aim = flags.altKey ? null : binding.aim?.(flags as PointerEvent) ?? null;
+        live = { end, on: Boolean(aim) || binding.bound?.(end) === true };
+      }
       const matrix = node.getScreenCTM()?.inverse();
       if (!matrix) return null;
       const local = localPoint(node, matrix, pointer);
       if (!local) return null;
       return moveShapeKnot(tag, attrs, index, local.x, local.y);
-    }, screen ? [{ x: screen.x, y: screen.y }] : []);
+    }, screen ? [{ x: screen.x, y: screen.y }] : [], end ? (_latest, moved) => {
+      if (!moved) return 'back';
+      return binding.finish?.(end, _latest, aim) ?? 'commit';
+    } : undefined);
   }
 
   function beginRotate(event: PointerEvent) {
@@ -281,6 +347,10 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
     if (event.button !== 0) return;
     const target = event.target;
     if (target instanceof Element && target.closest('[data-shape-ui]')) return;
+    if (openStroke(tag, attrs.fill || node.getAttribute('fill') || '')) {
+      onSelect?.();
+      return;
+    }
     translateBy(event);
   }
 

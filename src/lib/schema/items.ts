@@ -29,6 +29,29 @@ export function callOf(item: unknown): { type: string; args: CallArgs } | null {
   return null;
 }
 
+/** Arguments normalisés de l’appel désigné par `items/0/player`. */
+export function argsAt(root: { items?: unknown[] } | null | undefined, ref: string): Record<string, unknown> | null {
+  if (!root || !ref) return null;
+  const parts = ref.split('/');
+  let node: unknown = root;
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index];
+    if (part === 'items') {
+      const at = Number(parts[index + 1]);
+      const list = node && typeof node === 'object' ? (node as { items?: unknown[] }).items : undefined;
+      if (!Array.isArray(list) || !list[at]) return null;
+      node = list[at];
+      index += 1;
+      continue;
+    }
+    const call = callOf(node);
+    if (!call || call.type !== part) return null;
+    if (index === parts.length - 1) return call.args as Record<string, unknown>;
+    node = call.args;
+  }
+  return null;
+}
+
 /** Genre porté par le préfixe. `player` n’a pas de point : `player.yaml` existe. */
 export function genreOf(type: string): Genre | 'pitch' | 'player' | 'arrow' | 'group' | 'svg' | '' {
   if (!type) return '';

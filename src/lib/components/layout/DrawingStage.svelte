@@ -66,8 +66,9 @@
     overflow: hidden;
     border: 1px solid var(--color-default-medium);
     border-radius: var(--radius-base);
-    background: #166534;
+    background: #f4f5f7;
   }
+  :global(html.dark) .stage { background: #1f2937; }
   .bar {
     display: flex;
     flex-shrink: 0;

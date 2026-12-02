@@ -92,6 +92,26 @@ export function behaviorOf(
   };
 }
 
+/** Terrain cité par `$field.guide`. Il cadre l’édition, il n’est pas un item. */
+export function guideCall(
+  doc: { guide?: string } | undefined,
+  library: Map<string, LibraryEntry>
+): { id: string; type: string; args: CallArgs; ref: string } | null {
+  const name = typeof doc?.guide === 'string' ? doc.guide.trim() : '';
+  if (!name) return null;
+  const entry = library.get(name);
+  if (!entry || genreOf(entry.id) !== 'pitch') return null;
+  return { id: entry.id, type: entry.id, args: {}, ref: '' };
+}
+
+/** Terrain qui donne la taille et l’origine : l’item, sinon le guide d’édition. */
+export function layoutFrame(
+  doc: { items?: ItemSpec[]; guide?: string } | undefined,
+  library: Map<string, LibraryEntry>
+): { id: string; type: string; args: CallArgs; ref: string } | null {
+  return frameCall(doc, library) ?? guideCall(doc, library);
+}
+
 /** Premier appel sans position dont l’élément a `frame`. Un siège, qui a x ou y, ne compte pas. */
 export function frameCall(
   doc: { items?: ItemSpec[] } | undefined,

@@ -1,3 +1,6 @@
+import type { ActionSpeed } from './play';
+import type { PlacedTitle } from './title';
+
 export const SCHEMA_VERSION = 'fccn-schema:1';
 
 export type SchemaUnit = 'meters' | 'relative' | 'fill';
@@ -25,8 +28,10 @@ export interface SizeRules {
 export interface SvgAsset {
   /** Conditions `param=valeur` sous lesquelles ce dessin est choisi. Vide : toujours. */
   when: Record<string, string>;
-  /** Valeurs de `{{param}}`. Les arguments de l’appel posé les recouvrent. */
+  /** Valeurs simples de l’appel `svg`. Les arguments de l’appel posé les recouvrent. */
   params?: Record<string, string | number>;
+  /** Attributs par id du dessin. Une valeur qui nomme un param déclaré le lit. */
+  parts?: Record<string, Record<string, string>>;
   markup: string;
   viewBox: string;
   /** Bandes d’étirement, lues sur le YAML de l’élément. */
@@ -56,22 +61,31 @@ export interface SchemaDoc {
   id?: string;
   /** Sur un exercice, le titre. Sur un élément, le nom affiché. Écrit juste après `version`. */
   name?: string;
+  /** Texte de la page. Une chaîne, ou `{ text, dx, dy }`. */
+  title?: string | { text?: string; dx?: number; dy?: number };
   units?: SchemaUnit;
   width?: number;
   length?: number;
   margin?: number;
+  /** Couleur autour du terrain. */
+  around?: string;
   /** Point du terrain, en mètres, qui se pose sur l’origine du document. */
   origin?: { x?: number; y?: number };
   boundary?: string;
-  /** Parties nommées, en mètres. Vient de `define`. */
-  define?: Record<string, MarkPart>;
   /** Objets posés. Un appel s’écrit avec l’identifiant du fichier, par exemple `zone.rect`. */
   items?: ItemSpec[];
-  phases?: PhaseSpec[];
+  /** Chapitres de la timeline, en secondes. Ils ne pilotent pas le minutage. */
+  steps?: StepSpec[];
+  /** Vitesses en m/s. Une clé absente laisse le réglage de l'application. */
+  speed?: Partial<ActionSpeed>;
   /** Paramètres déclarés et leur valeur. Une entrée, une clé. */
   parameters?: Array<Record<string, string | number>>;
-  /** Valeurs conditionnelles `p=v` et arguments par défaut `type: { … }`. */
+  /** Valeurs conditionnelles `p=v`. Les groupes nommés des paramètres règlent les appels. */
   defaults?: Array<Record<string, Record<string, string | number>>>;
+  /** Fond des objets posés sur ce document : `dark` ou `light`. */
+  mode?: 'dark' | 'light';
+  /** Longueur d’une flèche ou d’un objet extensible à l’insertion, en part du grand côté. */
+  'insert-length'?: number | string;
   /** Largeur réelle du viewBox, en mètres. */
   'real-w'?: number;
   /** Hauteur réelle du viewBox, en mètres. */
@@ -96,6 +110,8 @@ export interface SchemaDoc {
   box?: 'full' | 'content';
   /** Le document reprend l’origine du terrain qu’il cite. */
   'inherit-origin'?: boolean;
+  /** Terrain montré pour placer les joueurs. Il n’est pas un item et ne se dessine pas à l’insertion. */
+  guide?: string;
   /** Rotation de la page, en degrés, dans le sens horaire à l’écran. */
   pivot?: number;
   /** Inclinaison de la page, en degrés, de 0 à 60. */
@@ -152,8 +168,8 @@ export type TrajectorySpec = TraceSpec;
 
 export interface CallArgs {
   name?: string | number;
-  /** Texte écrit dans le dessin, à la place de {{title}}. */
-  title?: string;
+  /** Texte de l’objet. Une chaîne, ou `{ text, dx, dy }` pour le décaler à l’écran. */
+  title?: string | { text?: string; dx?: number; dy?: number };
   team?: string;
   /** Demi-terrain du document. Le rectangle vient de la zone de ce nom. */
   pitch?: string;
@@ -163,6 +179,8 @@ export interface CallArgs {
   fill?: string;
   /** Sélection bloquée. Absent : un terrain l’est, le reste non. */
   locked?: boolean;
+  /** Nom du style de dessin. Absent : le style sans nom, sinon le premier. */
+  style?: string;
   /** Ordre de dessin de cette pose. Absent, le réglage de l’élément, puis 0. */
   'z-index'?: number;
   /** Transparence du lavis, de 0 à 1. */
@@ -223,6 +241,10 @@ export interface CallArgs {
   curve?: 'line' | 'smooth' | 'free';
   /** Motif posé sur la colonne. */
   motif?: 'none' | 'sine' | 'zigzag';
+  /** Le joueur part avec le ballon. */
+  ball?: boolean;
+  /** Gestes, dans l'ordre. */
+  actions?: ActionSpec[];
   /** Objets posés dans cet appel. */
   items?: ItemSpec[];
   shape?: ItemSpec[];
@@ -269,6 +291,8 @@ export interface MarkPoint {
   link?: string;
   /** Point d’aimant (`nw` … `se`, `c`) ou sommet de chemin (`k0`, `k1`…). Absent : le centre. */
   at?: string;
+  /** Texte posé sur ce point. Une chaîne, ou `{ text, dx, dy }`. */
+  title?: string | { text?: string; dx?: number; dy?: number };
 }
 
 export interface MarkSize {
@@ -322,24 +346,65 @@ export interface Travel extends Spot {
   ink?: string;
 }
 
-export interface PhaseSpec {
-  name?: string;
-  duration?: number;
-  moves?: MoveSpec[];
-  /** Flèches d’action : course, conduite, passe. */
-  items?: ItemSpec[];
+/** Joueur désigné par son équipe et son numéro. Les deux clés sont obligatoires. */
+export interface PlayerRef {
+  team: string;
+  name: string | number;
+  /** `start` : à son placement. Un id : à la fin de cette action. Absent : au prochain besoin de balle. */
+  at?: string;
 }
 
-export interface MoveSpec {
-  player?: string | number;
-  dribble?: number[] | Travel;
-  run?: number[] | Travel;
-  from?: string | number;
-  pass?: string | number | number[] | Travel;
+/** Chapitre nommé de la timeline. `at` est l'instant, en secondes. */
+export interface StepSpec {
+  name?: string;
+  at?: number;
+}
+
+  /** Corps d'une action. `to` est un point, ou un joueur pour une passe. */
+export interface ActionBody {
+  /** Texte de l'action. Une chaîne, ou `{ text, dx, dy }`. */
+  title?: string | { text?: string; dx?: number; dy?: number };
+  /** Point de départ, quand le geste ne part pas du joueur. */
+  p?: MarkPoint;
+  to?: MarkPoint | PlayerRef | number[];
+  via?: MarkPoint[];
+  id?: string;
+  /** Secondes ajoutées au départ. */
+  wait?: number;
+  /** Départ en même temps que l'action de cet id. */
+  with?: string;
+  /** Départ à la fin de l'action de cet id. */
+  after?: string;
+  /** Durée imposée, en secondes. Elle l'emporte sur la vitesse. Absente : distance divisée par la vitesse. */
+  duration?: number;
+  /** Vitesse imposée, en m/s. Ignorée si `duration` est écrit. */
+  speed?: number;
+  /** Point de rencontre. `hold` retarde le départ. `float` garde le départ jusqu'à l'autre. */
+  meet?: 'hold' | 'float';
+  arrow?: string;
+  wave?: number;
+  amp?: number;
+  phase?: number;
+  side?: 1 | -1;
+  taper?: number;
+  neck?: number;
+  width?: number;
+  dash?: string;
+  ink?: string;
+  head?: 'none' | 'start' | 'end' | 'both';
+  curve?: 'line' | 'smooth' | 'free';
+  motif?: 'none' | 'sine' | 'zigzag';
+}
+
+/** Une seule clé : le geste. */
+export interface ActionSpec {
+  run?: ActionBody;
+  dribble?: ActionBody;
+  pass?: ActionBody;
+  shoot?: ActionBody;
 }
 
 export interface LibraryEntry {
-  /** Chemin pointé, par exemple object.ball ou pitch.rect-20x15. */
   id: string;
   /** Premier segment de l’identifiant : object, pitch, shape, formation, zone. */
   type: string;
@@ -392,6 +457,10 @@ export interface PlacedPlayer {
   z?: number;
   /** Clic gauche et rectangle ignorés. Le clic droit l’atteint. */
   guard?: boolean;
+  /** Part avec un ballon. */
+  ball?: boolean;
+  /** A le ballon à la fin de sa séquence. */
+  owns?: boolean;
 }
 
 export interface PlacedMark {
@@ -465,7 +534,7 @@ export interface ArrowMark {
   y1: number;
   x2: number;
   y2: number;
-  kind: 'dribble' | 'run' | 'pass';
+  kind: 'dribble' | 'run' | 'pass' | 'shoot';
   /** Dessin étiré le long de +x, depuis l’origine. */
   svg?: string;
   /** Orientation dans le repère du schéma, en degrés. */
@@ -478,7 +547,7 @@ export interface ArrowMark {
   motif?: 'none' | 'sine' | 'zigzag';
   /** Points de passage, dans le repère de la scène. */
   via?: MarkPoint[];
-  /** Chemin YAML, par exemple `phases/0/moves/1/dribble` ou `items/2/run`. */
+  /** Chemin YAML, par exemple `items/2/player/actions/0/dribble`. */
   ref?: string;
   /** `player` : le départ est le joueur. `free` : la flèche est posée dans le schéma. */
   start?: 'player' | 'free';
@@ -509,6 +578,10 @@ export interface ArrowMark {
   /** Liaison de l’arrivée. */
   toLink?: string;
   toAt?: string;
+  /** L'arrivée est liée, sans que le trait suive le centre (le raccourci au contour reste). */
+  boundEnd?: boolean;
+  /** Id posé sur la flèche, pour qu'une autre extrémité puisse s'y lier. */
+  anchorId?: string;
   /** Joueur qui suit cette ligne médiane. */
   actor?: string;
   /** Longueur de la ligne médiane, en mètres. */
@@ -521,9 +594,10 @@ export interface ArrowMark {
   z?: number;
   /** Clic gauche et rectangle ignorés. Le clic droit l’atteint. */
   guard?: boolean;
+  /** L'action enfreint une règle. Le trait est dessiné quand même. */
+  invalid?: string;
 }
 
-/** Un morceau de dessin, avec l’ordre qui le place parmi les autres. */
 export interface PaintLayer {
   z: number;
   ref: string;
@@ -548,30 +622,40 @@ export interface Scene {
   players: PlacedPlayer[];
   marks: PlacedMark[];
   arrows: ArrowMark[];
-  ball: {
-    x: number;
-    y: number;
-    svg: string;
-    ref?: string;
-    radius?: number;
-    radiusY?: number;
-    real?: number;
-    fit?: 'ratio' | 'free';
-    min?: number;
-    fixed?: boolean;
-    locked?: boolean;
-    ox?: number;
-    oy?: number;
-    sx?: number;
-    sy?: number;
-    relative?: boolean;
-    /** Ordre de dessin. Absent, il vaut 0. */
-    z?: number;
-    /** Clic gauche et rectangle ignorés. Le clic droit l’atteint. */
-    guard?: boolean;
-  } | null;
+  balls: PlacedBall[];
   /** Fragments déjà placés, chacun avec son z et son repère. Absent : l’ordre historique. */
   layers?: PaintLayer[];
-  phases: { name: string; duration: number }[];
+  steps: { name: string; at: number }[];
+  /** Durée de la timeline, en secondes. */
+  duration: number;
+  /** Couleur du fond quand le schéma contient un terrain. */
+  ground?: string;
+  /** Échelle du rendu, quand une surface impose des minimums en pixels. */
+  view?: { ppm: number; pixels?: number; rules: { line?: number; text?: number; token?: number } };
+  /** Textes peints hors du dessin, pour qu’ils ne tournent pas avec la vue. */
+  titles?: PlacedTitle[];
   error?: string;
+}
+
+export interface PlacedBall {
+  x: number;
+  y: number;
+  svg: string;
+  ref?: string;
+  radius?: number;
+  radiusY?: number;
+  real?: number;
+  fit?: 'ratio' | 'free';
+  min?: number;
+  fixed?: boolean;
+  locked?: boolean;
+  ox?: number;
+  oy?: number;
+  sx?: number;
+  sy?: number;
+  relative?: boolean;
+  /** Ordre de dessin. Absent, il vaut 0. */
+  z?: number;
+  /** Clic gauche et rectangle ignorés. Le clic droit l’atteint. */
+  guard?: boolean;
 }

@@ -3,7 +3,8 @@
   import { onMount } from 'svelte';
   import { confirmLeaveEditors, registerEditorGate, type EditorGate } from '$lib/workspace/editorLeave';
   import { pages } from '$lib/stores/workspace';
-  import { deleteExercise, exercisePaths, navArea, seanceHeader, seasons, seasonSelection, showExercise, reorderExercises, saveSeasonExercises } from '$lib/workspace/state';
+  import { deleteExercise, exercisePaths, navArea, seanceHeader, seasons, seasonSelection, sessionTheme, showExercise, reorderExercises, saveSeasonExercises } from '$lib/workspace/state';
+  import { printNow } from '$lib/print/print';
   import { exerciseHtml } from '$lib/workspace/markdownHtml';
   import { RowDrag } from '$lib/utils/rowDrag.svelte';
   import { matches } from '$lib/utils/search';
@@ -121,6 +122,22 @@
 
   onMount(() => registerEditorGate(pickGate));
 
+  function printSheets() {
+    const theme = $sessionTheme.markdown.trim() || ($sessionTheme.name ? `# ${$sessionTheme.name}` : '');
+    const session = ($seanceHeader.markdown || '').trim() || `# ${$seanceHeader.name}`;
+    void printNow({
+      kind: 'session',
+      theme,
+      session,
+      exercises: listed.map(page => ({
+        name: page.name,
+        html: exerciseHtml(page),
+        at: schemaAt(page.id),
+        id: page.id
+      }))
+    });
+  }
+
   function schemaAt(id: string): string {
     return $exercisePaths[id] || '';
   }
@@ -162,6 +179,7 @@
         <Button size="sm" color="brand" onclick={() => { void savePick(); }}>Sauver</Button>
         <Button size="sm" color="alternative" onclick={() => { void cancelPick(); }}>Annuler</Button>
       {/if}
+      <Button size="sm" color="alternative" onclick={printSheets}>Imprimer</Button>
       <ButtonGroup size="sm" aria-label="Affichage des exercices">
         <Button size="sm" color={view === 'table' ? 'brand' : 'alternative'} onclick={() => { void showView('table'); }}>Tableau</Button>
         <Button size="sm" color={view === 'sheets' ? 'brand' : 'alternative'} onclick={() => { void showView('sheets'); }}>Fiches</Button>

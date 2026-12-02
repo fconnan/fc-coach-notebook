@@ -6,6 +6,7 @@
     left,
     right,
     stack = false,
+    solo = null as 'left' | 'right' | null,
     class: className = ''
   }: {
     /** Clé de sauvegarde : une position par type de vue. */
@@ -14,6 +15,8 @@
     right: Snippet;
     /** Empile les panneaux sur petit écran. */
     stack?: boolean;
+    /** Un seul panneau : `left` le YAML, `right` le schéma. */
+    solo?: 'left' | 'right' | null;
     class?: string;
   } = $props();
 
@@ -101,6 +104,8 @@
   class="split {className}"
   class:stack
   class:dragging
+  class:solo-left={solo === 'left'}
+  class:solo-right={solo === 'right'}
   bind:this={box}
   style:--split-left={ratio == null ? undefined : `${ratio}fr`}
   style:--split-right={ratio == null ? undefined : `${1 - ratio}fr`}
@@ -159,6 +164,12 @@
     height: 4rem;
     background: var(--color-brand, #2563eb);
   }
+  .split.solo-left,
+  .split.solo-right { grid-template-columns: minmax(0, 1fr); }
+  .split.solo-left .grip,
+  .split.solo-left .side:last-child,
+  .split.solo-right .grip,
+  .split.solo-right .side:first-child { display: none; }
   @media (max-width: 767.98px) {
     .split.stack {
       grid-template-columns: minmax(0, 1fr);

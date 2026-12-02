@@ -191,6 +191,35 @@ export function withoutSkillsMarker(text: string): string {
   return text.replace(/[ \t]*\{\{\s*skills(?:\s+[^}]*)?\s*\}\}/gi, '');
 }
 
+/**
+ * Texte avant la section Compétences, et texte à partir de la section suivante.
+ * La liste des compétences, entre les deux, est laissée aux diagrammes.
+ */
+export function splitSkills(markdown: string, marker: SkillsMarker | null = null): { before: string; after: string } {
+  const lines = markdown.replace(/^\uFEFF/, '').split(/\r?\n/);
+  let start = -1;
+  let end = lines.length;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const skills = /\{\{\s*skills(?:\s+([^}]*))?\s*\}\}/i.exec(line);
+    if (!line.startsWith('## ') && !(skills && line.trim() === skills[0])) continue;
+    const heading = line.startsWith('## ')
+      ? line.slice(3).replace(/\{\{\s*skills(?:\s+[^}]*)?\s*\}\}/i, '').trim()
+      : '';
+    const hit = Boolean(skills) || (marker != null && heading === marker.heading) || heading === 'Compétences';
+    if (hit && start < 0) start = index;
+    else if (start >= 0) {
+      end = index;
+      break;
+    }
+  }
+  if (start < 0) return { before: markdown.replace(/\s+$/, ''), after: '' };
+  return {
+    before: lines.slice(0, start).join('\n').replace(/\s+$/, ''),
+    after: lines.slice(end).join('\n').replace(/^\s+/, '')
+  };
+}
+
 export function formatEvaluation(sheet: EvaluationModel): string {
   const lines = [`# ${sheet.title.trim() || 'Évaluation'}`, ''];
   if (sheet.training) lines.push('Contexte: Entraînement');

@@ -1,7 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fitMode } from './fit';
-import { readSchema } from './layout';
+import { expandRecord, readSchema } from './layout';
 import { callOf, dottedId, elementKind } from './scene';
 import { parseShare } from './size';
 import { hasStretch } from './stretch';
@@ -28,7 +28,8 @@ const SKIP_PARAM = new Set([
   'path', 'name', 'title', 'x', 'y', 'w', 'h', 'p', 's', 'r', 'c',
   'unit', 'angle', 'player', 'width', 'length', 'margin', 'padding', 'mirror', 'rotate', 'fit', 'fixed',
   'min', 'min-size', 'real-w', 'real-h', 'stretch-x', 'stretch-y', 'upright', 'unique',
-  'frame', 'fill', 'box', 'inherit-origin', 'wash', 'actor', 'insert', 'trace', 'trajectory', 'id', 'head', 'curve', 'motif',
+  'frame', 'fill', 'box', 'inherit-origin', 'around', 'wash', 'actor', 'insert', 'trace', 'trajectory', 'id', 'head', 'curve', 'motif',
+  'style', 'mode', 'insert-length',
   'items', 'shape', 'formation', 'zone', 'boundary', 'pitch'
 ]);
 const TEST_KEY = /^([\w-]+)=([\w.-]+)$/;
@@ -109,6 +110,20 @@ function declaredKeys(doc: SchemaDoc): Set<string> {
   return keys;
 }
 
+/** Groupes de l’appel `svg` : un id du dessin, puis ses attributs. */
+function svgParts(args: Record<string, unknown>): Record<string, Record<string, string>> | undefined {
+  const parts: Record<string, Record<string, string>> = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const attrs: Record<string, string> = {};
+    for (const [attr, raw] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof raw === 'string' || typeof raw === 'number') attrs[attr] = String(raw);
+    }
+    if (Object.keys(attrs).length) parts[key] = attrs;
+  }
+  return Object.keys(parts).length ? parts : undefined;
+}
+
 function itemParams(args: CallArgs, declared: Set<string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(args)) {
@@ -174,14 +189,16 @@ async function collectSvgs(
     }
     const call = callOf(item);
     if (call?.type !== 'svg' || typeof call.args.path !== 'string' || !call.args.path) continue;
-    const abs = path.resolve(path.dirname(raw.file), call.args.path);
+    const args = expandRecord(call.args as Record<string, unknown>, 'svg') as CallArgs;
+    const abs = path.resolve(path.dirname(raw.file), args.path as string);
     if (!inside(home, abs)) continue;
     try {
       const parsed = readSvg(await readFile(abs, 'utf8'));
       if (!parsed.markup && !parsed.viewBox) continue;
       assets.push({
         when: { ...when },
-        params: itemParams(call.args, declared),
+        params: itemParams(args, declared),
+        parts: svgParts(args),
         markup: parsed.markup,
         viewBox: parsed.viewBox
       });

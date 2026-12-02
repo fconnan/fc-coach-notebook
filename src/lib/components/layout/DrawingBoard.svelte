@@ -33,7 +33,7 @@
     resetKey = '',
     frameOf,
     preset = undefined as ((root: SVGSVGElement, lensW: number, lensH: number) => Camera | null) | undefined,
-    onlook = undefined as ((point: { x: number; y: number; span?: number }) => void) | undefined,
+    onlook = undefined as ((point: { x: number; y: number; span?: number; ppm?: number }) => void) | undefined,
     onview = undefined as (() => void) | undefined,
     onpointerdown = undefined as ((event: PointerEvent) => void) | undefined,
     onpointermove = undefined as ((event: PointerEvent) => void) | undefined,
@@ -59,7 +59,7 @@
     resetKey?: string;
     frameOf: (root: SVGSVGElement) => Frame | null;
     preset?: (root: SVGSVGElement, lensW: number, lensH: number) => Camera | null;
-    onlook?: (point: { x: number; y: number; span?: number }) => void;
+    onlook?: (point: { x: number; y: number; span?: number; ppm?: number }) => void;
     onview?: () => void;
     onpointerdown?: (event: PointerEvent) => void;
     onpointermove?: (event: PointerEvent) => void;
@@ -94,6 +94,7 @@
   let seenKey = '';
   let seenSpan = 0;
   let told = '';
+  let toldPpm = 0;
   let cursor: { x: number; y: number } | null = null;
 
   function rootOf(): SVGSVGElement | null {
@@ -131,14 +132,16 @@
     const tell = untrack(() => onlook);
     const host = lens;
     if (!cam || !tell || !(cam.ppm > 0)) return;
-    const near = (value: number) => (Math.abs(value) * cam.ppm < 1.5 ? 0 : Math.round(value * 100) / 100);
+    if (!(toldPpm > 0) || Math.abs(cam.ppm - toldPpm) / toldPpm >= 0.05) toldPpm = cam.ppm;
+    const ppm = toldPpm;
+    const near = (value: number) => (Math.abs(value) * ppm < 1.5 ? 0 : Math.round(value * 100) / 100);
     const x = near(cam.worldX);
     const y = near(cam.worldY);
-    const span = host ? Math.round(Math.min(host.clientWidth, host.clientHeight) / cam.ppm * 100) / 100 : 0;
-    const key = `${x},${y},${span}`;
+    const span = host ? Math.round(Math.min(host.clientWidth, host.clientHeight) / ppm * 100) / 100 : 0;
+    const key = `${x},${y},${span},${Math.round(ppm * 1000)}`;
     if (key === told) return;
     told = key;
-    tell({ x, y, span });
+    tell({ x, y, span, ppm });
   }
 
   function applyCamera(root: SVGSVGElement, host: HTMLElement, frame: Frame) {
@@ -163,6 +166,20 @@
     const chosen = preset?.(root, width, height) ?? fitCamera(frame, liveBox(root), width, height);
     camera = chosen;
     basePpm = chosen.ppm;
+  }
+
+  /** Pixel du contenu de l’objectif, et pixels par mètre. Hors du transform de la vue. */
+  export function project(worldX: number, worldY: number): { x: number; y: number; ppm: number } | null {
+    const host = lens;
+    const root = rootOf();
+    const cam = camera;
+    const frame = root ? frameOf(root) : null;
+    if (!host || !root || !cam || !frame || !(cam.ppm > 0)) return null;
+    const pose = poseOf();
+    const scale = coverScale(host.clientWidth, host.clientHeight, pose);
+    const pre = planeOnLens(frame, liveBox(root), host.clientWidth, host.clientHeight, worldX, worldY, scale);
+    const at = projectView(pre.x, pre.y, host.clientWidth, host.clientHeight, pose);
+    return { x: at.x + host.scrollLeft, y: at.y + host.scrollTop, ppm: cam.ppm };
   }
 
   export function nudge(mark: Pin) {
@@ -695,6 +712,7 @@
     role="presentation"
     onpointermove={ruled ? trackCursor : undefined}
     onpointerleave={ruled ? clearCursor : undefined}
+    onscroll={() => onview?.()}
   >
     <div
       class="sheet"
@@ -770,6 +788,8 @@
   .sheet.editing :global(circle[data-handle]),
   .sheet.editing :global(rect[data-handle]),
   .sheet.editing :global([data-knot]) { cursor: grab; }
+  .sheet.editing :global([data-knot][data-pinned]),
+  .sheet.editing :global([data-end][data-pinned]) { cursor: default; }
   .sheet.editing :global([data-rotate] .fc-knob),
   .sheet.editing :global([data-shape-rotate]) { cursor: var(--cursor-rotate); }
   .sheet.editing :global([data-curve-hit]),
@@ -777,8 +797,8 @@
   .sheet.editing :global([data-kind="svg"]),
   .sheet.editing :global([data-kind="player"]),
   .sheet.editing :global([data-kind="mark"]),
-  .sheet.editing :global([data-kind="zone"]),
-  .sheet.editing :global([data-kind="arrow"]) { cursor: grab; }
+  .sheet.editing :global([data-kind="zone"]) { cursor: grab; }
+  .sheet.editing :global([data-kind="arrow"]) { cursor: default; }
   .sheet.editing :global([data-locked]),
   .sheet.editing :global([data-locked] *) { cursor: default; }
   .sheet.editing :global([data-resize="x"]) { cursor: ew-resize; }
@@ -791,6 +811,5 @@
   .sheet.grabbing :global([data-kind="svg"]),
   .sheet.grabbing :global([data-kind="player"]),
   .sheet.grabbing :global([data-kind="mark"]),
-  .sheet.grabbing :global([data-kind="zone"]),
-  .sheet.grabbing :global([data-kind="arrow"]) { cursor: grabbing; }
+  .sheet.grabbing :global([data-kind="zone"]) { cursor: grabbing; }
 </style>

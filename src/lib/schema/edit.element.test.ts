@@ -14,11 +14,11 @@ assert.match(renamed, /zone\.columns-3-large: \{ x: 1, y: 2, w: 3, h: 4, unit: m
 assert.equal(renamed.includes('zone.columns-3:'), false);
 
 const definition = `version: fccn-schema:1
-settings:
-  - units: fill
-  - box: full
-  - wash: true
-  - insert: group
+params:
+  - $layout.units: fill
+  - $field.box: full
+  - $render.wash: true
+  - $insert.kind: group
 items:
   - zone.rect: { x: 0.1667, w: 0.3333, alpha: 0.06 }
   - zone.rect: { x: 0.5, w: 0.3334, alpha: 0.06 }
@@ -39,7 +39,7 @@ const doc = parse(grouped) as {
       unit: string;
       fill: string;
       alpha: number;
-      settings: Array<Record<string, unknown>>;
+      params: Array<Record<string, unknown>>;
       items: Array<Record<string, { x: number }>>;
       'colonne-1'?: unknown;
     };
@@ -54,7 +54,7 @@ assert.equal(body.unit, 'meters');
 assert.equal(body.fill, '#336699');
 assert.equal(body.alpha, 0.4);
 assert.equal(body['colonne-1'], undefined);
-assert.equal(body.settings.length, 4);
+assert.equal(body.params.length, 4);
 assert.equal(body.items.length, 3);
 assert.equal(body.items[1]['zone.rect'].x, 0.5);
 
@@ -81,7 +81,7 @@ const stripped = replaceGroup(grouped, 'items/0/group', 'version: fccn-schema:1\
 const lean = (parse(stripped) as { items: Array<{ group: Record<string, unknown> }> }).items[0].group;
 assert.equal(lean.x, 2);
 assert.equal(lean.fill, '#336699');
-assert.equal(lean.settings, undefined);
+assert.equal(lean.params, undefined);
 assert.deepEqual(lean.items, ['pitch.half-attack']);
 assert.equal(replaceGroup(grouped, 'items/0/group', 'items: [\n'), grouped);
 

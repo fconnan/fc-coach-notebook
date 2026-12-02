@@ -1,4 +1,5 @@
 import type { SizeRules, SizeSpec } from './types';
+import type { VisibilityFloor } from './viewStyles';
 
 /** Part du grand côté : `3.5%`, `0`, ou une fraction déjà comprise entre 0 et 1. */
 export function parseShare(value: unknown): number | undefined {
@@ -35,10 +36,80 @@ export function resolveMin(
   return min * scale;
 }
 
-/** Agrandissement uniforme pour atteindre le minimum lisible. 1 garde la taille réelle. */
-export function glyphFactor(real: number, min: number | undefined, span: number): number {
-  if (!(min !== undefined && min > 0) || !(real > 0) || !(span > 0)) return 1;
-  return Math.max(1, (min * span) / real);
+/** Échelle d'un rendu : pixels par mètre, et minimums de sa surface. */
+export interface View {
+  ppm: number;
+  /** Quand `ppm` vaut 0, le rendu le pose à `pixels / grand côté`. */
+  pixels?: number;
+  rules: VisibilityFloor;
+}
+
+/** Le grand côté tient dans `pixels` quand l'échelle n'est pas déjà connue. */
+export function fitView(view: View | undefined, span: number): View | undefined {
+  if (!view) return undefined;
+  if (view.ppm > 0 || !(view.pixels && view.pixels > 0) || !(span > 0)) return view;
+  return { ...view, ppm: view.pixels / span };
+}
+
+/**
+ * Agrandissement uniforme. Sans vue, seule la part du grand côté compte.
+ * Avec une vue, le jeton et le plus petit texte du dessin ont aussi un plancher en pixels.
+ */
+export function glyphFactor(real: number, min: number | undefined, span: number, view?: View, fontReal = 0): number {
+  let factor = 1;
+  if (min !== undefined && min > 0 && real > 0 && span > 0) factor = Math.max(factor, (min * span) / real);
+  const ppm = view?.ppm ?? 0;
+  const token = view?.rules.token;
+  const text = view?.rules.text;
+  if (ppm > 0 && real > 0 && token && token > 0) factor = Math.max(factor, token / (ppm * real));
+  if (ppm > 0 && fontReal > 0 && text && text > 0) factor = Math.max(factor, text / (ppm * fontReal));
+  return factor;
+}
+
+/** Largeur de trait en unités locales, au moins `line` pixels à l'écran. */
+export function strokeFloor(width: number, metersPerUnit: number, view?: View): number {
+  const line = view?.rules.line;
+  const ppm = view?.ppm ?? 0;
+  if (!(width > 0) || !(line && line > 0) || !(ppm > 0) || !(metersPerUnit > 0)) return width;
+  return Math.max(width, line / (ppm * metersPerUnit));
+}
+
+function round3(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
+/** Relève les `stroke-width` d'un fragment. `metersPerUnit` est l'échelle locale, en mètres. */
+export function raiseStrokes(markup: string, metersPerUnit: number, view?: View): string {
+  if (!view?.rules.line || !(view.ppm > 0) || !(metersPerUnit > 0)) return markup;
+  return markup.replace(/stroke-width="([0-9.]+)"/gi, (all, raw: string) => {
+    const width = Number(raw);
+    if (!(width > 0)) return all;
+    const next = strokeFloor(width, metersPerUnit, view);
+    return next === width ? all : `stroke-width="${round3(next)}"`;
+  });
+}
+
+/** Relève les `font-size` libres, déjà exprimés dans la même unité que le fragment. */
+export function raiseText(markup: string, metersPerUnit: number, view?: View): string {
+  const text = view?.rules.text;
+  const ppm = view?.ppm ?? 0;
+  if (!(text && text > 0) || !(ppm > 0) || !(metersPerUnit > 0)) return markup;
+  return markup.replace(/font-size="([0-9.]+)"/gi, (all, raw: string) => {
+    const size = Number(raw);
+    if (!(size > 0)) return all;
+    const next = Math.max(size, text / (ppm * metersPerUnit));
+    return next === size ? all : `font-size="${round3(next)}"`;
+  });
+}
+
+/** Plus petit `font-size` du dessin, en unités du fichier. */
+export function smallestFont(markup: string): number {
+  let min = 0;
+  for (const match of markup.matchAll(/font-size="([0-9.]+)"/gi)) {
+    const size = Number(match[1]);
+    if (size > 0 && (min === 0 || size < min)) min = size;
+  }
+  return min;
 }
 
 /** Taille réelle du viewBox, en mètres, et mètres par unité de dessin. */

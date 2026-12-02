@@ -4,29 +4,30 @@
   import { coverScale, perspectiveDepth, schemaFrame, spanCamera, unprojectView, worldOnPlane, type Camera } from '$lib/editor/board';
   import { insertAnchor, nearestSegment, pathAnchors, pathHint, pathKind, removeAnchor, setPathKind, stampPath } from '$lib/editor/pathEdit';
   import { SNAP_PX, boxPoints, snapShift, type SnapGuide, type SnapPoint } from '$lib/editor/snap';
-  import { bindShapeControls, holdRotateCursor, pointerAngle, shapeAngle } from '$lib/editor/shapeHandles';
-  import { fitShape, rotateShape, shapeCenter, translateShape, type FittedShape, type ShapeAttrs } from '$lib/editor/shapeModel';
+  import { bindShapeControls, holdRotateCursor, openStroke, pointerAngle, shapeAngle } from '$lib/editor/shapeHandles';
+  import { fitShape, moveShapeKnot, rotateShape, shapeCenter, shapeKnots, translateShape, type FittedShape, type ShapeAttrs } from '$lib/editor/shapeModel';
   import { ratioBox, type FitMode } from '$lib/schema/fit';
-  import { readShape } from '$lib/schema/edit';
+  import { passAimsAt, readArg, readShape } from '$lib/schema/edit';
   import { genreOf } from '$lib/schema/items';
   import { readArrowStyle, readStyle, type ShapeStyle } from '$lib/schema/shapeStyle';
   import type { LibraryEntry } from '$lib/schema/types';
   import AnimationBar from './AnimationBar.svelte';
-  import { type ObjectTools } from './ObjectBar.svelte';
+  import { type ObjectTools } from './objectTools';
   import DrawingBoard from './DrawingBoard.svelte';
   import { ballRadius, ballTransform, playerTokenRadius } from '$lib/schema/ball';
   import { crispStrokes } from '$lib/schema/crisp';
   import { mapPath } from '$lib/schema/svgGeometry';
-  import { chrome } from '$lib/schema/scene';
+  import { chrome, groundColor } from '$lib/schema/scene';
   import { chooseTarget } from '$lib/schema/order';
   import { refreshUpright, uprightAngle } from '$lib/schema/upright';
   import { curvePath, generateTrajectory, type Point } from '$lib/trajectory';
   import { frameOfSize, stretchSvg } from '$lib/schema/stretch';
   import { readSchema } from '$lib/schema/layout';
-  import { groupBlocksUngroup, groupChildRefs, groupHasBox } from '$lib/schema/edit';
+  import { actionAimsPlayer, bondOf, groupBlocksUngroup, groupChildRefs, groupHasBox, type EndBond } from '$lib/schema/edit';
   import { draftOf, type TrajectoryDraft } from '$lib/schema/arrowDraft';
   import { liveElementPreview, liveExercisePreview, loadExercisePreview, type ExercisePreview, type TrajectoryOverlay } from '$lib/schema/preview';
-  import { viewSession } from '$lib/schema/viewStyles';
+  import { titleOffset } from '$lib/schema/title';
+  import { settings, viewSession } from '$lib/schema/viewStyles';
   import type { SchemaDoc, TrajectorySpec } from '$lib/schema/types';
   import TrajectoryControls from './TrajectoryControls.svelte';
 
@@ -47,12 +48,12 @@
       slides: { ref: string; dx: number; dy: number }[],
       shapes?: { ref: string; attrs: Record<string, string> }[]
     ) => void) | undefined,
-    onknot = undefined as ((ref: string, role: 'start' | 'via' | 'end', index: number, x: number, y: number, bind?: { link?: string; at?: string; owner?: string } | null) => void) | undefined,
+    onknot = undefined as ((ref: string, role: 'start' | 'via' | 'end', index: number, x: number, y: number, bind?: { link?: string; at?: string; owner?: string } | { pair: true } | null) => void) | undefined,
     onvia = undefined as ((ref: string, action: 'add' | 'remove', index: number, x?: number, y?: number) => void) | undefined,
     ontune = undefined as ((ref: string, key: 'wave' | 'amp', value: number) => void) | undefined,
     onrotate = undefined as ((ref: string, angle: number) => void) | undefined,
     onresize = undefined as ((ref: string, w: number | null, h: number | null, x?: number | null, y?: number | null) => void) | undefined,
-    onlook = undefined as ((point: { x: number; y: number; span?: number }) => void) | undefined,
+    onlook = undefined as ((point: { x: number; y: number; span?: number; ppm?: number }) => void) | undefined,
     onfooter = undefined as ((bar: Snippet | undefined) => void) | undefined,
     onshape = undefined as ((ref: string, attrs: Record<string, string>, tag?: string) => void) | undefined,
     onstyle = undefined as ((ref: string, style: ShapeStyle) => void) | undefined,
@@ -65,15 +66,22 @@
     ongroup = undefined as ((refs: string[]) => void) | undefined,
     onungroup = undefined as ((ref: string, frame: { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } }) => void) | undefined,
     onparam = undefined as ((ref: string, key: string, value: string) => void) | undefined,
+    onact = undefined as ((playerRef: string, kind: 'run' | 'dribble' | 'pass' | 'shoot', to: { x: number; y: number }, at?: number) => void) | undefined,
+    onrekind = undefined as ((ref: string, kind: 'run' | 'dribble' | 'pass' | 'shoot') => void) | undefined,
+    onunbind = undefined as ((ref: string, end: 'start' | 'end', point?: { x: number; y: number }) => void) | undefined,
+    onball = undefined as ((playerRef: string, give: boolean) => void) | undefined,
+    onmeet = undefined as ((ref: string, hold: boolean) => void) | undefined,
     onlock = undefined as ((ref: string, locked: boolean) => void) | undefined,
+    ontitle = undefined as ((ref: string, role: 'start' | 'via' | 'end' | null, index: number, text: string, dx: number, dy: number) => void) | undefined,
+    knot = $bindable<{ ref: string; role: 'start' | 'via' | 'end'; index: number } | null>(null),
+    chosen = $bindable<string[]>([]),
     choicesOf = undefined as ((element: string) => { key: string; names: string[] }[]) | undefined,
     objectTools = $bindable<ObjectTools | null>(null),
     fitHome = $bindable(true),
     fitZoom = $bindable<(() => void) | undefined>(undefined),
     objectCenter = $bindable<(() => { x: number; y: number } | null) | undefined>(undefined),
     pageTurn = $bindable(0),
-    pageTilt = $bindable(0),
-    phaseIndex = $bindable(0)
+    pageTilt = $bindable(0)
   }: {
     at?: string;
     exerciseId?: string;
@@ -92,12 +100,12 @@
       slides: { ref: string; dx: number; dy: number }[],
       shapes?: { ref: string; attrs: Record<string, string> }[]
     ) => void;
-    onknot?: (ref: string, role: 'start' | 'via' | 'end', index: number, x: number, y: number, bind?: { link?: string; at?: string; owner?: string } | null) => void;
+    onknot?: (ref: string, role: 'start' | 'via' | 'end', index: number, x: number, y: number, bind?: { link?: string; at?: string; owner?: string } | { pair: true } | null) => void;
     onvia?: (ref: string, action: 'add' | 'remove', index: number, x?: number, y?: number) => void;
     ontune?: (ref: string, key: 'wave' | 'amp', value: number) => void;
     onrotate?: (ref: string, angle: number) => void;
     onresize?: (ref: string, w: number | null, h: number | null, x?: number | null, y?: number | null) => void;
-    onlook?: (point: { x: number; y: number; span?: number }) => void;
+    onlook?: (point: { x: number; y: number; span?: number; ppm?: number }) => void;
     /** Publie la barre d’animation pour qu’elle se place sous la zone de dessin. */
     onfooter?: (bar: Snippet | undefined) => void;
     onshape?: (ref: string, attrs: Record<string, string>, tag?: string) => void;
@@ -115,6 +123,21 @@
     onungroup?: (ref: string, frame: { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } }) => void;
     /** Écrit ou retire un paramètre de l’item. Une valeur vide retire l’argument. */
     onparam?: (ref: string, key: string, value: string) => void;
+    /** Ajoute une action au joueur. `at` l'insère à cet index. */
+    onact?: (playerRef: string, kind: 'run' | 'dribble' | 'pass' | 'shoot', to: { x: number; y: number }, at?: number) => void;
+    /** Change le type du geste. La cible reste. */
+    onrekind?: (ref: string, kind: 'run' | 'dribble' | 'pass' | 'shoot') => void;
+    /** Retire la liaison de l'extrémité cliquée. */
+    onunbind?: (ref: string, end: 'start' | 'end', point?: { x: number; y: number }) => void;
+    /** Donne ou retire le ballon de départ du joueur. */
+    onball?: (playerRef: string, give: boolean) => void;
+    /** Écrit le texte. `role` null : l’objet. Sinon le nœud. */
+    ontitle?: (ref: string, role: 'start' | 'via' | 'end' | null, index: number, text: string, dx: number, dy: number) => void;
+    knot?: { ref: string; role: 'start' | 'via' | 'end'; index: number } | null;
+    /** Références sélectionnées, pour grouper depuis l’inspecteur. */
+    chosen?: string[];
+    /** Écrit ou retire `meet: hold` sur une course qui reçoit le ballon. */
+    onmeet?: (ref: string, hold: boolean) => void;
     /** Écrit le verrou de sélection. `locked` est l’état voulu. */
     onlock?: (ref: string, locked: boolean) => void;
     /** Valeurs proposées pour l’élément cliqué. */
@@ -129,24 +152,21 @@
     pageTurn?: number;
     /** Inclinaison de la page, en degrés. */
     pageTilt?: number;
-    /** Phase affichée. Une flèche d’action s’y insère. */
-    phaseIndex?: number;
   } = $props();
 
   let preview = $state<ExercisePreview | null>(null);
   let shownFor = $state('');
   let error = $state('');
-  let phase = $state(0);
-  $effect(() => {
-    phaseIndex = phase;
-  });
-  let progress = $state(0);
+  let time = $state(0);
   let playing = $state(false);
   let grabbing = $state(false);
   let releaseSpin: (() => void) | null = null;
   let lensEl = $state<HTMLDivElement | null>(null);
   let sheetEl = $state<HTMLDivElement | null>(null);
-  let board = $state<{ settle(retry?: boolean): void; nudge(pin: { lx: number; ly: number; worldX: number; worldY: number }): void } | null>(null);
+  let board = $state<{ settle(retry?: boolean): void; nudge(pin: { lx: number; ly: number; worldX: number; worldY: number }): void; project(worldX: number, worldY: number): { x: number; y: number; ppm: number } | null } | null>(null);
+  let viewEpoch = $state(0);
+  let placedTitles = $state<{ ref: string; text: string; left: number; top: number; seat: 'center' | 'above' | 'top'; dx: number; dy: number; ppm: number }[]>([]);
+  let titlePull: { ref: string; dx: number; dy: number; baseDx: number; baseDy: number; x: number; y: number; ppm: number } | null = $state(null);
   /** Point du monde qui doit rester sous le curseur après le prochain dessin. */
   let hold: { lx: number; ly: number; worldX: number; worldY: number; at: number } | null = null;
   type Spot = { role: string; index: number; x: number; y: number };
@@ -233,6 +253,10 @@
     };
     /** Liaison visée par le bout de flèche, pendant le geste. */
     knotLink?: { link?: string; at?: string; owner?: string } | null;
+    /** Liaison déjà écrite sur cette extrémité, au début du geste. */
+    endBond?: EndBond | null;
+    knotX?: number;
+    knotY?: number;
   } | null = null;
   /** Sélection du dessin. Le premier est celui que le YAML suit. */
   let marks = $state<string[]>([]);
@@ -256,8 +280,16 @@
     }
   });
   const trackShown = $derived(track ?? trackBase);
-  const svg = $derived(active ? active.render(phase, progress, editable, arrowOn && track && trackBase ? overlayOf(track, trackBase) : undefined, $viewSession) : '');
-  const phases = $derived(active?.phases || []);
+  const pace = $derived($settings.speed);
+  const schemaRules = $derived($settings.visibility.schema);
+  let ppm = $state(0);
+  const clock = $derived(active ? active.measure($viewSession, pace) : null);
+  const picture = $derived(active ? active.picture(time, editable, arrowOn && track && trackBase ? overlayOf(track, trackBase) : undefined, $viewSession, pace, ppm > 0 ? { ppm, rules: schemaRules } : undefined) : null);
+  const svg = $derived(picture?.svg ?? '');
+  const ground = $derived(groundColor(svg));
+  const titles = $derived(picture?.titles ?? []);
+  const steps = $derived(clock?.steps || active?.steps || []);
+  const duration = $derived(clock?.duration ?? active?.duration ?? 0);
 
   $effect(() => {
     if (elementId === tunedFor) return;
@@ -293,9 +325,8 @@
       preview = next;
       shownFor = key;
       error = '';
-      if (live === undefined || phase >= next.phases.length) {
-        phase = 0;
-        progress = 0;
+      if (live === undefined || time > next.duration) {
+        time = 0;
         playing = false;
       }
     }).catch(err => {
@@ -309,53 +340,61 @@
   });
 
   $effect(() => {
+    if (duration > 0 && time > duration) time = duration;
+  });
+
+  $effect(() => {
     if (!playing) return;
+    const span = duration;
     let frame = 0;
     let last = 0;
     const tick = (now: number) => {
       frame = requestAnimationFrame(tick);
-      const steps = phases;
-      if (!steps.length) {
+      if (span <= 0) {
         last = now;
+        playing = false;
         return;
       }
-      const duration = (steps[phase]?.duration || 4) * 1000;
       const delta = last ? now - last : 0;
       last = now;
-      const next = progress + delta / duration;
-      if (next >= 1) {
-        progress = 0;
-        phase = (phase + 1) % steps.length;
+      const next = time + delta / 1000;
+      if (next >= span) {
+        time = span;
+        playing = false;
       } else {
-        progress = next;
+        time = next;
       }
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   });
 
-  function showPhase(index: number) {
+  function showStep(index: number) {
     playing = false;
-    phase = index;
-    progress = 1;
+    time = steps[index]?.at ?? 0;
+  }
+
+  function seekTime(value: number) {
+    playing = false;
+    const span = duration;
+    time = Math.max(0, Math.min(value, span || value));
   }
 
   function togglePlay() {
-    if (!phases.length) return;
+    if (duration <= 0) return;
+    if (!playing && time >= duration) time = 0;
     playing = !playing;
-    if (playing) progress = 0;
   }
 
   function resetAnimation() {
     playing = false;
-    phase = 0;
-    progress = 0;
+    time = 0;
   }
 
   $effect(() => {
     const publish = onfooter;
     if (!publish) return;
-    publish(compact ? undefined : animationBar);
+    publish(compact || duration <= 0 ? undefined : animationBar);
     return () => publish(undefined);
   });
 
@@ -612,6 +651,10 @@
     };
   }
 
+  export function ungroupFrame(ref: string) {
+    return groupFrame(ref);
+  }
+
   function groupFrame(ref: string): { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } } | null {
     const root = sheetEl?.querySelector('svg');
     if (!(root instanceof SVGSVGElement)) return null;
@@ -818,6 +861,10 @@
     if (circle instanceof SVGCircleElement) {
       circle.setAttribute('cx', String(world.x));
       circle.setAttribute('cy', String(world.y));
+      if (role === 'start' || role === 'end') {
+        const on = Boolean(drag?.knotLink) || Boolean(drag?.endBond);
+        circle.classList.toggle('fc-bound', on);
+      }
     }
     let ghost = group.querySelector('[data-ghost]');
     if (!(ghost instanceof SVGPathElement)) {
@@ -932,20 +979,36 @@
     return best;
   }
 
-  function beginKnot(event: PointerEvent, knot: Element): boolean {
-    const role = knot.getAttribute('data-role');
-    const ref = knot.closest('[data-knots]')?.getAttribute('data-knots') || '';
+  function objectKnot(ref: string, role: string | null): boolean {
+    if ((role !== 'start' && role !== 'end') || !ref || !source) return false;
+    const bond = bondOf(source, ref, role);
+    return Boolean(bond && !bond.paired);
+  }
+
+  function beginKnot(event: PointerEvent, handle: Element): boolean {
+    const role = handle.getAttribute('data-role');
+    const ref = handle.closest('[data-knots]')?.getAttribute('data-knots') || '';
     if (!ref || (role !== 'start' && role !== 'via' && role !== 'end')) return false;
+    knot = { ref, role, index: Number(handle.getAttribute('data-index') || 0) };
+    if (objectKnot(ref, role)) {
+      event.preventDefault();
+      onpick?.(ref, false);
+      return true;
+    }
     event.preventDefault();
     try { sheetEl?.setPointerCapture(event.pointerId); } catch { /* le pointeur n’est plus actif */ }
     playing = false;
-    progress = 0;
+    time = 0;
+    const endBond = (role === 'start' || role === 'end') && source ? bondOf(source, ref, role) : null;
     drag = {
       ref,
       canMove: true,
       moved: false,
       startX: event.clientX,
       startY: event.clientY,
+      endBond,
+      knotX: Number(handle.getAttribute('cx')),
+      knotY: Number(handle.getAttribute('cy')),
       ox: 0,
       oy: 0,
       sx: 0,
@@ -953,7 +1016,7 @@
       relative: false,
       mode: 'knot',
       role,
-      index: Number(knot.getAttribute('data-index') || 0),
+      index: Number(handle.getAttribute('data-index') || 0),
       axis: 'xy',
       ax: 0,
       ay: 0,
@@ -990,19 +1053,22 @@
     const target = event.target instanceof Element ? event.target : null;
     const grip = target?.closest('[data-box-handle]');
     if (grip instanceof SVGElement && marks.length === 1) {
+      knot = null;
       event.preventDefault();
       try { sheetEl?.setPointerCapture(event.pointerId); } catch { /* le pointeur n’est plus actif */ }
       startBox(event, grip.getAttribute('data-box-handle') || '', marks[0]);
       return;
     }
     if (target?.closest('#svg-selection [data-rotate]') && marks.length === 1) {
+      knot = null;
       event.preventDefault();
       try { sheetEl?.setPointerCapture(event.pointerId); } catch { /* le pointeur n’est plus actif */ }
       startSpin(event, marks[0]);
       return;
     }
-    const knot = target?.closest('[data-knot]') ?? knotStacked(event.clientX, event.clientY);
-    if (knot && beginKnot(event, knot)) return;
+    const knotHit = target?.closest('[data-knot]') ?? knotStacked(event.clientX, event.clientY);
+    if (knotHit && beginKnot(event, knotHit)) return;
+    knot = null;
     if (target?.closest('[data-selection]') && marks.length) {
       const near = knotNear(event.clientX, event.clientY);
       if (!near || !beginKnot(event, near)) startBlock(event);
@@ -1017,7 +1083,7 @@
     if (drawn instanceof SVGGraphicsElement && ref && drawn.getAttribute('data-pick') === ref && !grouped) {
       event.preventDefault();
       playing = false;
-      progress = 0;
+      time = 0;
       primary = ref;
       marks = [ref];
       onpick?.(ref, false);
@@ -1066,8 +1132,7 @@
     event.preventDefault();
     try { sheetEl?.setPointerCapture(event.pointerId); } catch { /* le pointeur n’est plus actif */ }
     playing = false;
-    if (!target?.closest('[data-kind="arrow"]')) phase = 0;
-    progress = 0;
+    time = 0;
     const rotating = !!target?.closest('[data-rotate]');
     const resizing = target?.closest('[data-resize]')?.getAttribute('data-resize') || '';
     const handle = node?.hasAttribute('data-handle')
@@ -1150,15 +1215,11 @@
     }
     const arrowHost = sheetEl?.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(ref)}"]`);
     if (arrowHost instanceof Element && !rotating && !resizing && !(marks.includes(ref) && marks.length > 1)) {
-      const member = memberOf(ref);
-      if (member?.arrow) {
-        drag.mode = 'move';
-        drag.canMove = true;
-        drag.members = [member];
-        drag.shapes = [];
-        primary = ref;
-        marks = [ref];
-      }
+      drag.canMove = false;
+      drag.members = [];
+      drag.shapes = [];
+      primary = ref;
+      marks = [ref];
     }
     const block = !rotating && !resizing && drag.mode !== 'group' && drag.mode !== 'zone' && marks.includes(ref) && marks.length > 1 ? collectBlock(marks) : null;
     if (block && (block.members.length || block.shapes.length)) {
@@ -1252,10 +1313,11 @@
       const node = root?.querySelector(`[data-kind="svg"][data-pick="${CSS.escape(id)}"]`);
       if (node instanceof SVGGraphicsElement) {
         const shape = readShape(text, id);
-        if (!shape) continue;
+        if (!shape || openStroke(shape.tag, shape.attrs.fill || '')) continue;
         shapes.push({ ref: id, tag: shape.tag, node, attrs: { ...shape.attrs } });
         continue;
       }
+      if (root?.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(id)}"]`)) continue;
       const member = memberOf(id);
       if (member) members.push(member);
     }
@@ -1269,7 +1331,7 @@
     event.preventDefault();
     try { sheetEl?.setPointerCapture(event.pointerId); } catch { /* le pointeur n’est plus actif */ }
     playing = false;
-    progress = 0;
+    time = 0;
     clearShape();
     drag = {
       ref: marks[0] || '',
@@ -1671,10 +1733,34 @@
     const shape = source ? readShape(source, ref) : null;
     const d = shape?.tag === 'path' ? shape.attrs.d || '' : node.tagName.toLowerCase() === 'path' ? node.getAttribute('d') || '' : '';
     if (d) {
-      pathAnchors(d).forEach((anchor, index) => {
+      const anchors = pathAnchors(d);
+      anchors.forEach((anchor, index) => {
+        const at = index === 0 ? 'start' : index === anchors.length - 1 ? 'end' : `k${index}`;
         const screen = screenOf(node, anchor.x, anchor.y);
-        if (screen) all.push(namedPoint(screen, `k${index}`, node));
+        if (screen) all.push(namedPoint(screen, at, node));
       });
+    }
+    const kind = node.getAttribute('data-kind');
+    const tag = node.tagName.toLowerCase();
+    const addEnd = (at: 'start' | 'end', x: number, y: number, space: SVGGraphicsElement) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      const screen = screenOf(space, x, y);
+      if (screen) all.push(namedPoint(screen, at, node));
+    };
+    if (kind === 'arrow') {
+      const track = node.querySelector('[data-track], [data-line]');
+      const space = track instanceof SVGGraphicsElement ? track : node;
+      addEnd('start', Number(node.getAttribute('data-x1')), Number(node.getAttribute('data-y1')), space);
+      addEnd('end', Number(node.getAttribute('data-x2')), Number(node.getAttribute('data-y2')), space);
+    } else if (tag === 'line') {
+      addEnd('start', Number(node.getAttribute('x1')), Number(node.getAttribute('y1')), node);
+      addEnd('end', Number(node.getAttribute('x2')), Number(node.getAttribute('y2')), node);
+    } else if (tag === 'polyline' || tag === 'polygon') {
+      const values = (node.getAttribute('points') || '').trim().split(/[\s,]+/).map(Number).filter(Number.isFinite);
+      if (values.length >= 4) {
+        addEnd('start', values[0], values[1], node);
+        addEnd('end', values[values.length - 2], values[values.length - 1], node);
+      }
     }
     return { frame, all };
   }
@@ -1839,6 +1925,65 @@
     host?.parentElement?.appendChild(host);
   }
 
+  /** Fin d'une course ou d'une conduite : la passe peut y arriver. */
+  function moveEnds(root: ParentNode, skip: string): { x: number; y: number; link: string; owner: string }[] {
+    const ends: { x: number; y: number; link: string; owner: string }[] = [];
+    for (const arrow of root.querySelectorAll('[data-kind="arrow"]')) {
+      const pick = arrow.getAttribute('data-pick') || '';
+      if (pick === skip || !/\/actions\/\d+\/(?:run|dribble)$/.test(pick)) continue;
+      const playerRef = pick.replace(/\/actions\/\d+\/(?:run|dribble)$/, '');
+      const player = root.querySelector(`[data-kind="player"][data-pick="${CSS.escape(playerRef)}"]`);
+      const link = player?.getAttribute('data-link') || '';
+      if (!link.includes(':')) continue;
+      const path = arrow.querySelector('[data-track], [data-line]');
+      if (!(path instanceof SVGGraphicsElement)) continue;
+      const from = path.getScreenCTM();
+      const x2 = Number(arrow.getAttribute('data-x2'));
+      const y2 = Number(arrow.getAttribute('data-y2'));
+      if (!from || !Number.isFinite(x2) || !Number.isFinite(y2)) continue;
+      const point = new DOMPoint(x2, y2).matrixTransform(from);
+      ends.push({ x: point.x, y: point.y, link, owner: pick });
+    }
+    return ends;
+  }
+
+  /** Joueur sous le pointeur, par équipe et numéro. */
+  function playerUnder(x: number, y: number, root: Element): string {
+    for (const el of document.elementsFromPoint(x, y)) {
+      if (!(el instanceof Element) || !root.contains(el)) continue;
+      if (el.closest('#svg-selection, #svg-snap, [data-knots]')) continue;
+      const player = el.closest('[data-kind="player"]');
+      const link = player?.getAttribute('data-link') || '';
+      if (player && root.contains(player) && link.includes(':')) return link;
+    }
+    for (const player of root.querySelectorAll('[data-kind="player"]')) {
+      if (!(player instanceof SVGGraphicsElement)) continue;
+      const link = player.getAttribute('data-link') || '';
+      if (!link.includes(':')) continue;
+      const box = player.getBoundingClientRect();
+      if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return link;
+    }
+    return '';
+  }
+
+  /**
+   * Passe vers un joueur. La fin d'une course gagne sur le jeton :
+   * le jeton est le placement, la pointe de la course est la fin du geste.
+   */
+  function passAim(pointer: { clientX: number; clientY: number }, ref: string): { link: string; at: string; owner?: string } | null {
+    const root = sheetEl;
+    if (!root || !/\/actions\/\d+\/pass$/.test(ref)) return null;
+    let best: { link: string; owner: string; d: number } | null = null;
+    for (const end of moveEnds(root, ref)) {
+      const d = Math.hypot(end.x - pointer.clientX, end.y - pointer.clientY);
+      if (d > 28 || (best && d >= best.d)) continue;
+      best = { link: end.link, owner: end.owner, d };
+    }
+    if (best) return { link: best.link, at: 'end', owner: best.owner };
+    const link = playerUnder(pointer.clientX, pointer.clientY, root);
+    return link ? { link, at: 'start' } : null;
+  }
+
   /** Pointeur décalé de l’aimant. Alt le laisse tel quel. */
   function magnet(pointer: { clientX: number; clientY: number }, targets: SnapPoint[]): { link?: string; at?: string; owner?: string } | null {
     let best: SnapPoint | null = null;
@@ -1902,7 +2047,7 @@
       uy = match ? Number(match[2] ?? match[1]) || 1 : -1;
     }
     playing = false;
-    progress = 0;
+    time = 0;
     drag = {
       ref,
       canMove: false,
@@ -2084,6 +2229,53 @@
         || Boolean(end && (!near(x2, 'data-x2') || !near(y2, 'data-y2')));
       if (shifted && ref) paintArrowLive(ref);
     }
+    if (root.querySelector('#svg-edit[data-dragging]')) return;
+    for (const shape of root.querySelectorAll('[data-kind="svg"]')) {
+      if (!(shape instanceof SVGGraphicsElement)) continue;
+      const from = shape.getAttribute('data-from') || '';
+      const to = shape.getAttribute('data-to') || '';
+      if (!from && !to) continue;
+      const moveEnd = (end: 'start' | 'end', link: string, at: string) => {
+        const point = linkedPoint(root, link, at, shape);
+        if (!point) return;
+        const tag = shape.tagName.toLowerCase();
+        if (tag === 'line') {
+          shape.setAttribute(end === 'start' ? 'x1' : 'x2', String(point.x));
+          shape.setAttribute(end === 'start' ? 'y1' : 'y2', String(point.y));
+          const hit = shape.parentElement?.querySelector(`[data-for="${CSS.escape(shape.getAttribute('data-pick') || '')}"]`);
+          if (hit) {
+            hit.setAttribute(end === 'start' ? 'x1' : 'x2', String(point.x));
+            hit.setAttribute(end === 'start' ? 'y1' : 'y2', String(point.y));
+          }
+        } else if (tag === 'path' || tag === 'polyline' || tag === 'polygon') {
+          const attrs: Record<string, string> = {};
+          if (tag === 'path') attrs.d = shape.getAttribute('d') || '';
+          else attrs.points = shape.getAttribute('points') || '';
+          const knots = shapeKnots(tag, attrs);
+          const anchors = knots.map((knot, index) => ({ knot, index })).filter(item => item.knot.role === 'anchor');
+          const index = end === 'start' ? anchors[0]?.index : anchors[anchors.length - 1]?.index;
+          if (index == null || index < 0) return;
+          const moved = moveShapeKnot(tag, attrs, index, point.x, point.y);
+          if (moved.d) {
+            shape.setAttribute('d', moved.d);
+            const hit = shape.parentElement?.querySelector(`[data-for="${CSS.escape(shape.getAttribute('data-pick') || '')}"]`);
+            if (hit) hit.setAttribute('d', moved.d);
+          }
+          if (moved.points) shape.setAttribute('points', moved.points);
+        }
+        const rootSvg = root.querySelector('svg');
+        const handle = shape === boundShape?.node ? root.querySelector(`#svg-edit [data-end="${end}"]`) : null;
+        if (handle instanceof SVGCircleElement && rootSvg instanceof SVGSVGElement) {
+          const atRoot = project(shape, point.x, point.y, rootSvg);
+          if (atRoot) {
+            handle.setAttribute('cx', String(atRoot.x));
+            handle.setAttribute('cy', String(atRoot.y));
+          }
+        }
+      };
+      if (from) moveEnd('start', from, shape.getAttribute('data-from-at') || 'c');
+      if (to) moveEnd('end', to, shape.getAttribute('data-to-at') || 'c');
+    }
   }
 
   function linkedPoint(root: ParentNode, link: string, at: string, space: SVGGraphicsElement): { x: number; y: number } | null {
@@ -2102,6 +2294,38 @@
       const knot = anchors[Number(at.slice(1))];
       if (knot && shape instanceof SVGGraphicsElement) return project(shape, knot.x, knot.y, space);
     }
+    if (at === 'start' || at === 'end') {
+      const arrow = node.getAttribute('data-kind') === 'arrow' ? node : node.querySelector('[data-kind="arrow"]');
+      if (arrow instanceof SVGGraphicsElement) {
+        const x = Number(arrow.getAttribute(at === 'start' ? 'data-x1' : 'data-x2'));
+        const y = Number(arrow.getAttribute(at === 'start' ? 'data-y1' : 'data-y2'));
+        const track = arrow.querySelector('[data-track], [data-line]');
+        const host = track instanceof SVGGraphicsElement ? track : arrow;
+        if (Number.isFinite(x) && Number.isFinite(y)) return project(host, x, y, space);
+      }
+      const shape = node.matches('line, path, polyline, polygon') ? node : node.querySelector('line, path, polyline, polygon');
+      if (shape instanceof SVGGraphicsElement) {
+        const tag = shape.tagName.toLowerCase();
+        if (tag === 'line') {
+          const x = Number(shape.getAttribute(at === 'start' ? 'x1' : 'x2'));
+          const y = Number(shape.getAttribute(at === 'start' ? 'y1' : 'y2'));
+          if (Number.isFinite(x) && Number.isFinite(y)) return project(shape, x, y, space);
+        }
+        if (tag === 'path' && shape instanceof SVGPathElement) {
+          const anchors = pathAnchors(shape.getAttribute('d') || '');
+          const knot = at === 'start' ? anchors[0] : anchors[anchors.length - 1];
+          if (knot) return project(shape, knot.x, knot.y, space);
+        }
+        if (tag === 'polyline' || tag === 'polygon') {
+          const values = (shape.getAttribute('points') || '').trim().split(/[\s,]+/).map(Number).filter(Number.isFinite);
+          if (values.length >= 4) {
+            const x = at === 'start' ? values[0] : values[values.length - 2];
+            const y = at === 'start' ? values[1] : values[values.length - 1];
+            return project(shape, x, y, space);
+          }
+        }
+      }
+    }
     return project(node, 0, 0, space);
   }
 
@@ -2111,6 +2335,57 @@
     if (!from || !to) return null;
     const point = new DOMPoint(x, y).matrixTransform(from).matrixTransform(to.inverse());
     return { x: point.x, y: point.y };
+  }
+
+  /** Flèche, ligne ou chemin : on déplace les points, pas le rectangle qui les contient. */
+  function editedByPoints(node: SVGGraphicsElement): boolean {
+    if (node.getAttribute('data-kind') === 'arrow') return true;
+    if (node.getAttribute('data-kind') !== 'svg') return false;
+    const tag = node.tagName.toLowerCase();
+    return tag === 'path' || tag === 'line' || tag === 'polyline' || tag === 'polygon';
+  }
+
+  function strokeSource(node: SVGGraphicsElement): SVGGeometryElement | null {
+    if (node.getAttribute('data-kind') === 'arrow') {
+      const track = node.querySelector('[data-track]');
+      if (track instanceof SVGGeometryElement) return track;
+      const line = node.querySelector('[data-line]');
+      return line instanceof SVGGeometryElement ? line : null;
+    }
+    return node instanceof SVGGeometryElement ? node : null;
+  }
+
+  /** Halo le long du tracé, derrière l'objet, pour voir lequel est choisi. */
+  function paintStrokeSelection(root: SVGSVGElement, group: SVGGElement, node: SVGGraphicsElement) {
+    const source = strokeSource(node);
+    const parent = node.parentNode;
+    const from = source?.getScreenCTM() ?? null;
+    const to = parent instanceof SVGGraphicsElement ? parent.getScreenCTM() : null;
+    if (!source || !parent || !from || !to) {
+      group.remove();
+      return;
+    }
+    group.replaceChildren();
+    group.setAttribute('pointer-events', 'none');
+    group.transform.baseVal.initialize(root.createSVGTransformFromMatrix(to.inverse().multiply(from)));
+    const glow = source.cloneNode(false);
+    if (!(glow instanceof SVGGeometryElement)) {
+      group.remove();
+      return;
+    }
+    for (const name of ['id', 'style', 'class', 'transform', 'marker-start', 'marker-end', 'marker-mid', 'filter', 'stroke', 'stroke-dasharray', 'stroke-dashoffset', 'opacity', 'data-line', 'data-track', 'data-pick', 'data-kind']) {
+      glow.removeAttribute(name);
+    }
+    glow.setAttribute('class', 'fc-select');
+    glow.setAttribute('fill', 'none');
+    glow.setAttribute('stroke-width', '6');
+    glow.setAttribute('vector-effect', 'non-scaling-stroke');
+    glow.setAttribute('stroke-linecap', 'round');
+    glow.setAttribute('stroke-linejoin', 'round');
+    glow.setAttribute('pointer-events', 'none');
+    group.appendChild(glow);
+    parent.insertBefore(group, node);
+    raiseSnap();
   }
 
   function placeSelection() {
@@ -2128,11 +2403,11 @@
     group.setAttribute('data-selection', '1');
     const fields = marks.length === 1 && fieldRef(marks[0]) ? fieldNodes(sheetEl, marks[0]) : [];
     const lone = fields.length ? null : marks.length === 1 ? graphicOf(sheetEl, marks[0]) : null;
-    const loneTag = lone?.tagName.toLowerCase();
-    if (lone && lone.getAttribute('data-kind') === 'svg' && (loneTag === 'path' || loneTag === 'line')) {
-      host?.remove();
+    if (lone && editedByPoints(lone)) {
+      paintStrokeSelection(root, group, lone);
       return;
     }
+    group.removeAttribute('pointer-events');
     const handles = !!lone && lone.getAttribute('data-kind') !== 'arrow' && selectionFit(lone) !== 'none';
     group.replaceChildren();
     if (lone && lone.getAttribute('data-kind') !== 'arrow') {
@@ -2319,7 +2594,7 @@
     const graphic = sheetEl ? graphicOf(sheetEl, ref) : null;
     if (!graphic || !canSpin(graphic)) return;
     playing = false;
-    progress = 0;
+    time = 0;
     const blank = {
       ref,
       canMove: false,
@@ -2418,10 +2693,11 @@
         current.moved = true;
         grabbing = true;
       }
-      const pointer = current.snap ? snapPointer(event, current) : event;
+      const aimed = event.altKey ? null : passAim(event, current.ref);
+      const pointer = aimed ? event : current.snap ? snapPointer(event, current) : event;
       const world = worldAt(pointer);
       if (!world) return;
-      current.knotLink = event.altKey ? null : magnet(pointer, current.snap?.targets || []);
+      current.knotLink = event.altKey ? null : aimed ?? magnet(pointer, current.snap?.targets || []);
       paintKnot(current.ref, current.role, current.index, world);
       paintArrowLive(current.ref);
       placeSelection();
@@ -2560,7 +2836,23 @@
       if (!world) return;
       const stored = storedAt(current.ref, world);
       const hit = event.altKey ? null : current.knotLink;
-      onknot?.(current.ref, current.role, current.index, stored.x, stored.y, hit ? { link: hit.link, at: hit.at, owner: hit.owner } : null);
+      const end = current.role === 'start' || current.role === 'end';
+      if (end && hit) {
+        onknot?.(current.ref, current.role, current.index, stored.x, stored.y, { link: hit.link, at: hit.at, owner: hit.owner });
+        return;
+      }
+      if (end && current.endBond?.paired) {
+        onknot?.(current.ref, current.role, current.index, stored.x, stored.y, { pair: true });
+        return;
+      }
+      if (end && current.endBond) {
+        if (Number.isFinite(current.knotX) && Number.isFinite(current.knotY)) {
+          paintKnot(current.ref, current.role, current.index, { x: current.knotX, y: current.knotY });
+          paintArrowLive(current.ref);
+        }
+        return;
+      }
+      onknot?.(current.ref, current.role, current.index, stored.x, stored.y, null);
       return;
     }
     if (current.mode === 'rotate') {
@@ -2771,7 +3063,7 @@
   /** Même sélection qu’un clic gauche : cadre, et poignées pour un tracé. */
   function selectRef(ref: string) {
     playing = false;
-    progress = 0;
+    time = 0;
     pinned = ref;
     primary = ref;
     marks = [ref];
@@ -2793,6 +3085,12 @@
     /** Curseur au moment du clic, dans le repère des bouts de la flèche. */
     arrowAt: { x: number; y: number } | null;
     background: boolean;
+    player: { owns: boolean; ball: boolean } | null;
+    action: boolean;
+    kind?: '' | 'run' | 'dribble' | 'pass' | 'shoot';
+    playerTarget?: boolean;
+    meet?: boolean | null;
+    unbind?: 'start' | 'end' | null;
   };
 
   let itemMenu = $state<ItemMenu | null>(null);
@@ -2805,7 +3103,7 @@
   }
 
   /** Point réellement sous le clic : bout de flèche, sommet de chemin, ou poignée. */
-  function pointAtMenu(event: { clientX: number; clientY: number }, ref: string): { kind: 'arrow'; role: string; index: number } | { kind: 'path'; index: number } | { kind: 'handle' } | null {
+  function pointAtMenu(event: { clientX: number; clientY: number }, ref: string): { kind: 'arrow'; role: string; index: number; bound?: boolean } | { kind: 'path'; index: number; bound?: boolean; end?: 'start' | 'end' } | { kind: 'handle'; bound?: boolean; end?: 'start' | 'end' } | null {
     const root = sheetEl;
     if (!root) return null;
     for (const el of document.elementsFromPoint(event.clientX, event.clientY)) {
@@ -2814,15 +3112,61 @@
       if (knot instanceof Element && knot.getAttribute('data-knot') === '1') {
         const host = knot.closest('[data-knots]')?.getAttribute('data-knots') || '';
         if (host !== ref) continue;
-        return { kind: 'arrow', role: knot.getAttribute('data-role') || '', index: Number(knot.getAttribute('data-index') || 0) };
+        const role = knot.getAttribute('data-role') || '';
+        return {
+          kind: 'arrow',
+          role,
+          index: Number(knot.getAttribute('data-index') || 0),
+          bound: knot.classList.contains('fc-bound') && (role === 'start' || role === 'end')
+        };
       }
       const dot = el.closest('#svg-edit [data-shape-ui]');
       if (dot instanceof SVGCircleElement && !dot.hasAttribute('data-shape-rotate')) {
+        const endAttr = dot.getAttribute('data-end');
+        const end = endAttr === 'start' || endAttr === 'end' ? endAttr : undefined;
         const index = Number(dot.getAttribute('data-path-anchor'));
-        return Number.isInteger(index) ? { kind: 'path', index } : { kind: 'handle' };
+        const bound = dot.classList.contains('fc-bound') && Boolean(end);
+        if (Number.isInteger(index)) return { kind: 'path', index, bound, end };
+        return { kind: 'handle', bound, end };
       }
     }
     return null;
+  }
+
+  function framePoint(node: Element, world: { x: number; y: number }): { x: number; y: number } {
+    const ox = Number(node.getAttribute('data-ox') || 0);
+    const oy = Number(node.getAttribute('data-oy') || 0);
+    if (node.getAttribute('data-rel') !== '1') return { x: round3(world.x - ox), y: round3(world.y - oy) };
+    const sx = Number(node.getAttribute('data-sx') || 0);
+    const sy = Number(node.getAttribute('data-sy') || 0);
+    return { x: round3(sx ? (world.x - ox) / sx : 0), y: round3(sy ? (world.y - oy) / sy : 0) };
+  }
+
+  /** Environ 6 m dans le sens du dernier geste, sinon vers le haut du terrain. */
+  function actionTarget(playerRef: string, fromArrow: Element | null): { x: number; y: number } {
+    const root = sheetEl;
+    const player = root?.querySelector(`[data-kind="player"][data-pick="${CSS.escape(playerRef)}"]`);
+    const read = (node: Element, name: string) => Number(node.getAttribute(name));
+    let from = player ? { x: read(player, 'data-x'), y: read(player, 'data-y') } : { x: 0, y: 0 };
+    let toward = { x: from.x, y: from.y + 6 };
+    const arrow = fromArrow || [...(root?.querySelectorAll(`[data-kind="arrow"]`) || [])]
+      .filter(node => (node.getAttribute('data-pick') || '').startsWith(`${playerRef}/actions/`))
+      .sort((a, b) => Number((a.getAttribute('data-pick') || '').match(/\/actions\/(\d+)\//)?.[1] || 0)
+        - Number((b.getAttribute('data-pick') || '').match(/\/actions\/(\d+)\//)?.[1] || 0))
+      .at(-1) || null;
+    if (arrow) {
+      const x1 = read(arrow, 'data-x1');
+      const y1 = read(arrow, 'data-y1');
+      const x2 = read(arrow, 'data-x2');
+      const y2 = read(arrow, 'data-y2');
+      if ([x1, y1, x2, y2].every(Number.isFinite)) {
+        from = { x: x2, y: y2 };
+        const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+        toward = { x: x2 + ((x2 - x1) / len) * 6, y: y2 + ((y2 - y1) / len) * 6 };
+      }
+    }
+    const host = player || arrow;
+    return host ? framePoint(host, toward) : { x: round3(toward.x), y: round3(toward.y) };
   }
 
   function openItemMenu(event: MouseEvent) {
@@ -2833,7 +3177,7 @@
     event.preventDefault();
     if (!ref) {
       itemMenu = onstyles || onrecenter
-        ? { x: event.clientX, y: event.clientY, ref: '', add: null, remove: null, arrowAdd: false, arrowRemove: false, arrowAt: null, background: true }
+        ? { x: event.clientX, y: event.clientY, ref: '', add: null, remove: null, arrowAdd: false, arrowRemove: false, arrowAt: null, background: true, player: null, action: false }
         : null;
       return;
     }
@@ -2847,6 +3191,11 @@
     let arrowRemove = false;
     let arrowAt: { x: number; y: number } | null = null;
     const under = pointAtMenu(event, ref);
+    const unbind = under && 'bound' in under && under.bound && under.end
+      ? under.end
+      : under?.kind === 'arrow' && under.bound && (under.role === 'start' || under.role === 'end')
+        ? under.role
+        : null;
     if (node instanceof SVGGraphicsElement && shape?.tag === 'path') {
       const local = pathLocal(node, event);
       const anchors = pathAnchors(shape.attrs.d || '');
@@ -2863,7 +3212,33 @@
         arrowAdd = !!arrowAt;
       }
     }
-    itemMenu = { x: event.clientX, y: event.clientY, ref, add, remove, arrowAdd, arrowRemove, arrowAt, background: false };
+    const playerNode = sheetEl?.querySelector(`[data-kind="player"][data-pick="${CSS.escape(ref)}"]`);
+    const player = playerNode?.hasAttribute('data-ref')
+      ? { owns: playerNode.getAttribute('data-owns') === '1', ball: playerNode.getAttribute('data-ball') === '1' }
+      : null;
+    const action = /\/actions\/\d+\/(?:run|dribble|pass|shoot)$/.test(ref);
+    const leaf = ref.split('/').pop();
+    const kind = leaf === 'run' || leaf === 'dribble' || leaf === 'pass' || leaf === 'shoot' ? leaf : '';
+    const meet = (kind === 'run' || kind === 'dribble') && passAimsAt(source || '', ref)
+      ? readArg(source || '', ref, 'meet') === 'hold'
+      : null;
+    itemMenu = {
+      x: event.clientX,
+      y: event.clientY,
+      ref,
+      add,
+      remove,
+      arrowAdd,
+      arrowRemove,
+      arrowAt,
+      background: false,
+      player,
+      action,
+      kind: action ? kind : '',
+      playerTarget: action && actionAimsPlayer(source || '', ref),
+      meet,
+      unbind
+    };
   }
 
   function addMenuNode() {
@@ -2948,6 +3323,54 @@
           ongroup?.(refs);
         },
         background: menu.background,
+        player: menu.player,
+        action: menu.action,
+        kind: menu.kind || '',
+        playerTarget: menu.playerTarget === true,
+        meet: menu.meet ?? null,
+        onmeet: (hold) => {
+          const ref = menu.ref;
+          itemMenu = null;
+          onmeet?.(ref, hold);
+        },
+        unbind: menu.unbind === 'start' || menu.unbind === 'end',
+        onunbind: () => {
+          const ref = menu.ref;
+          const end = menu.unbind;
+          itemMenu = null;
+          if (end !== 'start' && end !== 'end') return;
+          const bond = source ? bondOf(source, ref, end) : null;
+          let point: { x: number; y: number } | undefined;
+          if (bond?.link.includes(':')) {
+            const player = sheetEl?.querySelector(`[data-link="${CSS.escape(bond.link)}"]`);
+            const x = Number(player?.getAttribute('data-x'));
+            const y = Number(player?.getAttribute('data-y'));
+            if (Number.isFinite(x) && Number.isFinite(y)) point = { x, y };
+          }
+          onunbind?.(ref, end, point);
+        },
+        onrekind: (kind) => {
+          const ref = menu.ref;
+          itemMenu = null;
+          onrekind?.(ref, kind);
+        },
+        onball: (give) => {
+          const ref = menu.ref;
+          itemMenu = null;
+          onball?.(ref, give);
+        },
+        onact: (kind) => {
+          const ref = menu.ref;
+          itemMenu = null;
+          if (menu.action) {
+            const playerRef = ref.replace(/\/actions\/\d+\/[^/]+$/, '');
+            const index = Number(ref.match(/\/actions\/(\d+)\//)?.[1]);
+            const arrow = sheetEl?.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(ref)}"]`) || null;
+            onact?.(playerRef, kind, actionTarget(playerRef, arrow), Number.isInteger(index) ? index + 1 : undefined);
+            return;
+          }
+          onact?.(ref, kind, actionTarget(ref, null));
+        },
         onstyles: () => {
           itemMenu = null;
           onstyles?.();
@@ -3104,6 +3527,83 @@
   }
 
   $effect(() => {
+    chosen = marks;
+  });
+
+  $effect(() => {
+    titles;
+    viewEpoch;
+    pageTurn;
+    pageTilt;
+    const surface = board;
+    if (!surface) {
+      placedTitles = [];
+      return;
+    }
+    const next: typeof placedTitles = [];
+    for (const title of titles) {
+      const at = surface.project(title.x, title.y);
+      if (!at) continue;
+      const shift = titleOffset(title.seat, title.dx, title.dy, at.ppm, title);
+      next.push({
+        ref: title.ref,
+        text: title.text,
+        left: at.x + shift.x,
+        top: at.y + shift.y,
+        seat: title.seat,
+        dx: title.dx,
+        dy: title.dy,
+        ppm: at.ppm
+      });
+    }
+    placedTitles = next;
+  });
+
+  function grabTitle(event: PointerEvent, title: (typeof placedTitles)[number]) {
+    if (!editable || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const cut = title.ref.lastIndexOf('@');
+    const owner = cut < 0 ? title.ref : title.ref.slice(0, cut);
+    const tail = cut < 0 ? '' : title.ref.slice(cut + 1);
+    if (tail === 'start' || tail === 'end') knot = { ref: owner, role: tail, index: 0 };
+    else if (tail.startsWith('via:')) knot = { ref: owner, role: 'via', index: Number(tail.slice(4)) || 0 };
+    else knot = null;
+    if (owner && owner !== 'page') onpick?.(owner, false);
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const baseDx = title.dx;
+    const baseDy = title.dy;
+    const ppm = title.ppm || 1;
+    titlePull = { ref: title.ref, dx: baseDx, dy: baseDy, baseDx, baseDy, x: startX, y: startY, ppm };
+    const move = (ev: PointerEvent) => {
+      titlePull = {
+        ref: title.ref,
+        dx: baseDx + (ev.clientX - startX) / ppm,
+        dy: baseDy - (ev.clientY - startY) / ppm,
+        baseDx,
+        baseDy,
+        x: startX,
+        y: startY,
+        ppm
+      };
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      const dx = baseDx + (ev.clientX - startX) / ppm;
+      const dy = baseDy - (ev.clientY - startY) / ppm;
+      titlePull = null;
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 3) return;
+      const role = tail === 'start' || tail === 'end' ? tail : tail.startsWith('via:') ? 'via' : null;
+      const index = role === 'via' ? Number(tail.slice(4)) || 0 : 0;
+      ontitle?.(owner || 'page', role, index, title.text, dx, dy);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  $effect(() => {
     if (!editable) {
       objectTools = null;
       return;
@@ -3208,6 +3708,36 @@
         if (commit) onshape?.(ref, attrs);
       },
       points: () => nodePoints(node, ref).all,
+      aim: (pointer) => {
+        if (pointer.altKey) return null;
+        return magnet(pointer, snapTargets(new Set([ref])));
+      },
+      bound: (end) => Boolean(source && bondOf(source, ref, end)),
+      pinned: (end) => {
+        const bond = source ? bondOf(source, ref, end) : null;
+        return Boolean(bond && !bond.paired);
+      },
+      finish: (end, attrs, hit) => {
+        const bond = source ? bondOf(source, ref, end) : null;
+        const x = end === 'start' ? Number(attrs.x1 ?? attrs.x) : Number(attrs.x2 ?? attrs.x);
+        let px = x;
+        let py = end === 'start' ? Number(attrs.y1 ?? attrs.y) : Number(attrs.y2 ?? attrs.y);
+        if (shape.tag === 'path' || shape.tag === 'polyline' || shape.tag === 'polygon') {
+          const knots = shapeKnots(shape.tag, attrs).filter(knot => knot.role === 'anchor');
+          const spot = end === 'start' ? knots[0] : knots[knots.length - 1];
+          if (spot) { px = spot.x; py = spot.y; }
+        }
+        if (hit && (hit.link || hit.owner)) {
+          onknot?.(ref, end, 0, px, py, { link: hit.link, at: hit.at, owner: hit.owner });
+          return 'keep';
+        }
+        if (bond?.paired) {
+          onknot?.(ref, end, 0, px, py, { pair: true });
+          return 'keep';
+        }
+        if (bond) return 'back';
+        return 'commit';
+      },
       snap: (pointer, start, moving) => {
         if (pointer.altKey) {
           clearSnap();
@@ -3280,7 +3810,18 @@
       node.setAttribute('stroke-width', on ? '0.35' : '0.16');
     }
     for (const group of root.querySelectorAll('[data-knots]')) {
-      group.setAttribute('display', group.getAttribute('data-knots') === mark ? 'inline' : 'none');
+      const ref = group.getAttribute('data-knots') || '';
+      const shown = ref === mark;
+      group.setAttribute('display', shown ? 'inline' : 'none');
+      if (!shown || !source) continue;
+      for (const role of ['start', 'end'] as const) {
+        const circle = [...group.querySelectorAll('[data-knot]')].find(node => node.getAttribute('data-role') === role);
+        if (!circle) continue;
+        const bond = bondOf(source, ref, role);
+        circle.classList.toggle('fc-bound', Boolean(bond));
+        if (bond && !bond.paired) circle.setAttribute('data-pinned', '1');
+        else circle.removeAttribute('data-pinned');
+      }
     }
     for (const node of root.querySelectorAll('[data-rotate], [data-resize]')) {
       if (node.closest('#svg-selection')) continue;
@@ -3316,7 +3857,7 @@
   {#if arrowOn && trackShown && trackBase && !compact}
     <TrajectoryControls value={trackShown} base={trackBase} onchange={(next) => { track = next; }} onreset={() => { track = null; }} />
   {/if}
-  <div class="pitch overflow-hidden bg-[#166534]" oncontextmenu={(event) => event.preventDefault()}>
+  <div class="pitch overflow-hidden" style:--ground={ground || undefined} oncontextmenu={(event) => event.preventDefault()}>
     {#if svg}
       <DrawingBoard
         bind:this={board}
@@ -3334,8 +3875,8 @@
         resetKey={token}
         frameOf={schemaFrame}
         preset={samplePreset}
-        {onlook}
-        onview={refreshInk}
+        onlook={(point) => { if (point.ppm && point.ppm > 0) ppm = point.ppm; onlook?.(point); }}
+        onview={() => { viewEpoch += 1; refreshInk(); }}
         onpointerdown={editable ? down : undefined}
         onpointermove={editable ? move : undefined}
         onpointerup={editable ? up : undefined}
@@ -3345,6 +3886,17 @@
       >
         {@html svg}
         {#snippet overlay()}
+          <div class="titles" style:--title-size="{Math.max(13, schemaRules.text || 0)}px">
+            {#each placedTitles as title (title.ref)}
+              {@const pull = titlePull?.ref === title.ref ? titlePull : null}
+              <div
+                class="title seat-{title.seat}"
+                style:left="{title.left + (pull ? (pull.dx - title.dx) * title.ppm : 0)}px"
+                style:top="{title.top - (pull ? (pull.dy - title.dy) * title.ppm : 0)}px"
+                onpointerdown={(event) => grabTitle(event, title)}
+              >{title.text}</div>
+            {/each}
+          </div>
           {#if band}
             <div class="marquee fc-marquee" aria-hidden="true" style:left="{band.left}px" style:top="{band.top}px" style:width="{band.width}px" style:height="{band.height}px"></div>
           {/if}
@@ -3356,14 +3908,14 @@
       </div>
     {/if}
   </div>
-  {#if !compact && !onfooter}
+  {#if !compact && !onfooter && duration > 0}
     {@render animationBar()}
   {/if}
 </div>
 <svelte:window onkeydown={dropSelection} onpointerdown={hideMenu} />
 
 {#snippet animationBar()}
-  <AnimationBar {phases} {phase} {playing} onphase={showPhase} onreset={resetAnimation} ontoggle={togglePlay} />
+  <AnimationBar {steps} {time} {duration} {playing} onstep={showStep} onseek={seekTime} onreset={resetAnimation} ontoggle={togglePlay} />
 {/snippet}
 
 <style>
@@ -3372,7 +3924,35 @@
     border: 1px solid var(--color-default-medium);
     border-radius: 0;
   }
-  .pitch { display: flex; min-width: 0; min-height: 0; }
+  .pitch {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    background: var(--ground, #f4f5f7);
+  }
+  .pitch :global(.fc-ground) { fill: var(--ground, #f4f5f7); }
+  :global(html.dark) .pitch { background: var(--ground, #1f2937); }
+  :global(html.dark) .pitch :global(.fc-ground) { fill: var(--ground, #1f2937); }
+  .titles {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    pointer-events: none;
+    overflow: visible;
+  }
+  .title {
+    position: absolute;
+    pointer-events: auto;
+    cursor: grab;
+    color: #fff;
+    font: 600 max(13px, var(--title-size, 13px))/1.2 sans-serif;
+    white-space: pre;
+    text-shadow: 0 0 2px #111, 0 0 2px #111;
+    user-select: none;
+  }
+  .seat-center { transform: translate(-50%, -50%); }
+  .seat-above { transform: translate(-50%, -100%); }
+  .seat-top { transform: translate(-50%, 0); }
   .marquee {
     position: absolute;
     z-index: 3;

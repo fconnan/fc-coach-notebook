@@ -24,7 +24,7 @@ const library = new Map<string, LibraryEntry>([
     width: 68,
     length: 52.5,
     origin: { x: 34, y: 0 },
-    define: { surface: { x: -20.16, w: 40.32, h: 16.5 } },
+    parameters: [{ 'surface.x': -20.16 }, { 'surface.w': 40.32 }, { 'surface.h': 16.5 }],
     items: [{ svg: { path: 'half-defense.svg' } }, { 'object.goal': { x: 0, y: 0 } }]
   }, [{ when: {}, markup: '<rect/>', viewBox: '-36 -54.5 72 56.5' }]),
   entry('pitch.half-attack', { items: [{ 'pitch.half-defense': { mirror: true } }] }),

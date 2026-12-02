@@ -1,5 +1,6 @@
 import { Document, YAMLMap, YAMLSeq, Scalar } from 'yaml';
 import { derived, writable } from 'svelte/store';
+import { ACTION_SPEED, type ActionSpeed } from './play';
 import type { ParamChoice, ParamSession } from './parameters';
 import type { LineDash, ShapeStyle } from './shapeStyle';
 import type { LibraryEntry } from './types';
@@ -22,13 +23,119 @@ export interface ToolbarCategory {
   items: ToolbarCall[];
 }
 
+/** Minimums d'affichage, en pixels CSS. Une clé absente n'impose rien. */
+export interface VisibilityFloor {
+  line?: number;
+  text?: number;
+  token?: number;
+}
+
+/** Minimums par surface. L'impression les lit à 96 pixels par pouce. */
+export interface VisibilitySettings {
+  schema: VisibilityFloor;
+  thumb: VisibilityFloor;
+  print: VisibilityFloor;
+}
+
+export const DEFAULT_VISIBILITY: VisibilitySettings = {
+  schema: { line: 1.5, text: 11, token: 18 },
+  thumb: { line: 1, token: 4 },
+  print: { line: 1.5, text: 10, token: 16 }
+};
+
 export interface AppSettings {
   params: ParamSession;
   toolbar: ToolbarCategory[];
   styles: ShapeStyle[];
+  /** Vitesses des gestes, en m/s. */
+  speed: ActionSpeed;
+  visibility: VisibilitySettings;
 }
 
-const EMPTY: AppSettings = { params: {}, toolbar: [], styles: [] };
+const EMPTY: AppSettings = {
+  params: {},
+  toolbar: [],
+  styles: [],
+  speed: { ...ACTION_SPEED },
+  visibility: {
+    schema: { ...DEFAULT_VISIBILITY.schema },
+    thumb: { ...DEFAULT_VISIBILITY.thumb },
+    print: { ...DEFAULT_VISIBILITY.print }
+  }
+};
+
+const SPEED_KEYS = ['run', 'dribble', 'pass', 'shoot'] as const;
+
+function readSpeed(value: unknown): ActionSpeed | null {
+  const speed = { ...ACTION_SPEED };
+  if (value === undefined) return speed;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  for (const key of Object.keys(raw)) {
+    if (!(SPEED_KEYS as readonly string[]).includes(key)) return null;
+  }
+  for (const key of SPEED_KEYS) {
+    if (raw[key] === undefined) continue;
+    const item = raw[key];
+    if (typeof item !== 'number' || !Number.isFinite(item) || item <= 0) return null;
+    speed[key] = item;
+  }
+  return speed;
+}
+
+const FLOOR_KEYS = ['line', 'text', 'token'] as const;
+const SURFACES = ['schema', 'thumb', 'print'] as const;
+
+function copyFloor(floor: VisibilityFloor): VisibilityFloor {
+  return {
+    ...(floor.line ? { line: floor.line } : {}),
+    ...(floor.text ? { text: floor.text } : {}),
+    ...(floor.token ? { token: floor.token } : {})
+  };
+}
+
+function readFloor(value: unknown, fallback: VisibilityFloor): VisibilityFloor | null {
+  if (value === undefined) return copyFloor(fallback);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (Object.keys(raw).some(key => !(FLOOR_KEYS as readonly string[]).includes(key))) return null;
+  const floor: VisibilityFloor = {};
+  for (const key of FLOOR_KEYS) {
+    if (raw[key] === undefined) continue;
+    const item = raw[key];
+    if (typeof item !== 'number' || !Number.isFinite(item) || item <= 0) return null;
+    floor[key] = item;
+  }
+  return floor;
+}
+
+function readVisibility(value: unknown): VisibilitySettings | null {
+  if (value === undefined) {
+    return {
+      schema: copyFloor(DEFAULT_VISIBILITY.schema),
+      thumb: copyFloor(DEFAULT_VISIBILITY.thumb),
+      print: copyFloor(DEFAULT_VISIBILITY.print)
+    };
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (Object.keys(raw).some(key => !(SURFACES as readonly string[]).includes(key))) return null;
+  const schema = readFloor(raw.schema, DEFAULT_VISIBILITY.schema);
+  const thumb = readFloor(raw.thumb, DEFAULT_VISIBILITY.thumb);
+  const printed = readFloor(raw.print, DEFAULT_VISIBILITY.print);
+  if (!schema || !thumb || !printed) return null;
+  return { schema, thumb, print: printed };
+}
+
+function writeFloor(floor: VisibilityFloor): YAMLMap {
+  const node = new YAMLMap();
+  if (floor.line) node.set('line', floor.line);
+  if (floor.text) node.set('text', floor.text);
+  if (floor.token) node.set('token', floor.token);
+  node.flow = true;
+  return node;
+}
+
 const DASHES = new Set<LineDash>(['plein', 'pointille', 'tirets', 'tiret-point']);
 
 function readLabel(value: string): string | null {
@@ -147,7 +254,7 @@ function readStyles(value: unknown): ShapeStyle[] | null {
 export function readSettings(value: unknown): AppSettings | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden')) return null;
+  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'visibility')) return null;
   const params: ParamSession = {};
   if (raw.params !== undefined) {
     if (!raw.params || typeof raw.params !== 'object' || Array.isArray(raw.params)) return null;
@@ -166,7 +273,11 @@ export function readSettings(value: unknown): AppSettings | null {
   if (!toolbar) return null;
   const styles = readStyles(raw.styles);
   if (!styles) return null;
-  return { params, toolbar, styles };
+  const speed = readSpeed(raw.speed);
+  if (!speed) return null;
+  const visibility = readVisibility(raw.visibility);
+  if (!visibility) return null;
+  return { params, toolbar, styles, speed, visibility };
 }
 
 /** YAML du fichier de réglages. Un item sans argument tient sur `- object.cone`. */
@@ -174,6 +285,17 @@ export function formatSettings(settings: AppSettings): string {
   const doc = new Document();
   const root = new YAMLMap();
   root.set('params', settings.params);
+  const speed = new YAMLMap();
+  speed.set('run', settings.speed.run);
+  speed.set('dribble', settings.speed.dribble);
+  speed.set('pass', settings.speed.pass);
+  speed.set('shoot', settings.speed.shoot);
+  root.set('speed', speed);
+  const visibility = new YAMLMap();
+  visibility.set('schema', writeFloor(settings.visibility.schema));
+  visibility.set('thumb', writeFloor(settings.visibility.thumb));
+  visibility.set('print', writeFloor(settings.visibility.print));
+  root.set('visibility', visibility);
   const toolbar = new YAMLSeq();
   for (const category of settings.toolbar) {
     const cat = new YAMLMap();
@@ -248,6 +370,12 @@ function copySettings(value: AppSettings): AppSettings {
   for (const [element, bag] of Object.entries(value.params)) params[element] = { ...bag };
   return {
     params,
+    speed: { ...ACTION_SPEED, ...value.speed },
+    visibility: {
+      schema: copyFloor(value.visibility?.schema || DEFAULT_VISIBILITY.schema),
+      thumb: copyFloor(value.visibility?.thumb || DEFAULT_VISIBILITY.thumb),
+      print: copyFloor(value.visibility?.print || DEFAULT_VISIBILITY.print)
+    },
     styles: (value.styles || []).map(style => ({ ...style })),
     toolbar: value.toolbar.map(category => ({
       name: category.name,
@@ -271,7 +399,7 @@ function loadSettings(): AppSettings {
       const legacy = readLegacy(JSON.parse(sessionStorage.getItem(LEGACY) || 'null'));
       if (Object.keys(legacy).length) {
         sessionStorage.removeItem(LEGACY);
-        return { params: legacy, toolbar: [], styles: [] };
+        return copySettings({ params: legacy, toolbar: [], styles: [], speed: { ...ACTION_SPEED }, visibility: EMPTY.visibility });
       }
     }
     return current;

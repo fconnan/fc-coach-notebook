@@ -13,6 +13,8 @@ assert.deepEqual(anchorOf(anchors, 'z1', 'nw'), { x: 0, y: 6 });
 assert.deepEqual(anchorOf(anchors, 'z1', 'se'), { x: 10, y: 0 });
 assert.deepEqual(anchorOf(anchors, 'z1', 'c'), { x: 5, y: 3 });
 assert.deepEqual(anchorOf(anchors, 'chemin', 'k1'), { x: 3, y: 4 });
+assert.deepEqual(anchorOf(anchors, 'chemin', 'start'), { x: 1, y: 2 });
+assert.deepEqual(anchorOf(anchors, 'chemin', 'end'), { x: 3, y: 4 });
 assert.equal(anchorOf(anchors, 'absent', 'c'), null);
 
 console.log('anchor ok');

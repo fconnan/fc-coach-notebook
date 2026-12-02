@@ -1,6 +1,6 @@
-import { libraryIcon } from './assist';
 import { paramChoices, paramValues } from './parameters';
-import { callPreview, libraryFor } from './scene';
+import { callPreview, libraryFor, type PaintMode } from './scene';
+import type { View } from './size';
 import type { LibraryEntry } from './types';
 import type { ToolbarCall, ToolbarCategory } from './viewStyles';
 
@@ -63,7 +63,7 @@ export function toolbarCalls(category: ToolbarCategory, library: LibraryEntry[])
 }
 
 /** Vignettes d'une catégorie. Un item sans entrée reste, pour pouvoir le retirer. */
-export function toolbarTiles(category: ToolbarCategory, library: LibraryEntry[]): ToolbarTile[] {
+export function toolbarTiles(category: ToolbarCategory, library: LibraryEntry[], mode: PaintMode = 'dark', view?: View): ToolbarTile[] {
   const map = libraryFor('', library);
   const byId = new Map(library.map(entry => [entry.id, entry]));
   const tiles: ToolbarTile[] = [];
@@ -86,9 +86,7 @@ export function toolbarTiles(category: ToolbarCategory, library: LibraryEntry[])
     }
     const fromDefaults = paramValues(entry, params, map).name || '';
     const fallback = fromDefaults || elementName(entry);
-    const preview = Object.keys(args).length
-      ? callPreview(entry.name || entry.type, { x: 0, y: 0, ...args }, map)
-      : libraryIcon(entry);
+    const preview = callPreview(entry.id, { x: 0, y: 0, ...args }, map, mode, view);
     tiles.push({ element, entry, args, label: name || fallback, name, fallback, preview });
   }
   return tiles;

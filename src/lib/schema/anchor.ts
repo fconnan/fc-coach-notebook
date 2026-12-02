@@ -26,6 +26,10 @@ export function anchorOf(anchors: Map<string, Anchor>, link: string, at?: string
     const knot = anchor.knots?.[Number(name.slice(1))];
     if (knot) return { x: knot.x, y: knot.y };
   }
+  if ((name === 'start' || name === 'end') && anchor.knots?.length) {
+    const knot = name === 'start' ? anchor.knots[0] : anchor.knots[anchor.knots.length - 1];
+    return { x: knot.x, y: knot.y };
+  }
   const spot = SPOTS[name] || SPOTS.c;
   return { x: anchor.x + anchor.w * spot[0], y: anchor.y + anchor.h * spot[1] };
 }

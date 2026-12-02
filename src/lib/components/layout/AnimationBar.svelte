@@ -2,45 +2,71 @@
   import { PauseOutline, PlayOutline, RefreshOutline } from 'flowbite-svelte-icons';
 
   let {
-    phases,
-    phase,
+    steps,
+    time,
+    duration,
     playing,
-    onphase,
+    onstep,
+    onseek,
     onreset,
     ontoggle
   }: {
-    phases: { name: string }[];
-    phase: number;
+    steps: { name: string; at: number }[];
+    time: number;
+    duration: number;
     playing: boolean;
-    onphase: (index: number) => void;
+    onstep: (index: number) => void;
+    onseek: (time: number) => void;
     onreset: () => void;
     ontoggle: () => void;
   } = $props();
 
+  const canPlay = $derived(duration > 0);
+  const clock = $derived(`${time.toFixed(1)} s`);
+  const stepIndex = $derived.by(() => {
+    let index = -1;
+    steps.forEach((item, i) => {
+      if (item.at <= time + 1e-6) index = i;
+    });
+    return index;
+  });
+
   function fieldValue(event: Event): string {
     const target = event.currentTarget;
-    return target instanceof HTMLSelectElement ? target.value : '';
+    return target instanceof HTMLSelectElement || target instanceof HTMLInputElement ? target.value : '';
   }
 </script>
 
 <div class="schema-bar">
-  {#if phases.length}
-    <select class="bar-select" aria-label="Phase" value={String(phase)} onchange={(event) => onphase(Number(fieldValue(event)))}>
-      {#each phases as item, index (item.name + index)}
-        <option value={String(index)}>{item.name}</option>
-      {/each}
-    </select>
-  {/if}
-  <button type="button" class="bar-btn" disabled={!phases.length} onclick={onreset}>
-    <RefreshOutline class="bar-icon" /> Reset
-  </button>
-  <button type="button" class="bar-btn" disabled={!phases.length} title={phases.length ? undefined : 'Ce schéma n’a pas d’animation'} onclick={ontoggle}>
+  <button type="button" class="bar-btn" disabled={!canPlay} title={canPlay ? undefined : 'Ce schéma n’a pas d’animation'} onclick={ontoggle}>
     {#if playing}
       <PauseOutline class="bar-icon" /> Pause
     {:else}
       <PlayOutline class="bar-icon" /> Lire
     {/if}
   </button>
+  <button type="button" class="bar-btn" disabled={!canPlay && !steps.length} onclick={onreset}>
+    <RefreshOutline class="bar-icon" /> Début
+  </button>
+  {#if steps.length}
+    <select class="bar-select" aria-label="Temps" value={String(stepIndex)} onchange={(event) => onstep(Number(fieldValue(event)))}>
+      {#each steps as item, index (item.name + index)}
+        <option value={String(index)}>{item.name}</option>
+      {/each}
+    </select>
+  {/if}
+  <input
+    class="bar-range"
+    type="range"
+    min="0"
+    max={duration || 0}
+    step="0.01"
+    aria-label="Curseur de temps"
+    value={time}
+    disabled={!canPlay}
+    oninput={(event) => onseek(Number(fieldValue(event)))}
+  />
+  <span class="clock">{clock}</span>
 </div>
 
 <style>
@@ -84,5 +110,17 @@
     border-color: #166534;
     box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12);
     transform: translateY(-1px);
+  }
+  .bar-range {
+    flex: 1 1 auto;
+    min-width: 4rem;
+    accent-color: #166534;
+  }
+  .clock {
+    flex: none;
+    min-width: 3.2rem;
+    color: var(--color-body);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
   }
 </style>

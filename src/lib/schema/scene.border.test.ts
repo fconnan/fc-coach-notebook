@@ -8,11 +8,11 @@ const rect = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
 </svg>`;
 
 const columns = `version: fccn-schema:1
-settings:
-  - units: fill
-  - box: full
-  - wash: true
-  - insert: group
+params:
+  - $layout.units: fill
+  - $field.box: full
+  - $render.wash: true
+  - $insert.kind: group
 items:
   - zone.rect: { x: 0.1667, w: 0.3333, alpha: 0.06 }
   - zone.rect: { x: 0.5, w: 0.3334, alpha: 0.06 }

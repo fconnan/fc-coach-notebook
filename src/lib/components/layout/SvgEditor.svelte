@@ -8,7 +8,11 @@
   import { insertAnchor, nearestSegment, pathHint, pathKind, removeAnchor, setPathKind, stampPath, type PathKind } from '$lib/editor/pathEdit';
   import { bindShapeControls } from '$lib/editor/shapeHandles';
   import ShapeMenu from './ShapeMenu.svelte';
-  import { attrOf, graphicTags, insertMarkup, insertTrackPoint, knotsOf, moveKnot, moveTrackPoint, removeTag, removeTrackPoint, setAttr, setViewBox, shapeMarkup, tagAt, tagAttrs, trackAnchors, viewBoxOf, viewBoxRange } from '$lib/schema/svgEdit';
+  import { attrOf, graphicTags, insertMarkup, insertTrackPoint, knotsOf, moveKnot, moveTag, moveTrackPoint, removeAttr, removeTag, removeTrackPoint, setAttr, setText, setViewBox, shapeMarkup, tagAt, tagAttrs, trackAnchors, viewBoxOf, viewBoxRange } from '$lib/schema/svgEdit';
+  import { svgGeom, svgPaint } from '$lib/schema/svgShape';
+  import SchemaPalette from './SchemaPalette.svelte';
+  import SchemaInspector from './SchemaInspector.svelte';
+  import type { InspectorField, InspectorGroup, InspectorTab } from './inspector';
   import { get } from 'svelte/store';
   import { elementRel } from '$lib/workspace/catalog';
   import LoadingIcon from './LoadingIcon.svelte';
@@ -16,7 +20,6 @@
   import SplitPane from './SplitPane.svelte';
   import { libraryDraft, openNavItem, rememberLibraryFile } from '$lib/workspace/state';
   import { fileFrame } from '$lib/editor/board';
-  import { DRAW_SHAPES, TEXT_SHAPE } from '$lib/editor/drawShapes';
   import DrawTools from './DrawTools.svelte';
   import DrawingBoard from './DrawingBoard.svelte';
   import DrawingStage from './DrawingStage.svelte';
@@ -174,22 +177,32 @@
     source = text;
   }
 
-  function write(next: string) {
+  let svgField = '';
+  let svgAt = 0;
+  let svgTimer = 0;
+  let writing = false;
+
+  function write(next: string, field = '') {
     const current = editor?.getValue() ?? source;
     const model = editor?.getModel();
     if (!editor || !model || next === current) {
       source = next;
       return;
     }
-    const position = editor.getPosition();
-    editor.pushUndoStop();
+    const now = Date.now();
+    const merge = Boolean(field && field === svgField && now - svgAt < 600);
+    const keep = selected;
+    writing = true;
+    if (!merge) editor.pushUndoStop();
     editor.executeEdits('svg', [{ range: model.getFullModelRange(), text: next }]);
-    editor.pushUndoStop();
-    if (position) {
-      const line = Math.min(position.lineNumber, model.getLineCount());
-      editor.setPosition({ lineNumber: line, column: Math.min(position.column, model.getLineMaxColumn(line)) });
-    }
+    svgField = field;
+    svgAt = now;
+    window.clearTimeout(svgTimer);
+    if (field) svgTimer = window.setTimeout(() => editor?.pushUndoStop(), 600);
+    else editor.pushUndoStop();
+    writing = false;
     source = editor.getValue();
+    if (keep >= 0) selected = keep;
   }
 
   function stretchSpan(text: string, axis: 'x' | 'y'): { start: number; end: number } | null {
@@ -200,6 +213,7 @@
   }
 
   function followCursor() {
+    if (writing) return;
     const model = editor?.getModel();
     const position = editor?.getPosition();
     if (!model || !position) return;
@@ -925,6 +939,117 @@
     });
     return () => cancelAnimationFrame(frame);
   });
+
+  const svgPaintNames = ['fill', 'stroke', 'fill-opacity', 'stroke-opacity', 'stroke-width', 'stroke-dasharray', 'opacity'];
+
+  function textBody(text: string, index: number): string {
+    const tag = graphicTags(text)[index];
+    if (!tag || tag.name !== 'text') return '';
+    return text.slice(tag.openEnd, tag.end).replace(/<\/text>\s*$/i, '').replace(/<[^>]+>/g, '');
+  }
+
+  const svgTabs = $derived.by((): { title: string; tabs: InspectorTab[] } => {
+    const tags = graphicTags(source);
+    const tag = selected >= 0 ? tags[selected] : undefined;
+    if (!tag) {
+      return {
+        title: 'Fond',
+        tabs: [{
+          id: 'params',
+          label: 'Paramètres',
+          groups: [{ id: 'svg-view', title: 'Vue', fields: [{ id: 'viewBox', label: 'View box', kind: 'text', value: viewBoxOf(source) }] }]
+        }]
+      };
+    }
+    const geom: InspectorField[] = svgGeom(tag.name).map(name => ({
+      id: `attr:${name}`,
+      label: name,
+      kind: name === 'd' || name === 'points' ? 'text' : 'number',
+      value: attrOf(source, selected, name),
+      step: 0.5
+    }));
+    const paint: InspectorField[] = svgPaint().filter(name => svgPaintNames.includes(name)).map(name => {
+      const color = name === 'fill' || name === 'stroke';
+      const live = color || name.includes('opacity') || name === 'stroke-width';
+      return {
+        id: `attr:${name}`,
+        label: name,
+        kind: color ? 'color' : live ? 'number' : 'text',
+        value: attrOf(source, selected, name),
+        live,
+        min: name.includes('opacity') ? 0 : name === 'stroke-width' ? 0.2 : undefined,
+        max: name.includes('opacity') ? 1 : name === 'stroke-width' ? 12 : undefined,
+        step: name.includes('opacity') ? 0.01 : 0.1
+      };
+    });
+    const groups: InspectorGroup[] = [
+      { id: 'svg-geom', title: 'Géométrie', fields: geom },
+      { id: 'svg-fill', title: 'Remplissage', fields: paint.filter(item => item.id === 'attr:fill' || item.id === 'attr:fill-opacity' || item.id === 'attr:opacity') },
+      { id: 'svg-stroke', title: 'Contour', fields: paint.filter(item => item.id.startsWith('attr:stroke')) },
+      { id: 'svg-id', title: 'Identifiant', fields: [
+        { id: 'attr:id', label: 'id', kind: 'text' as const, value: attrOf(source, selected, 'id') },
+        { id: 'attr:data-part', label: 'Partie', kind: 'text' as const, value: attrOf(source, selected, 'data-part') }
+      ] }
+    ];
+    if (tag.name === 'text') {
+      groups.splice(3, 0, {
+        id: 'svg-text',
+        title: 'Texte',
+        fields: [
+          { id: 'text', label: 'Texte', kind: 'text', value: textBody(source, selected) },
+          { id: 'attr:text-anchor', label: 'Ancrage', kind: 'choice', value: attrOf(source, selected, 'text-anchor'), options: ['start', 'middle', 'end'].map(item => ({ value: item, label: item })) }
+        ]
+      });
+    }
+    return {
+      title: tag.name,
+      tabs: [
+        { id: 'params', label: 'Paramètres', groups },
+        {
+          id: 'layout',
+          label: 'Disposition',
+          groups: [{
+            id: 'svg-layout',
+            title: 'Disposition',
+            fields: [{ id: 'attr:transform', label: 'Rotation', kind: 'text', value: attrOf(source, selected, 'transform') }],
+            actions: [
+              { id: 'back', label: 'Arrière' },
+              { id: 'front', label: 'Avant' },
+              { id: 'remove', label: 'Supprimer' }
+            ]
+          }]
+        }
+      ]
+    };
+  });
+
+  function onSvg(id: string, value: string, live: boolean) {
+    const current = editor?.getValue() ?? source;
+    const mark = live ? id : '';
+    if (id === 'viewBox') {
+      write(setViewBox(current, value), mark);
+      return;
+    }
+    if (id === 'text' && selected >= 0) {
+      write(setText(current, selected, value), mark);
+      return;
+    }
+    if (id.startsWith('attr:') && selected >= 0) {
+      const name = id.slice(5);
+      write(value ? setAttr(current, selected, name, value) : removeAttr(current, selected, name), mark);
+    }
+  }
+
+  function onSvgAction(id: string) {
+    const current = editor?.getValue() ?? source;
+    if (selected < 0) return;
+    if (id === 'front') write(moveTag(current, selected, 1));
+    else if (id === 'back') write(moveTag(current, selected, -1));
+    else if (id === 'remove') {
+      write(removeTag(current, selected));
+      selected = -1;
+    }
+  }
 </script>
 
 <div class="flex h-full min-h-0 flex-col gap-3">
@@ -946,13 +1071,15 @@
     </div>
     {/snippet}
     {#snippet right()}
+    <div class="draw-desk">
+    <SchemaPalette drawOnly ondraw={insert} />
+    <div class="draw-board">
     <DrawingStage>
       {#snippet tools()}
         <DrawTools
-          shapes={[...DRAW_SHAPES, TEXT_SHAPE]}
+          part="page"
           fittable
           {fitHome}
-          oninsert={insert}
           onfit={fit}
           onzoom={fitZoom}
         />
@@ -1016,6 +1143,9 @@
         >{@html preview}</DrawingBoard>
       {/if}
     </DrawingStage>
+    </div>
+    <SchemaInspector title={svgTabs.title} tabs={svgTabs.tabs} onfield={onSvg} onaction={onSvgAction} />
+    </div>
     {/snippet}
   </SplitPane>
 </div>
@@ -1063,6 +1193,27 @@
 />
 
 <style>
+  .draw-desk {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+  }
+  .draw-board {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  .draw-desk :global(.palette) {
+    flex: 0 0 11.5rem;
+    width: 11.5rem;
+    border-right: 1px solid var(--color-default-medium);
+  }
+  .draw-desk :global(.inspector) {
+    flex: 0 0 16rem;
+    width: 16rem;
+    border-left: 1px solid var(--color-default-medium);
+  }
   .panel {
     display: flex;
     min-height: 0;

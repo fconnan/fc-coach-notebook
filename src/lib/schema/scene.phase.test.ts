@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { ACTION_SPEED } from './play';
 import { buildScene } from './scene';
 import type { LibraryEntry, SchemaDoc } from './types';
 
@@ -20,25 +21,7 @@ const ball: LibraryEntry = {
   doc: { id: 'object.ball', type: 'object', actor: 'ball', insert: 'point' },
   svgs: [{ when: {}, markup: '<circle r="0.2"/>', viewBox: '0 0 1 1' }]
 };
-const pass: LibraryEntry = {
-  id: 'arrow.pass',
-  name: 'pass',
-  type: 'arrow',
-  dir: 'elements/arrows',
-  file: 'arrow.pass.yaml',
-  doc: { id: 'arrow.pass', type: 'arrow', actor: 'ball_move', insert: 'path', trace: { motif: 'none', head: 'end' } },
-  svgs: []
-};
-const run: LibraryEntry = {
-  id: 'arrow.run',
-  name: 'run',
-  type: 'arrow',
-  dir: 'elements/arrows',
-  file: 'arrow.run.yaml',
-  doc: { id: 'arrow.run', type: 'arrow', actor: 'player_run', insert: 'path', trace: { motif: 'none', head: 'end' } },
-  svgs: []
-};
-const library = new Map([player, ball, pass, run].map(entry => [entry.id, entry]));
+const library = new Map([player, ball].map(entry => [entry.id, entry]));
 
 const doc = {
   id: 'sample',
@@ -46,54 +29,183 @@ const doc = {
   width: 40,
   length: 30,
   items: [
-    { player: { name: 9, team: 'blue', x: 10, y: 20 } },
-    { player: { name: 6, team: 'blue', x: 20, y: 24 } },
-    { 'object.ball': { player: 9 } }
-  ],
-  phases: [
     {
-      name: 'Passe',
-      duration: 4,
-      items: [
-        { 'arrow.pass': { p: { link: 'blue:9' }, to: { link: 'blue:6' } } }
-      ]
+      player: {
+        name: 9,
+        team: 'blue',
+        ball: true,
+        x: 10,
+        y: 20,
+        actions: [{ pass: { to: { team: 'blue', name: 6 } } }]
+      }
     },
     {
-      name: 'Course',
-      duration: 4,
-      items: [
-        { 'arrow.run': { p: { link: 'blue:6' }, to: { x: 30, y: 24 } } }
-      ]
+      player: {
+        name: 6,
+        team: 'blue',
+        x: 20,
+        y: 24,
+        actions: [{ dribble: { to: { x: 30, y: 24 } } }]
+      }
+    }
+  ],
+  steps: [{ name: 'Passe', at: 0 }]
+} as SchemaDoc;
+
+const passTime = Math.max(0.2, Math.hypot(10, 4) / ACTION_SPEED.pass);
+const dribbleTime = Math.max(0.2, 10 / ACTION_SPEED.dribble);
+
+const start = buildScene(doc, library, 0);
+assert.equal(start.balls.length, 1);
+assert.ok(Math.abs(start.balls[0].x - 10) < 1.5, `ballon au passeur ${start.balls[0].x}`);
+assert.equal(start.arrows.filter(arrow => arrow.ref?.includes('/actions/')).length, 2);
+assert.equal(start.steps[0]?.name, 'Passe');
+const passer = start.players.find(item => item.id === 'blue:9');
+assert.equal(passer?.owns, false);
+
+const sent = buildScene(doc, library, passTime);
+const holder = sent.players.find(item => item.id === 'blue:6');
+assert.ok(holder);
+assert.ok(Math.abs(holder.x - 20) < 0.5, `le 6 n'a pas encore conduit ${holder.x}`);
+assert.ok(Math.abs(sent.balls[0].x - holder.x) < 2, `ballon au receveur ${sent.balls[0].x}`);
+assert.equal(holder.owns, true);
+
+const ran = buildScene(doc, library, passTime + dribbleTime);
+const runner = ran.players.find(item => item.id === 'blue:6');
+assert.ok(runner);
+assert.ok(Math.abs(runner.x - 30) < 0.5, `conduite ${runner.x}`);
+assert.ok(Math.abs(ran.balls[0].x - runner.x) < 2, `ballon suivi ${ran.balls[0].x}`);
+const pass = start.arrows.find(arrow => arrow.kind === 'pass');
+const receiver = start.players.find(item => item.id === 'blue:6');
+assert.ok(pass && receiver);
+assert.equal(pass.start, 'player');
+const gap = Math.hypot(pass.x2 - receiver.x, pass.y2 - receiver.y);
+const reach = receiver.radius ?? 1.15;
+assert.ok(gap + 0.05 >= reach, `pointe au contour ${gap}, rayon ${reach}`);
+assert.ok(gap < reach + 3, `pointe trop loin ${gap}`);
+assert.ok(pass.x2 < receiver.x, `la pointe s'arrête avant le centre ${pass.x2}`);
+assert.equal(sent.arrows.filter(arrow => arrow.kind === 'pass').length, 0);
+assert.equal(sent.arrows.filter(arrow => arrow.kind === 'dribble').length, 1);
+assert.equal(ran.arrows.filter(arrow => arrow.ref?.includes('/actions/')).length, 0);
+
+const ruledDoc = {
+  id: 'sample',
+  type: 'sample',
+  width: 40,
+  length: 40,
+  speed: { shoot: 100 },
+  items: [
+    {
+      player: {
+        name: 9,
+        team: 'blue',
+        ball: true,
+        x: 0,
+        y: 0,
+        actions: [{ pass: { to: { team: 'blue', name: 6 }, speed: 7 } }]
+      }
+    },
+    {
+      player: {
+        name: 6,
+        team: 'blue',
+        x: 0,
+        y: 14,
+        actions: [{ shoot: { to: { x: 0, y: 34 }, duration: 1 } }]
+      }
     }
   ]
 } as SchemaDoc;
+const appSpeed = { pass: 100, shoot: 100 };
+const ruled = buildScene(ruledDoc, library, 0, {}, appSpeed);
+assert.ok(Math.abs(ruled.duration - 3) < 0.05, `durée ${ruled.duration}`);
+const midway = buildScene(ruledDoc, library, 1, {}, appSpeed);
+assert.ok(Math.abs(midway.balls[0].y - 7) < 1, `passe à mi-course ${midway.balls[0].y}`);
+const shot = ruled.arrows.find(arrow => arrow.kind === 'shoot');
+assert.ok(shot);
+assert.ok(Math.abs(shot.y2 - 34) < 0.05, `le tir va au point ${shot.y2}`);
 
-const start = buildScene(doc, library, 0, 0);
-assert.ok(start.ball);
-assert.ok(Math.abs(start.ball.x - 10) < 1.5, `ballon au passeur ${start.ball.x}`);
-const sent = buildScene(doc, library, 0, 1);
-assert.ok(sent.ball);
-assert.ok(Math.abs(sent.ball.x - 20) < 2, `ballon au receveur ${sent.ball.x}`);
-
-const next = buildScene(doc, library, 1, 0);
-const holder = next.players.find(item => item.id === 'blue:6');
-assert.ok(holder);
-assert.ok(next.ball);
-assert.ok(Math.abs(next.ball.x - holder.x) < 1.5, `porteur transmis ${next.ball.x} vs ${holder.x}`);
-assert.ok(Math.abs(holder.x - 20) < 0.5, `le 6 n'a pas encore couru ${holder.x}`);
-
-const ran = buildScene(doc, library, 1, 1);
-const runner = ran.players.find(item => item.id === 'blue:6');
-assert.ok(runner);
-assert.ok(Math.abs(runner.x - 30) < 0.5, `course ${runner.x}`);
-
-const legacy = {
-  ...doc,
-  phases: [{ name: 'Ancien', duration: 4, moves: [{ player: 9, run: { x: 4, y: 8 } }] }]
+const course = {
+  id: 'course',
+  type: 'sample',
+  width: 40,
+  length: 40,
+  items: [
+    {
+      player: {
+        name: 2,
+        team: 'blue',
+        ball: true,
+        x: 0,
+        y: 0,
+        actions: [{ pass: { to: { team: 'blue', name: 3, at: 'course' } } }]
+      }
+    },
+    {
+      player: {
+        name: 3,
+        team: 'blue',
+        x: 10,
+        y: 0,
+        actions: [{ run: { to: { x: 10, y: 14 }, id: 'course' } }]
+      }
+    }
+  ]
 } as SchemaDoc;
-const moved = buildScene(legacy, library, 0, 1);
-const nine = moved.players.find(item => item.id === 'blue:9');
-assert.ok(nine);
-assert.ok(Math.abs(nine.x - 4) < 0.5, `ancien move ${nine.x}`);
+const joined = buildScene(course, library, 0);
+const joinedPass = joined.arrows.find(arrow => arrow.kind === 'pass');
+assert.ok(joinedPass);
+assert.ok(Math.abs(joinedPass.x2 - 10) < 0.05 && Math.abs(joinedPass.y2 - 14) < 0.05, `fin de course ${joinedPass.x2},${joinedPass.y2}`);
+
+const reply = {
+  id: 'reply',
+  type: 'sample',
+  width: 40,
+  length: 40,
+  items: [
+    {
+      player: {
+        name: 11,
+        team: 'blue',
+        ball: true,
+        x: 0,
+        y: 0,
+        actions: [{ pass: { to: { team: 'blue', name: 10, at: 'start' } } }]
+      }
+    },
+    { player: { name: 10, team: 'blue', x: 12, y: 0 } }
+  ]
+} as SchemaDoc;
+const received = buildScene(reply, library, 0);
+const giver = received.players.find(item => item.id === 'blue:11');
+const bare = received.players.find(item => item.id === 'blue:10');
+assert.equal(giver?.owns, false);
+assert.equal(bare?.owns, true);
+const answered = {
+  ...reply,
+  items: [
+    reply.items[0],
+    { player: { name: 10, team: 'blue', x: 12, y: 0, actions: [{ pass: { to: { x: 12, y: 8 } } }] } }
+  ]
+} as SchemaDoc;
+const back = buildScene(answered, library, 0);
+const returned = back.arrows.filter(arrow => arrow.kind === 'pass');
+assert.equal(returned.length, 2);
+assert.ok(returned.every(arrow => arrow.invalid !== "n'a pas le ballon"), returned.map(arrow => arrow.invalid).join(', '));
+
+const idle = {
+  id: 'idle',
+  type: 'sample',
+  width: 40,
+  length: 40,
+  items: [{ player: { name: 7, team: 'blue', ball: true, x: 9, y: 20 } }]
+} as SchemaDoc;
+const held = buildScene(idle, library, 0);
+const seven = held.players.find(item => item.id === 'blue:7');
+assert.ok(seven && held.balls.length === 1);
+const carried = held.balls[0];
+const aside = (seven.radius ?? 1) + (carried.radius ?? 0) * 0.3;
+assert.ok(carried.x - seven.x >= aside, `ballon sur le côté ${carried.x - seven.x}, écart ${aside}`);
+assert.ok(Math.abs(carried.y - seven.y) < 0.05, `même hauteur ${carried.y}`);
 
 console.log('phase ok');

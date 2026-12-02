@@ -1,25 +1,75 @@
 import { Document, isMap, isScalar, isSeq, parse, parseDocument, YAMLMap, YAMLSeq } from 'yaml';
 import { genreOf } from './items';
 import { mapPath } from './svgGeometry';
+import { moveShapeKnot, shapeKnots } from '$lib/editor/shapeModel';
 import { isSvgTag, svgAttrsFromYaml, yamlAttrsFromSvg } from './svgShape';
 import { formatSchema } from './format';
 import type { CallArgs } from './types';
+import { isPlayerTarget, playerKey, receptionHosts, type PlayAction, type PlayPlayer, type PlayTarget } from './play';
+import { readTitle, type TitleValue } from './title';
 
 function pathOf(ref: string): (string | number)[] {
   return ref.split('/').map(part => (/^\d+$/.test(part) ? Number(part) : part));
 }
 
-/** `trajectory` reste le chemin d’édition. Dans le fichier, il est une entrée de `settings`. */
+/** `trajectory` reste le chemin d’édition. Dans le fichier, il est `$action.trace`. */
 function storedPath(doc: Document, ref: string): (string | number)[] {
   const parts = pathOf(ref);
   if ((parts[0] !== 'trajectory' && parts[0] !== 'trace') || !isMap(doc.contents)) return parts;
-  const settings = doc.contents.get('settings', true);
-  if (!isSeq(settings)) return parts;
-  const index = settings.items.findIndex(item => isMap(item) && (item.has('trace') || item.has('trajectory')));
-  if (index < 0) return parts;
-  const entry = settings.items[index];
-  const key = isMap(entry) && entry.has('trace') ? 'trace' : 'trajectory';
-  return ['settings', index, key, ...parts.slice(1)];
+  const params = doc.contents.get('params', true);
+  if (!isSeq(params)) return parts;
+  for (let index = 0; index < params.items.length; index += 1) {
+    const entry = params.items[index];
+    if (!isMap(entry)) continue;
+    if (entry.has('$action.trace')) return ['params', index, '$action.trace', ...parts.slice(1)];
+    const body = entry.get('$action', true);
+    if (isMap(body) && body.has('trace')) return ['params', index, '$action', 'trace', ...parts.slice(1)];
+  }
+  return parts;
+}
+
+/** Pose ou retire `$catégorie.champ` dans `params`. Le formateur choisit le point ou le groupe. */
+export function writeEngine(source: string, path: string, value: unknown): string {
+  const dot = path.indexOf('.');
+  if (dot <= 0) return source;
+  const category = path.slice(0, dot);
+  const field = path.slice(dot + 1);
+  const doc = parseDocument(source);
+  if (doc.errors.length || !isMap(doc.contents)) return source;
+  let params = doc.contents.get('params', true);
+  if (!isSeq(params)) {
+    if (value == null) return source;
+    params = new YAMLSeq();
+    doc.contents.set('params', params);
+  }
+  const groupKey = `$${category}`;
+  const dotted = `$${category}.${field}`;
+  const group = params.items.find(item => isMap(item) && item.has(groupKey));
+  const body = isMap(group) ? group.get(groupKey, true) : undefined;
+  const dotIndex = params.items.findIndex(item => isMap(item) && item.has(dotted));
+  if (value == null) {
+    if (isMap(body)) {
+      body.delete(field);
+      if (!body.items.length) {
+        const index = params.items.indexOf(group as YAMLMap);
+        if (index >= 0) params.items.splice(index, 1);
+      }
+    }
+    if (dotIndex >= 0) params.items.splice(dotIndex, 1);
+    if (!params.items.length) doc.contents.delete('params');
+  } else if (isMap(body)) {
+    body.set(field, doc.createNode(value));
+    if (dotIndex >= 0) params.items.splice(dotIndex, 1);
+  } else if (dotIndex >= 0 && isMap(params.items[dotIndex])) {
+    params.items[dotIndex].set(dotted, doc.createNode(value));
+  } else {
+    const entry = new YAMLMap();
+    entry.set(dotted, doc.createNode(value));
+    params.items.push(entry);
+  }
+  let next = doc.toString({ collectionStyle: 'any', lineWidth: 0 });
+  if (!next.endsWith('\n')) next += '\n';
+  return formatSchema(next);
 }
 
 function nodeAt(doc: Document, ref: string) {
@@ -43,7 +93,7 @@ function listAddress(path: (string | number)[]): { seq: (string | number)[]; ind
 /** Descend dans la valeur quand l’item n’a qu’une clé, le type. */
 function argsOf(node: unknown): unknown {
   if (!isMap(node) || node.items.length !== 1) return node;
-  if (node.has('x') || node.has('y') || node.has('p') || node.has('pos') || node.has('at') || node.has('angle') || node.has('name')) return node;
+  if (node.has('x') || node.has('y') || node.has('p') || node.has('pos') || node.has('at') || node.has('angle') || node.has('name') || node.has('to')) return node;
   const value = node.items[0]?.value;
   return isMap(value) ? value : node;
 }
@@ -226,11 +276,24 @@ function collectSpots(node: unknown, spots: YAMLMap[]) {
   }
   if (isRelative(call.args)) return;
   if (call.args.has('x') && call.args.has('y')) spots.push(call.args);
+  collectTrail(call.args, spots);
+  const actions = call.args.get('actions', true);
+  if (isSeq(actions)) {
+    for (const action of actions.items) {
+      if (!isMap(action)) continue;
+      for (const pair of action.items) {
+        if (isMap(pair.value)) collectTrail(pair.value, spots);
+      }
+    }
+  }
+}
+
+function collectTrail(map: YAMLMap, spots: YAMLMap[]) {
   for (const key of ['p', 'pos', 'to']) {
-    const spot = call.args.get(key, true);
+    const spot = map.get(key, true);
     if (isMap(spot) && spot.has('x') && spot.has('y')) spots.push(spot);
   }
-  const via = call.args.get('via', true);
+  const via = map.get('via', true);
   if (isSeq(via)) {
     for (const item of via.items) {
       if (isMap(item) && item.has('x') && item.has('y')) spots.push(item);
@@ -243,14 +306,6 @@ function gatherSpots(doc: Document): YAMLMap[] {
   if (!isMap(doc.contents)) return spots;
   const items = doc.contents.get('items', true);
   if (isSeq(items)) items.items.forEach(item => collectSpots(item, spots));
-  const phases = doc.contents.get('phases', true);
-  if (isSeq(phases)) {
-    for (const phase of phases.items) {
-      if (!isMap(phase)) continue;
-      const list = phase.get('items', true);
-      if (isSeq(list)) list.items.forEach(item => collectSpots(item, spots));
-    }
-  }
   return spots;
 }
 
@@ -304,6 +359,32 @@ function coverNode(node: unknown, ox: number, oy: number, boxes: DrawnBox[]) {
       if (box) boxes.push(box);
     }
   }
+  const actions = call.args.get('actions', true);
+  if (isSeq(actions)) {
+    for (const action of actions.items) {
+      if (!isMap(action)) continue;
+      for (const pair of action.items) {
+        if (isMap(pair.value)) coverTrail(pair.value, ox, oy, boxes);
+      }
+    }
+  }
+}
+
+function coverTrail(map: YAMLMap, ox: number, oy: number, boxes: DrawnBox[]) {
+  for (const key of ['p', 'pos', 'to']) {
+    const spot = map.get(key, true);
+    if (!isMap(spot)) continue;
+    const box = drawnBox(spot, ox, oy);
+    if (box) boxes.push(box);
+  }
+  const via = map.get('via', true);
+  if (isSeq(via)) {
+    for (const item of via.items) {
+      if (!isMap(item)) continue;
+      const box = drawnBox(item, ox, oy);
+      if (box) boxes.push(box);
+    }
+  }
 }
 
 function unionCenter(boxes: DrawnBox[]): { x: number; y: number } | null {
@@ -327,14 +408,6 @@ function contentCenter(doc: Document): { x: number; y: number } | null {
   if (!isMap(doc.contents)) return null;
   const items = doc.contents.get('items', true);
   if (isSeq(items)) items.items.forEach(item => coverNode(item, 0, 0, boxes));
-  const phases = doc.contents.get('phases', true);
-  if (isSeq(phases)) {
-    for (const phase of phases.items) {
-      if (!isMap(phase)) continue;
-      const list = phase.get('items', true);
-      if (isSeq(list)) list.items.forEach(item => coverNode(item, 0, 0, boxes));
-    }
-  }
   if (boxes.length) return unionCenter(boxes);
   const kept = gatherSpots(doc).flatMap(spot => {
     const raw = spanOf(spot);
@@ -343,56 +416,14 @@ function contentCenter(doc: Document): { x: number; y: number } | null {
   return unionCenter(kept);
 }
 
-/** Écrit `origin` dans les réglages, pour que le terrain cadre suive le décalage. */
+/** Écrit `$field.origin`, pour que le terrain cadre suive le décalage. */
 function writeOrigin(source: string, x: number, y: number): string {
-  const doc = parseDocument(source);
-  if (doc.errors.length || !isMap(doc.contents)) return source;
-  const text = `{ x: ${round(x)}, y: ${round(y)} }`;
-  const settings = doc.contents.get('settings', true);
-  if (isSeq(settings)) {
-    const entry = settings.items.find(item => isMap(item) && item.has('origin'));
-    const value = isMap(entry) ? entry.get('origin', true) : null;
-    if (isMap(value)) {
-      const found = pairSet(value, x, y);
-      if (found) return splice(source, found);
-    }
-    const last = settings.items[settings.items.length - 1];
-    const span = last ? nodeSpan(last) : null;
-    if (span) return source.slice(0, span[1]) + `  - origin: ${text}\n` + source.slice(span[1]);
-  }
-  const cut = source.indexOf('\n');
-  const head = cut < 0 ? source : source.slice(0, cut + 1);
-  const rest = cut < 0 ? '' : source.slice(cut + 1);
-  return `${head}settings:\n  - origin: ${text}\n${rest}`;
+  return writeEngine(source, 'field.origin', { x: Number(round(x)), y: Number(round(y)) });
 }
 
-/** Écrit `pivot` ou `perspective` dans les réglages. `null` retire la clé. */
+/** Écrit `$view.pivot` ou `$view.perspective`. `null` retire la clé. */
 export function writeSetting(source: string, key: 'pivot' | 'perspective', value: number | null): string {
-  const doc = parseDocument(source);
-  if (doc.errors.length || !isMap(doc.contents)) return source;
-  const settings = doc.contents.get('settings', true);
-  if (isSeq(settings)) {
-    const entry = settings.items.find(item => isMap(item) && item.has(key));
-    if (isMap(entry)) {
-      if (value == null) {
-        const span = nodeSpan(entry);
-        if (!span) return source;
-        return source.slice(0, withDash(source, span[0])) + source.slice(span[1]);
-      }
-      const range = scalarRange(entry.get(key, true));
-      if (!range) return source;
-      return splice(source, [{ start: range[0], end: range[1], text: String(value) }]);
-    }
-    if (value == null) return source;
-    const last = settings.items[settings.items.length - 1];
-    const span = last ? nodeSpan(last) : nodeSpan(settings);
-    if (span) return source.slice(0, span[1]) + `  - ${key}: ${value}\n` + source.slice(span[1]);
-  }
-  if (value == null) return source;
-  const cut = source.indexOf('\n');
-  const head = cut < 0 ? source : source.slice(0, cut + 1);
-  const rest = cut < 0 ? '' : source.slice(cut + 1);
-  return `${head}settings:\n  - ${key}: ${value}\n${rest}`;
+  return writeEngine(source, `view.${key}`, value);
 }
 
 /**
@@ -448,13 +479,21 @@ function yamlText(value: string): string {
 /** `null` retire la liaison et écrit x, y. Absent, seules les coordonnées bougent. */
 export type KnotBind = { link: string; at: string } | null;
 
+function titleClause(source: string, node: unknown): string {
+  if (!isMap(node) || !node.has('title')) return '';
+  const span = ownSpan(node.get('title', true));
+  if (!span) return '';
+  return `, title: ${source.slice(span[0], span[1]).trim()}`;
+}
+
 function writeBound(source: string, node: unknown, x: number, y: number, bind: KnotBind): string | null {
   // range[2] englobe le saut de ligne. Le garder, sinon le tiret suivant se colle à la ligne.
   const span = ownSpan(node);
   if (!span) return null;
+  const kept = titleClause(source, node);
   const text = bind
-    ? `{ link: ${yamlText(bind.link)}, at: ${yamlText(bind.at)}, x: ${round(x)}, y: ${round(y)} }`
-    : `{ x: ${round(x)}, y: ${round(y)} }`;
+    ? `{ link: ${yamlText(bind.link)}, at: ${yamlText(bind.at)}, x: ${round(x)}, y: ${round(y)}${kept} }`
+    : `{ x: ${round(x)}, y: ${round(y)}${kept} }`;
   return source.slice(0, span[0]) + text + source.slice(span[1]);
 }
 
@@ -483,6 +522,389 @@ export function moveKnot(source: string, ref: string, role: KnotRole, index: num
   const via = node.get('via', true);
   if (!isSeq(via) || index < 0 || index >= via.items.length) return source;
   return put(via.items[index]) ?? source;
+}
+
+export type EndName = 'start' | 'end';
+
+/** Liaison qui touche une extrémité. `paired` : l'autre côté est aussi une extrémité. */
+export interface EndBond {
+  holder: string;
+  holderEnd: EndName;
+  link: string;
+  at: string;
+  partner: string;
+  partnerEnd: EndName;
+  paired: boolean;
+}
+
+const SHAPE_ENDS = new Set(['line', 'path', 'polyline', 'polygon']);
+
+function callTag(ref: string): string {
+  return ref.split('/').filter(Boolean).pop() || '';
+}
+
+function readBind(node: unknown): { link: string; at: string } | null {
+  if (!isMap(node)) return null;
+  const link = node.get('link', true);
+  if (!isScalar(link) || link.value == null || String(link.value) === '') return null;
+  const at = node.get('at', true);
+  return {
+    link: String(link.value),
+    at: isScalar(at) && at.value != null && String(at.value) !== '' ? String(at.value) : 'c'
+  };
+}
+
+interface EndCall {
+  ref: string;
+  id: string;
+  tag: string;
+  start: { link: string; at: string } | null;
+  end: { link: string; at: string } | null;
+  /** Passe vers un joueur : la clé n'est pas `link`. */
+  player: { team: string; name: string } | null;
+}
+
+function walkCalls(doc: Document, visit: (ref: string, args: YAMLMap, tag: string) => void, items: unknown = isMap(doc.contents) ? doc.contents.get('items', true) : undefined, path = '') {
+  if (!isSeq(items)) return;
+  items.items.forEach((item, index) => {
+    if (!isMap(item) || item.items.length !== 1 || !isScalar(item.items[0]?.key)) return;
+    const tag = String(item.items[0].key.value ?? '');
+    const value = item.items[0]?.value;
+    if (!tag || !isMap(value)) return;
+    const ref = `${path}items/${index}/${tag}`;
+    visit(ref, value, tag);
+    if (tag === 'group') walkCalls(doc, visit, value.get('items', true), `${ref}/`);
+    if (tag === 'player') {
+      const actions = value.get('actions', true);
+      if (!isSeq(actions)) return;
+      actions.items.forEach((action, actionIndex) => {
+        if (!isMap(action)) return;
+        const kind = ACTION_KINDS.find(key => action.has(key));
+        if (!kind) return;
+        const body = action.get(kind, true);
+        if (isMap(body)) visit(`${ref}/actions/${actionIndex}/${kind}`, body, kind);
+      });
+    }
+  });
+}
+
+function walkRootPlayers(doc: Document, visit: (ref: string, args: YAMLMap, tag: string) => void) {
+  if (!isMap(doc.contents)) return;
+  const players = doc.contents.get('players', true);
+  if (!isSeq(players)) return;
+  players.items.forEach((player, index) => {
+    if (!isMap(player)) return;
+    const actions = player.get('actions', true);
+    if (!isSeq(actions)) return;
+    actions.items.forEach((action, actionIndex) => {
+      if (!isMap(action)) return;
+      const kind = ACTION_KINDS.find(key => action.has(key));
+      if (!kind) return;
+      const body = action.get(kind, true);
+      if (isMap(body)) visit(`players/${index}/actions/${actionIndex}/${kind}`, body, kind);
+    });
+  });
+}
+
+function endCalls(doc: Document): EndCall[] {
+  const calls: EndCall[] = [];
+  const visit = (ref: string, args: YAMLMap, tag: string) => {
+    const idNode = args.get('id', true);
+    const id = isScalar(idNode) && idNode.value != null ? String(idNode.value) : '';
+    const start = readBind(args.get('from', true)) || readBind(args.get('p', true));
+    const to = args.get('to', true);
+    const end = readBind(to);
+    let player: { team: string; name: string } | null = null;
+    if (isMap(to) && to.has('team') && !(to.has('x') && to.has('y'))) {
+      const team = to.get('team', true);
+      const name = to.get('name', true);
+      if (isScalar(team) && team.value != null && isScalar(name) && name.value != null) {
+        player = { team: String(team.value), name: String(name.value) };
+      }
+    }
+    calls.push({ ref, id, tag, start, end, player });
+  };
+  walkCalls(doc, visit);
+  walkRootPlayers(doc, visit);
+  return calls;
+}
+
+/** Départ d'action, ou passe vers un joueur : ce bout ne se laisse pas emmener. */
+function stuckEnd(call: EndCall, end: EndName): boolean {
+  if (!/\/actions\/\d+\//.test(call.ref)) return false;
+  if (end === 'start') return true;
+  return end === 'end' && Boolean(call.player);
+}
+
+const TIP_TAGS = new Set(['run', 'dribble', 'pass', 'shoot', 'line', 'path', 'polyline', 'polygon']);
+
+function hasTips(call: EndCall): boolean {
+  return TIP_TAGS.has(call.tag) || call.tag.startsWith('arrow.');
+}
+
+/** Bout de la cible que cette liaison touche. Un coin d'action ou de flèche est son arrivée. */
+function tipOf(at: string, target: EndCall | undefined): EndName | null {
+  if (!target || at.startsWith('k') || !hasTips(target)) return null;
+  if (at === 'start') return 'start';
+  if (at === 'end') return 'end';
+  if (target.tag === 'run' || target.tag === 'dribble' || target.tag === 'pass' || target.tag === 'shoot' || target.tag.startsWith('arrow.')) return 'end';
+  return null;
+}
+
+function bondBetween(calls: EndCall[], ref: string, end: EndName): EndBond | null {
+  const self = calls.find(item => item.ref === ref);
+  if (!self) return null;
+  const own = end === 'start' ? self.start : self.end;
+  if (own) {
+    const partner = calls.find(item => item.id && item.id === own.link);
+    const partnerEnd = tipOf(own.at, partner);
+    const paired = partnerEnd != null && Boolean(partner) && !stuckEnd(partner!, partnerEnd);
+    return {
+      holder: ref,
+      holderEnd: end,
+      link: own.link,
+      at: own.at,
+      partner: partner?.ref || '',
+      partnerEnd: partnerEnd || (own.at === 'start' ? 'start' : 'end'),
+      paired
+    };
+  }
+  if (end === 'end' && self.player) {
+    return {
+      holder: ref,
+      holderEnd: 'end',
+      link: `${self.player.team}:${self.player.name}`,
+      at: 'start',
+      partner: '',
+      partnerEnd: 'start',
+      paired: false
+    };
+  }
+  if (!self.id) return null;
+  for (const other of calls) {
+    for (const side of ['start', 'end'] as const) {
+      const bind = side === 'start' ? other.start : other.end;
+      if (!bind || bind.link !== self.id) continue;
+      const tip = tipOf(bind.at, self);
+      if (tip !== end) continue;
+      return {
+        holder: other.ref,
+        holderEnd: side,
+        link: bind.link,
+        at: bind.at,
+        partner: ref,
+        partnerEnd: end,
+        paired: !stuckEnd(self, end)
+      };
+    }
+  }
+  return null;
+}
+
+function textOf(node: YAMLMap, key: string): string {
+  const value = node.get(key, true);
+  if (!isScalar(value) || value.value == null || value.value === '') return '';
+  return String(value.value);
+}
+
+function playerSpot(node: YAMLMap): { x: number; y: number } {
+  const placed = node.get('p', true);
+  const spot = isMap(placed) ? placed : node;
+  return {
+    x: readNum(spot.get('x', true)) ?? 0,
+    y: readNum(spot.get('y', true)) ?? 0
+  };
+}
+
+function playTarget(node: YAMLMap): PlayTarget {
+  const to = node.get('to', true);
+  if (!isMap(to)) return { x: 0, y: 0 };
+  if (to.has('team') && !(to.has('x') && to.has('y'))) {
+    const at = textOf(to, 'at');
+    const target: PlayTarget = { team: textOf(to, 'team'), name: textOf(to, 'name') };
+    if (at && isPlayerTarget(target)) target.at = at;
+    return target;
+  }
+  return { x: readNum(to.get('x', true)) ?? 0, y: readNum(to.get('y', true)) ?? 0 };
+}
+
+function collectPlayer(node: YAMLMap, ref: string, into: PlayPlayer[]) {
+  const team = textOf(node, 'team');
+  const name = textOf(node, 'name');
+  if (!team || !name) return;
+  const spot = playerSpot(node);
+  const actionsNode = node.get('actions', true);
+  const actions: PlayAction[] = [];
+  if (isSeq(actionsNode)) {
+    actionsNode.items.forEach((item, index) => {
+      if (!isMap(item)) return;
+      const kind = ACTION_KINDS.find(key => item.has(key));
+      if (!kind) return;
+      const body = item.get(kind, true);
+      if (!isMap(body)) return;
+      const id = textOf(body, 'id');
+      actions.push({
+        kind,
+        to: playTarget(body),
+        via: [],
+        ref: `${ref}/actions/${index}/${kind}`,
+        ...(id ? { id } : {})
+      });
+    });
+  }
+  const ball = node.get('ball', true);
+  into.push({
+    id: playerKey(team, name),
+    x: spot.x,
+    y: spot.y,
+    ball: isScalar(ball) && ball.value === true,
+    actions
+  });
+}
+
+/** Joueurs du document, dans l'ordre où les passes prennent leur réception. */
+function scriptPlayers(doc: Document): PlayPlayer[] {
+  const found: PlayPlayer[] = [];
+  const walk = (items: unknown, path: string) => {
+    if (!isSeq(items)) return;
+    items.items.forEach((item, index) => {
+      if (!isMap(item) || item.items.length !== 1 || !isScalar(item.items[0]?.key)) return;
+      const tag = String(item.items[0].key.value ?? '');
+      const value = item.items[0]?.value;
+      if (!tag || !isMap(value)) return;
+      const ref = `${path}items/${index}/${tag}`;
+      if (tag === 'player') collectPlayer(value, ref, found);
+      if (tag === 'group') walk(value.get('items', true), `${ref}/`);
+    });
+  };
+  if (!isMap(doc.contents)) return found;
+  walk(doc.contents.get('items', true), '');
+  const players = doc.contents.get('players', true);
+  if (isSeq(players)) {
+    players.items.forEach((player, index) => {
+      if (isMap(player)) collectPlayer(player, `players/${index}`, found);
+    });
+  }
+  return found;
+}
+
+function targetLives(calls: EndCall[], link: string): boolean {
+  if (!link) return false;
+  if (link.includes(':')) return true;
+  return calls.some(call => call.id === link);
+}
+
+/** Liaison qui touche cette extrémité, qu'elle porte la clé ou que l'autre trait la désigne. */
+export function bondOf(source: string, ref: string, end: EndName): EndBond | null {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return null;
+  const calls = endCalls(doc);
+  const players = scriptPlayers(doc);
+  const found = bondBetween(calls, ref, end);
+  if (found) return found.link && !targetLives(calls, found.link) ? null : found;
+  const host = receptionHosts(players).find(item => item.ref === ref && item.end === end);
+  if (!host) return null;
+  const pass = calls.find(item => item.ref === host.pass);
+  const who = pass?.player ? `${pass.player.team}:${pass.player.name}` : '';
+  return {
+    holder: host.pass,
+    holderEnd: 'end',
+    link: who,
+    at: 'start',
+    partner: ref,
+    partnerEnd: end,
+    paired: end === 'end'
+  };
+}
+
+function writeValue(source: string, ref: string, key: string, token: string): string {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return source;
+  const node = argsOf(nodeAt(doc, ref));
+  if (!isMap(node)) return source;
+  const current = node.get(key, true);
+  const span = ownSpan(current);
+  if (span) return source.slice(0, span[0]) + token + source.slice(span[1]);
+  return writeToken(source, ref, key, token);
+}
+
+function shapeEndIndex(tag: string, attrs: Record<string, string>, end: EndName): number {
+  const knots = shapeKnots(tag, attrs);
+  const anchors = knots.map((knot, index) => ({ knot, index })).filter(item => item.knot.role === 'anchor');
+  if (!anchors.length) return -1;
+  return end === 'start' ? anchors[0].index : anchors[anchors.length - 1].index;
+}
+
+function writeShapeEnd(source: string, ref: string, end: EndName, x: number, y: number, bind?: KnotBind): string {
+  const tag = callTag(ref);
+  const shape = readShape(source, ref);
+  if (!shape || !SHAPE_ENDS.has(tag)) return source;
+  const index = shapeEndIndex(tag, shape.attrs, end);
+  let next = index < 0 ? source : writeShape(source, ref, moveShapeKnot(tag, shape.attrs, index, x, y));
+  const key = end === 'start' ? 'from' : 'to';
+  if (bind === undefined) return next;
+  if (bind === null) return dropShapeKey(next, ref, key) ?? next;
+  return writeValue(next, ref, key, `{ link: ${yamlText(bind.link)}, at: ${yamlText(bind.at)} }`);
+}
+
+function writeCallEnd(source: string, ref: string, end: EndName, x: number, y: number, bind?: KnotBind): string {
+  const tag = callTag(ref);
+  if (SHAPE_ENDS.has(tag)) return writeShapeEnd(source, ref, end, x, y, bind);
+  if (end === 'start' && /\/actions\/\d+\//.test(ref)) {
+    const player = ref.replace(/\/actions\/\d+\/[^/]+$/, '');
+    return movePoint(source, player, x, y);
+  }
+  if (end === 'end' && tag === 'pass' && bind === undefined) {
+    const doc = parseDocument(source);
+    const node = argsOf(nodeAt(doc, ref));
+    const to = isMap(node) ? node.get('to', true) : null;
+    if (isMap(to) && to.has('team') && !(to.has('x') && to.has('y'))) return source;
+  }
+  if (end === 'end' && tag === 'pass' && bind === null) return retargetPass(source, ref, { x, y });
+  if (end === 'end' && tag === 'pass' && bind && bind.link.includes(':')) {
+    const cut = bind.link.indexOf(':');
+    const raw = bind.link.slice(cut + 1);
+    const name = /^-?\d+$/.test(raw) ? Number(raw) : raw;
+    return retargetPass(source, ref, { team: bind.link.slice(0, cut), name, at: bind.at });
+  }
+  return moveKnot(source, ref, end, 0, x, y, bind);
+}
+
+/** Déplace cette extrémité. Une liaison entre deux extrémités déplace aussi l'autre. */
+export function shiftEnd(source: string, ref: string, end: EndName, x: number, y: number, bind?: KnotBind): string {
+  const bond = bind ? null : bondOf(source, ref, end);
+  let next = writeCallEnd(source, ref, end, x, y, bind);
+  if (!bond?.paired || !bond.partner || !bond.partnerEnd) return next;
+  const otherRef = bond.holder === ref && bond.holderEnd === end ? bond.partner : bond.holder;
+  const otherEnd = bond.holder === ref && bond.holderEnd === end ? bond.partnerEnd : bond.holderEnd;
+  if (!otherRef || otherRef === ref && otherEnd === end) return next;
+  return writeCallEnd(next, otherRef, otherEnd, x, y, undefined);
+}
+
+/** Retire la liaison de cette extrémité, même si la clé est écrite sur l'autre trait. */
+export function unbindEnd(source: string, ref: string, end: EndName, point?: { x: number; y: number }): string {
+  const bond = bondOf(source, ref, end);
+  if (!bond) return source;
+  const doc = parseDocument(source);
+  if (doc.errors.length) return source;
+  const holder = endCalls(doc).find(item => item.ref === bond.holder);
+  if (holder?.player && bond.holder === ref) {
+    const spot = point || { x: 0, y: 0 };
+    return retargetPass(source, ref, spot);
+  }
+  if (SHAPE_ENDS.has(callTag(bond.holder))) {
+    const key = bond.holderEnd === 'start' ? 'from' : 'to';
+    return dropShapeKey(source, bond.holder, key) ?? source;
+  }
+  const args = argsOf(nodeAt(doc, bond.holder));
+  const key = bond.holderEnd === 'start'
+    ? (isMap(args) && args.has('from') ? 'from' : 'p')
+    : 'to';
+  const node = isMap(args) ? args.get(key, true) : null;
+  const x = isMap(node) ? readNum(node.get('x', true)) : null;
+  const y = isMap(node) ? readNum(node.get('y', true)) : null;
+  const spot = point || (x != null && y != null ? { x, y } : { x: 0, y: 0 });
+  return writeCallEnd(source, bond.holder, bond.holderEnd, spot.x, spot.y, null);
 }
 
 /** Ajoute `id` à l’objet s’il n’en a pas. Les joueurs s’identifient par équipe et numéro. */
@@ -626,6 +1048,154 @@ function removeSeqItem(source: string, seq: YAMLSeq, index: number): string | nu
   return source.slice(0, start) + source.slice(end);
 }
 
+const ACTION_KINDS = ['run', 'dribble', 'pass', 'shoot'] as const;
+export type ActionKind = (typeof ACTION_KINDS)[number];
+
+function nameToken(name: string | number): string {
+  if (typeof name === 'number' && Number.isFinite(name)) return String(name);
+  if (/^-?\d+$/.test(String(name))) return String(name);
+  return yamlText(String(name));
+}
+
+function actionTargetText(to: { x: number; y: number } | { team: string; name: string | number; at?: string }): string {
+  if ('team' in to) {
+    const at = to.at ? `, at: ${yamlText(to.at)}` : '';
+    return `{ team: ${yamlText(to.team)}, name: ${nameToken(to.name)}${at} }`;
+  }
+  return spotText(to.x, to.y);
+}
+
+function appendBlockItem(source: string, seq: YAMLSeq, text: string): string {
+  const last = seq.items.length ? nodeSpan(seq.items[seq.items.length - 1]) : null;
+  if (!last) return source;
+  const line = source.lastIndexOf('\n', last[0] - 1);
+  const indent = source.slice(line + 1, last[0]).match(/^[ \t]*/)?.[0] ?? '';
+  const gap = source[last[1] - 1] === '\n' ? '' : '\n';
+  return source.slice(0, last[1]) + gap + `${indent}- ${text}\n` + source.slice(last[1]);
+}
+
+function writeActionsKey(source: string, node: YAMLMap, item: string): string {
+  if (!node.range) return source;
+  const end = node.range[1];
+  if (source[end - 1] === '}') {
+    let at = end - 1;
+    while (at > node.range[0] && /\s/.test(source[at - 1])) at -= 1;
+    const empty = source.slice(node.range[0], at).replace(/\s/g, '') === '{';
+    return source.slice(0, at) + (empty ? '' : ', ') + `actions: [{ ${item} }]` + source.slice(at);
+  }
+  const indent = source.slice(node.range[0], end).match(/\n([ \t]+)\S/)?.[1] ?? '  ';
+  const at = source[end - 1] === '\n' ? end - 1 : end;
+  return source.slice(0, at) + `\n${indent}actions:\n${indent}  - ${item}` + source.slice(at);
+}
+
+/** Ajoute un geste à la fin de la séquence du joueur. */
+function insertBlockItem(source: string, seq: YAMLSeq, index: number, text: string): string {
+  if (index >= seq.items.length) return appendBlockItem(source, seq, text);
+  const item = nodeSpan(seq.items[index]);
+  if (!item) return source;
+  const start = withDash(source, item[0]);
+  const line = source.lastIndexOf('\n', item[0] - 1);
+  const indent = source.slice(line + 1, item[0]).match(/^[ \t]*/)?.[0] ?? '';
+  return source.slice(0, start) + `${indent}- ${text}\n` + source.slice(start);
+}
+
+export function addAction(
+  source: string,
+  playerRef: string,
+  kind: ActionKind,
+  to: { x: number; y: number } | { team: string; name: string | number },
+  at?: number
+): { source: string; ref: string } {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return { source, ref: '' };
+  const node = argsOf(nodeAt(doc, playerRef));
+  if (!isMap(node)) return { source, ref: '' };
+  const item = `${kind}: { to: ${actionTargetText(to)} }`;
+  const actions = node.get('actions', true);
+  const index = isSeq(actions) ? Math.max(0, Math.min(at ?? actions.items.length, actions.items.length)) : 0;
+  const ref = `${playerRef}/actions/${index}/${kind}`;
+  if (isSeq(actions)) {
+    const span = nodeSpan(actions);
+    const body = span ? source.slice(span[0], span[1]).trimStart() : '';
+    if (body.startsWith('[')) return { source: insertInSeq(source, actions, index, `{ ${item} }`), ref };
+    return { source: insertBlockItem(source, actions, index, item), ref };
+  }
+  return { source: writeActionsKey(source, node, item), ref };
+}
+
+/** Renomme le geste. Le corps, la cible et les liaisons restent. */
+export function rekind(source: string, actionRef: string, kind: ActionKind): { source: string; ref: string } {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return { source, ref: '' };
+  const address = listAddress(pathOf(actionRef));
+  if (!address || String(address.seq.at(-1) ?? '') !== 'actions') return { source, ref: '' };
+  const seq = doc.getIn(address.seq, true);
+  if (!isSeq(seq) || address.index < 0 || address.index >= seq.items.length) return { source, ref: '' };
+  const item = seq.items[address.index];
+  if (!isMap(item) || item.items.length !== 1) return { source, ref: '' };
+  const pair = item.items[0];
+  const key = pair?.key;
+  if (!isScalar(key)) return { source, ref: '' };
+  const current = String(key.value ?? '');
+  if (!ACTION_KINDS.includes(current as ActionKind)) return { source, ref: '' };
+  if (current === kind) return { source, ref: actionRef };
+  const body = pair?.value;
+  if (kind !== 'pass' && isMap(body)) {
+    const to = body.get('to', true);
+    if (isMap(to) && to.has('team') && !(to.has('x') && to.has('y'))) return { source, ref: '' };
+  }
+  const span = scalarRange(key);
+  if (!span) return { source, ref: '' };
+  return {
+    source: source.slice(0, span[0]) + kind + source.slice(span[1]),
+    ref: actionRef.replace(/\/[^/]+$/, `/${kind}`)
+  };
+}
+
+/** La cible du geste est un joueur, pas un point. */
+export function actionAimsPlayer(source: string, actionRef: string): boolean {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return false;
+  const node = argsOf(nodeAt(doc, actionRef));
+  if (!isMap(node)) return false;
+  const to = node.get('to', true);
+  if (!isMap(to)) return false;
+  return to.has('team') && !(to.has('x') && to.has('y'));
+}
+
+/** Retire un geste. La clé `actions` part avec le dernier. */
+export function removeAction(source: string, actionRef: string): string {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return source;
+  const path = pathOf(actionRef);
+  const address = listAddress(path);
+  if (!address || String(address.seq.at(-1) ?? '') !== 'actions') return source;
+  const seq = doc.getIn(address.seq, true);
+  if (!isSeq(seq) || address.index < 0 || address.index >= seq.items.length) return source;
+  if (seq.items.length === 1) {
+    const parent = doc.getIn(address.seq.slice(0, -1), true);
+    if (isMap(parent)) return dropListKey(source, parent, 'actions') ?? source;
+  }
+  return removeItem(source, actionRef);
+}
+
+/** Pointe une passe vers un joueur, ou vers un point quand elle est perdue. */
+export function retargetPass(
+  source: string,
+  actionRef: string,
+  to: { team: string; name: string | number; at?: string } | { x: number; y: number }
+): string {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return source;
+  const node = argsOf(nodeAt(doc, actionRef));
+  if (!isMap(node)) return source;
+  const text = actionTargetText(to);
+  const target = node.get('to', true);
+  const span = ownSpan(target);
+  if (span) return source.slice(0, span[0]) + text + source.slice(span[1]);
+  return appendKey(source, node, `to: ${text}`);
+}
+
 /** Retire un point de passage, puis la clé `via` quand la liste est vide. */
 export function removeVia(source: string, ref: string, index: number): string {
   const doc = parseDocument(source);
@@ -740,7 +1310,11 @@ function dropMissingKeys(source: string, ref: string, attrs: Record<string, stri
     if (doc.errors.length) return text;
     const node = argsOf(nodeAt(doc, ref));
     if (!isMap(node)) return text;
-    const extra = node.items.find(item => isScalar(item.key) && !Object.prototype.hasOwnProperty.call(attrs, String(item.key.value ?? '')));
+    const extra = node.items.find(item => {
+      if (!isScalar(item.key)) return false;
+      const key = String(item.key.value ?? '');
+      return key !== 'from' && key !== 'to' && key !== 'title' && !Object.prototype.hasOwnProperty.call(attrs, key);
+    });
     if (!extra || !isScalar(extra.key)) return text;
     const cut = removeKey(text, node, String(extra.key.value ?? ''));
     if (!cut || cut === text) return text;
@@ -943,6 +1517,34 @@ export function setAngle(source: string, ref: string, angle: number): string {
   return writeScalar(source, ref, 'angle', angle);
 }
 
+function walkMaps(node: unknown, visit: (map: YAMLMap) => void) {
+  if (isMap(node)) {
+    visit(node);
+    for (const pair of node.items) walkMaps(pair.value, visit);
+  } else if (isSeq(node)) {
+    for (const item of node.items) walkMaps(item, visit);
+  }
+}
+
+/** Une passe vise l'id de cette action (`to.at`). */
+export function passAimsAt(source: string, actionRef: string): boolean {
+  const id = readArg(source, actionRef, 'id');
+  if (!id) return false;
+  const doc = parseDocument(source);
+  if (doc.errors.length) return false;
+  let found = false;
+  walkMaps(doc.contents, map => {
+    if (found) return;
+    const pass = map.get('pass', true);
+    if (!isMap(pass)) return;
+    const to = pass.get('to', true);
+    if (!isMap(to)) return;
+    const at = to.get('at', true);
+    if (isScalar(at) && String(at.value ?? '') === id) found = true;
+  });
+  return found;
+}
+
 /** Texte d’un argument, s’il est écrit sur l’appel. */
 export function readArg(source: string, ref: string, key: string): string | null {
   const doc = parseDocument(source);
@@ -957,6 +1559,27 @@ export function readArg(source: string, ref: string, key: string): string | null
 export function setArg(source: string, ref: string, key: string, value: string): string {
   if (!/^[\w-]+$/.test(key) || !/^[\w.-]+$/.test(value)) return source;
   return writeToken(source, ref, key, value);
+}
+
+/** Jeton YAML d’un scalaire. Les couleurs, les espaces et les `$` sont entre guillemets. */
+export function yamlScalar(value: string): string {
+  return yamlText(value);
+}
+
+/**
+ * Écrit un argument, y compris une couleur `#hex`, un texte avec espace, ou une clé `$catégorie.champ`.
+ * Une valeur vide retire la clé.
+ */
+export function writeArg(source: string, ref: string, key: string, value: string): string {
+  if (!/^\$?[\w.-]+$/.test(key)) return source;
+  if (!value) return clearArg(source, ref, key);
+  return writeToken(source, ref, key, yamlText(value));
+}
+
+/** Écrit un jeton YAML déjà formé, par exemple une liste `[label]`. */
+export function writeArgToken(source: string, ref: string, key: string, token: string): string {
+  if (!/^\$?[\w.-]+$/.test(key) || !token.trim()) return source;
+  return writeToken(source, ref, key, token.trim());
 }
 
 function cutRange(source: string, keyStart: number, valueEnd: number): Edit {
@@ -1019,8 +1642,8 @@ export function groupHasBox(source: string, ref: string): boolean {
 
 /** L’appel devient un groupe. Il garde sa place et sa peinture, et reçoit la définition. */
 export function inlineGroup(source: string, ref: string, defSource: string): string {
-  let plain: { settings?: unknown; items?: unknown };
-  try { plain = parse(defSource) as { settings?: unknown; items?: unknown }; }
+  let plain: { params?: unknown; items?: unknown };
+  try { plain = parse(defSource) as { params?: unknown; items?: unknown }; }
   catch { return source; }
   const doc = parseDocument(source);
   if (doc.errors.length) return source;
@@ -1042,7 +1665,7 @@ export function inlineGroup(source: string, ref: string, defSource: string): str
     const node = args.get(key, true);
     if (isScalar(node)) body.set(key, node.value);
   }
-  if (Array.isArray(plain.settings) && plain.settings.length) body.set('settings', plain.settings);
+  if (Array.isArray(plain.params) && plain.params.length) body.set('params', plain.params);
   if (Array.isArray(plain.items)) body.set('items', plain.items);
   const next = new YAMLMap();
   next.set('group', body);
@@ -1137,13 +1760,131 @@ function bareCall(source: string, ref: string): string {
 
 /** Retire un argument de l’item. La valeur revient aux defaults, puis à la session, puis à la déclaration. */
 export function clearArg(source: string, ref: string, key: string): string {
-  if (!/^[\w-]+$/.test(key)) return source;
+  if (!/^\$?[\w.-]+$/.test(key)) return source;
   const doc = parseDocument(source);
   if (doc.errors.length) return source;
   const node = argsOf(nodeAt(doc, ref));
   if (!isMap(node)) return source;
   const next = removeKey(source, node, key);
   return next == null ? source : bareCall(next, ref);
+}
+
+function titleToken(text: string, dx: number, dy: number): string {
+  const ox = Math.round(dx * 1000) / 1000;
+  const oy = Math.round(dy * 1000) / 1000;
+  if (Math.abs(ox) < 1e-9 && Math.abs(oy) < 1e-9) return yamlText(text);
+  const parts = [`text: ${yamlText(text)}`];
+  if (Math.abs(ox) >= 1e-9) parts.push(`dx: ${ox}`);
+  if (Math.abs(oy) >= 1e-9) parts.push(`dy: ${oy}`);
+  return `{ ${parts.join(', ')} }`;
+}
+
+function blankTitle(text: string, dx: number, dy: number): boolean {
+  return !text.trim() && Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9;
+}
+
+function writeRootKey(source: string, key: string, token: string | null): string {
+  const doc = parseDocument(source);
+  if (doc.errors.length || !isMap(doc.contents)) return source;
+  const map = doc.contents;
+  if (token == null) {
+    const cut = removeKey(source, map, key);
+    return cut ?? source;
+  }
+  const span = ownSpan(map.get(key, true));
+  if (span) return source.slice(0, span[0]) + token + source.slice(span[1]);
+  const end = map.range?.[1] ?? source.length;
+  const at = end > 0 && source[end - 1] === '\n' ? end - 1 : end;
+  return source.slice(0, at) + `\n${key}: ${token}` + source.slice(at);
+}
+
+function putTitle(source: string, map: YAMLMap, text: string, dx: number, dy: number): string {
+  if (blankTitle(text, dx, dy)) {
+    const cut = removeKey(source, map, 'title');
+    return cut ?? source;
+  }
+  const token = titleToken(text, dx, dy);
+  const span = ownSpan(map.get('title', true));
+  if (span) return source.slice(0, span[0]) + token + source.slice(span[1]);
+  const end = map.range?.[1];
+  if (end == null) return source;
+  if (source[end - 1] === '}') {
+    let at = end - 1;
+    while (at > (map.range?.[0] ?? 0) && /\s/.test(source[at - 1])) at -= 1;
+    return source.slice(0, at) + `, title: ${token} ` + source.slice(end - 1);
+  }
+  const indent = source.slice(map.range?.[0] ?? 0, end).match(/\n([ \t]+)\S/)?.[1] ?? '  ';
+  const at = source[end - 1] === '\n' ? end - 1 : end;
+  return source.slice(0, at) + `\n${indent}title: ${token}` + source.slice(at);
+}
+
+/** Écrit le texte d’un appel, ou de la page quand `ref` est vide ou `page`. */
+export function writeTitle(source: string, ref: string, text: string, dx = 0, dy = 0): string {
+  if (!ref || ref === 'page') return writeRootKey(source, 'title', blankTitle(text, dx, dy) ? null : titleToken(text, dx, dy));
+  const doc = parseDocument(source);
+  if (doc.errors.length) return source;
+  const raw = nodeAt(doc, ref);
+  if (isScalar(raw) && typeof raw.value === 'string') {
+    if (blankTitle(text, dx, dy)) return source;
+    const span = scalarRange(raw);
+    if (!span) return source;
+    return source.slice(0, span[0]) + `${raw.value}: { title: ${titleToken(text, dx, dy)} }` + source.slice(span[1]);
+  }
+  const node = argsOf(raw);
+  if (!isMap(node)) return source;
+  return putTitle(source, node, text, dx, dy);
+}
+
+/** Écrit le texte d’un nœud : départ `p` (ou `from`), arrivée `to`, passage `via`. */
+export function writeKnotTitle(source: string, ref: string, role: 'start' | 'via' | 'end', index: number, text: string, dx = 0, dy = 0): string {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return source;
+  const node = argsOf(nodeAt(doc, ref));
+  if (!isMap(node)) return source;
+  if (role === 'via') {
+    const via = node.get('via', true);
+    const point = isSeq(via) ? via.items[index] : null;
+    if (!isMap(point)) return source;
+    return putTitle(source, point, text, dx, dy);
+  }
+  const key = role === 'end' ? 'to' : node.has('from') ? 'from' : 'p';
+  const point = node.get(key, true);
+  if (isMap(point)) return putTitle(source, point, text, dx, dy);
+  if (blankTitle(text, dx, dy)) return source;
+  return writeToken(source, ref, key, titleToken(text, dx, dy));
+}
+
+function titleOfNode(value: unknown): TitleValue {
+  if (isMap(value)) {
+    return readTitle({ text: value.get('text'), dx: value.get('dx'), dy: value.get('dy') }) || { text: '', dx: 0, dy: 0 };
+  }
+  return readTitle(isScalar(value) ? value.value : value) || { text: '', dx: 0, dy: 0 };
+}
+
+/** Texte de l’appel, ou de la page si `ref` est vide ou `page`. */
+export function readTitleAt(source: string, ref: string): TitleValue {
+  const doc = parseDocument(source);
+  if (doc.errors.length || !isMap(doc.contents)) return { text: '', dx: 0, dy: 0 };
+  if (!ref || ref === 'page') return titleOfNode(doc.contents.get('title', true));
+  const node = argsOf(nodeAt(doc, ref));
+  if (!isMap(node)) return { text: '', dx: 0, dy: 0 };
+  return titleOfNode(node.get('title', true));
+}
+
+/** Texte d’un nœud. */
+export function readKnotTitle(source: string, ref: string, role: 'start' | 'via' | 'end', index: number): TitleValue {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return { text: '', dx: 0, dy: 0 };
+  const node = argsOf(nodeAt(doc, ref));
+  if (!isMap(node)) return { text: '', dx: 0, dy: 0 };
+  if (role === 'via') {
+    const via = node.get('via', true);
+    const point = isSeq(via) ? via.items[index] : null;
+    return isMap(point) ? titleOfNode(point.get('title', true)) : { text: '', dx: 0, dy: 0 };
+  }
+  const key = role === 'end' ? 'to' : node.has('from') ? 'from' : 'p';
+  const point = node.get(key, true);
+  return isMap(point) ? titleOfNode(point.get('title', true)) : { text: '', dx: 0, dy: 0 };
 }
 
 /** Écrit la taille de l’item. Une valeur nulle laisse l’axe inchangé. x et y suivent le centre si le bord opposé reste fixe. */
@@ -1329,28 +2070,24 @@ export function itemAt(source: string, offset: number): string {
       const ref = `${path}items/${index}/${type}`;
       add(item, ref);
       if (type === 'group' && isMap(value)) walkItems(value.get('items', true), `${ref}/`);
+      if (type === 'player' && isMap(value)) {
+        const actions = value.get('actions', true);
+        if (!isSeq(actions)) return;
+        actions.items.forEach((action, actionIndex) => {
+          if (!isMap(action)) return;
+          const kind = ACTION_KINDS.find(key => action.has(key));
+          if (!kind) return;
+          const body = action.get(kind, true);
+          const actionRef = `${ref}/actions/${actionIndex}/${kind}`;
+          add(action, actionRef);
+          if (body) add(body, actionRef);
+        });
+      }
     });
   };
   walkItems(doc.contents.get('items', true), '');
   const trajectory = nodeAt(doc, 'trajectory');
   if (trajectory) add(trajectory, 'trajectory');
-  const phases = doc.contents.get('phases', true);
-  if (isSeq(phases)) {
-    phases.items.forEach((phase, phaseIndex) => {
-      if (!isMap(phase)) return;
-      const moves = phase.get('moves', true);
-      if (!isSeq(moves)) return;
-      moves.items.forEach((move, moveIndex) => {
-        if (!isMap(move)) return;
-        const keys = ['dribble', 'run', 'pass'].filter(key => move.has(key));
-        if (keys.length === 1) add(move, `phases/${phaseIndex}/moves/${moveIndex}/${keys[0]}`);
-        for (const key of keys) {
-          const value = move.get(key, true);
-          if (value) add(value, `phases/${phaseIndex}/moves/${moveIndex}/${key}`);
-        }
-      });
-    });
-  }
   const inside = spans.filter(span => offset >= span.start && offset < span.end);
   const hits = inside.length ? inside : spans.filter(span => span.end === offset);
   let best = '';

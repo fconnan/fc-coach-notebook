@@ -12,6 +12,7 @@
   let { children } = $props();
 
   onMount(() => {
+    if (location.pathname === '/impression') return;
     const stopFrames = installDialogFrames();
     const blockPageZoom = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey) event.preventDefault();

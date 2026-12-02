@@ -119,4 +119,32 @@ assert.equal(drawn.items?.length, 1);
 assert.equal(typeof drawn.items?.[0]['arrow.run'].p.x, 'number');
 assert.equal(drawn.items?.[0]['arrow.run'].to.x, drawn.items?.[0]['arrow.run'].p.x + 3);
 
+const pass: LibraryEntry = {
+  id: 'arrow.pass',
+  name: 'Passe',
+  type: 'arrow',
+  dir: 'elements/arrows',
+  file: 'arrow.pass.yaml',
+  doc: { insert: 'path', 'insert-length': '12%' },
+  svgs: []
+};
+const wide = 'version: fccn-schema:1\nparams:\n  - $size: { width: 105, length: 68 }\nitems: []\n';
+const shot = parse(insertElement(wide, pass, [])) as {
+  items: Array<{ 'arrow.pass': { p: { x: number }; to: { x: number } } }>;
+};
+assert.equal(Math.round((shot.items[0]['arrow.pass'].to.x - shot.items[0]['arrow.pass'].p.x) * 10) / 10, 12.6);
+
+const ladder: LibraryEntry = {
+  id: 'object.ladder',
+  name: 'ladder',
+  type: 'object',
+  dir: 'elements/objects',
+  file: 'object.ladder.yaml',
+  doc: { insert: 'point', 'stretch-x': 'fixed', 'real-w': 4, 'insert-length': '12%' },
+  svgs: []
+};
+const small = 'version: fccn-schema:1\nparams:\n  - $size: { width: 20, length: 15 }\nitems: []\n';
+const rung = parse(insertElement(small, ladder, [])) as { items: Array<{ 'object.ladder': { w: number } }> };
+assert.equal(rung.items[0]['object.ladder'].w, 4);
+
 console.log('assist insert ok');

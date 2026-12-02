@@ -1,11 +1,13 @@
-import { parseDocument } from 'yaml';
+import { isMap, isScalar, isSeq, parseDocument, YAMLMap, YAMLSeq } from 'yaml';
 import { behaviorOf } from './behavior';
 import { formatSchema } from './format';
 import { callOf, plainItems } from './items';
 import type { CallArgs, ItemSpec, LibraryEntry, SchemaDoc, SvgAsset } from './types';
 
 const DRAWINGS = new Set(['circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'path']);
-const TEST_KEY = /^([\w-]+)=([\w.-]+)$/;
+const TEST_KEY = /^([^=]+)=([\w.-]+)$/;
+/** Le fond est posé par le moteur. Il n’est pas un choix du dialogue. */
+const HIDDEN_TEST = '$render.theme';
 
 /** Session d’affichage : élément, puis paramètre, puis valeur. */
 export type ParamSession = Record<string, Record<string, string>>;
@@ -146,9 +148,14 @@ export function paramChoices(entry: LibraryEntry | undefined, library: LibraryEn
     collectTests(step.doc.items, bucket);
     for (const item of step.doc.defaults || []) {
       const test = testOf(item as ItemSpec);
-      if (!test) continue;
+      if (!test || test.key === HIDDEN_TEST) continue;
       if (!bucket.has(test.key)) bucket.set(test.key, []);
       pushName(bucket.get(test.key) || [], test.value);
+    }
+    for (const rule of step.doc.whenSettings || []) {
+      if (!rule.param || rule.param === HIDDEN_TEST) continue;
+      if (!bucket.has(rule.param)) bucket.set(rule.param, []);
+      pushName(bucket.get(rule.param) || [], rule.value);
     }
   }
   return [...bucket.entries()].filter(([, list]) => list.length).map(([key, list]) => ({ key, names: list }));
@@ -240,7 +247,19 @@ export function activeItems(items: ItemSpec[] | undefined, params: Record<string
   return out;
 }
 
-/** Maps `p=v` de `defaults` dont le test est vrai. La lignée part de la base : l’enfant recouvre. */
+function takeDefaults(body: unknown, params: Record<string, string>, out: Record<string, string>) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return;
+  for (const [key, value] of Object.entries(body as Record<string, unknown>)) {
+    const test = TEST_KEY.exec(key);
+    if (test) {
+      if (params[test[1]] === test[2]) takeDefaults(value, params, out);
+      continue;
+    }
+    if (typeof value === 'string' || typeof value === 'number') out[key] = String(value);
+  }
+}
+
+/** Maps `p=v` de `defaults` dont le test est vrai. Un test imbriqué, comme `mode=dark`, s’ajoute. La lignée part de la base : l’enfant recouvre. */
 export function paramValues(entry: LibraryEntry | undefined, params: Record<string, string>, library: LibraryEntry[] | Map<string, LibraryEntry>): Record<string, string> {
   const names = asLibrary(library);
   const out: Record<string, string> = {};
@@ -248,36 +267,28 @@ export function paramValues(entry: LibraryEntry | undefined, params: Record<stri
     for (const item of step.doc.defaults || []) {
       const test = testOf(item as ItemSpec);
       if (!test || params[test.key] !== test.value) continue;
-      const body = (item as Record<string, unknown>)[test.raw];
-      if (!body || typeof body !== 'object' || Array.isArray(body)) continue;
-      for (const [key, value] of Object.entries(body as Record<string, unknown>)) {
-        if (typeof value === 'string' || typeof value === 'number') out[key] = String(value);
-      }
+      takeDefaults((item as Record<string, unknown>)[test.raw], params, out);
     }
   }
   return out;
 }
 
-/** Entrées `type: { … }` de `defaults`. Les clés `p=v` restent des valeurs, pas des arguments. */
+/** Champs simples des groupes de `params`, par le chemin qui précède le dernier point. `pitch.shape` règle un appel `pitch`. */
 export function callDefaults(doc: SchemaDoc | null | undefined): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {};
-  for (const item of doc?.defaults || []) {
+  for (const item of doc?.parameters || []) {
     if (!item || typeof item !== 'object') continue;
-    const keys = Object.keys(item);
-    if (keys.length !== 1 || TEST_KEY.test(keys[0])) continue;
-    const body = item[keys[0]];
-    if (!body || typeof body !== 'object' || Array.isArray(body)) continue;
-    const args = out[keys[0]] || {};
-    for (const [key, value] of Object.entries(body as Record<string, unknown>)) {
-      if (args[key] !== undefined) continue;
-      if (typeof value === 'string' || typeof value === 'number') args[key] = String(value);
-      else if (typeof value === 'boolean') args[key] = value ? 'true' : 'false';
-      else if (Array.isArray(value)) {
-        const text = value.filter(part => typeof part === 'string' || typeof part === 'number').map(String);
-        if (text.length) args[key] = text.join(' ');
-      }
+    for (const [path, value] of Object.entries(item)) {
+      const cut = path.lastIndexOf('.');
+      if (cut <= 0 || (typeof value !== 'string' && typeof value !== 'number')) continue;
+      const element = path.slice(0, cut);
+      const field = path.slice(cut + 1);
+      if (!field) continue;
+      const args = out[element] || {};
+      if (args[field] !== undefined) continue;
+      args[field] = String(value);
+      out[element] = args;
     }
-    if (Object.keys(args).length) out[keys[0]] = args;
   }
   return out;
 }
@@ -356,38 +367,77 @@ export function documentChoices(doc: SchemaDoc, library: LibraryEntry[] | Map<st
   return [...rows.values()];
 }
 
-/** Écrit ou retire une clé dans l’entrée `type: { … }` de `defaults`. Une valeur vide retire la clé. */
+function entryKey(node: unknown): string {
+  if (!isMap(node) || node.items.length !== 1 || !isScalar(node.items[0]?.key)) return '';
+  return String(node.items[0].key.value ?? '');
+}
+
+/** Écrit `type.champ` dans `params`. Une valeur vide retire la clé. Le reste de la liste n’est pas réécrit. */
 export function writeDefaults(source: string, type: string, key: string, value: string): string {
   if (!/^[\w.-]+$/.test(type) || !/^[\w-]+$/.test(key)) return source;
-  if (value && !/^[\w.-]+$/.test(value)) return source;
+  if (value.includes('\n')) return source;
   const doc = parseDocument(source);
-  if (doc.errors.length) return source;
-  const data = doc.toJS() as { defaults?: unknown };
-  const list = Array.isArray(data.defaults)
-    ? data.defaults.map(item => (item && typeof item === 'object' ? { ...item as Record<string, unknown> } : {}))
-    : [];
-  const index = list.findIndex(item => {
-    const keys = Object.keys(item);
-    return keys.length === 1 && keys[0] === type && !TEST_KEY.test(keys[0]);
-  });
-  if (!value) {
-    if (index < 0) return source;
-    const body = list[index][type];
-    if (!body || typeof body !== 'object' || Array.isArray(body)) return source;
-    const next = { ...(body as Record<string, unknown>) };
-    delete next[key];
-    if (Object.keys(next).length) list[index] = { [type]: next };
-    else list.splice(index, 1);
-  } else if (index < 0) {
-    list.push({ [type]: { [key]: value } });
-  } else {
-    const body = list[index][type];
-    const next = body && typeof body === 'object' && !Array.isArray(body) ? { ...(body as Record<string, unknown>) } : {};
-    next[key] = value;
-    list[index] = { [type]: next };
+  if (doc.errors.length || !isMap(doc.contents)) return source;
+  let params = doc.contents.get('params', true);
+  if (!isSeq(params)) {
+    if (!value) return source;
+    params = new YAMLSeq();
+    doc.contents.set('params', params);
   }
-  if (list.length) doc.set('defaults', list);
-  else if (doc.has('defaults')) doc.delete('defaults');
+  const dotted = `${type}.${key}`;
+  const group = params.items.find(item => entryKey(item) === type);
+  const body = isMap(group) ? group.get(type, true) : undefined;
+  if (!value) {
+    if (isMap(body)) {
+      body.delete(key);
+      if (!body.items.length) {
+        const index = params.items.indexOf(group as YAMLMap);
+        if (index >= 0) params.items.splice(index, 1);
+      }
+    }
+    const dot = params.items.findIndex(item => entryKey(item) === dotted);
+    if (dot >= 0) params.items.splice(dot, 1);
+    if (!params.items.length) doc.contents.delete('params');
+  } else if (isMap(body)) {
+    body.set(key, doc.createNode(value));
+    const dot = params.items.findIndex(item => entryKey(item) === dotted);
+    if (dot >= 0) params.items.splice(dot, 1);
+  } else {
+    const dot = params.items.findIndex(item => entryKey(item) === dotted);
+    if (dot >= 0 && isMap(params.items[dot])) params.items[dot].set(dotted, doc.createNode(value));
+    else {
+      const entry = new YAMLMap();
+      entry.set(dotted, doc.createNode(value));
+      params.items.push(entry);
+    }
+  }
+  let next = doc.toString({ collectionStyle: 'any', lineWidth: 0 });
+  if (!next.endsWith('\n')) next += '\n';
+  return formatSchema(next);
+}
+
+/** Écrit un paramètre d’auteur `champ` dans `params`. Une valeur vide retire la clé. */
+export function writeParam(source: string, key: string, value: string): string {
+  if (!/^[\w-]+$/.test(key) || value.includes('\n')) return source;
+  const doc = parseDocument(source);
+  if (doc.errors.length || !isMap(doc.contents)) return source;
+  let params = doc.contents.get('params', true);
+  if (!isSeq(params)) {
+    if (!value) return source;
+    params = new YAMLSeq();
+    doc.contents.set('params', params);
+  }
+  const index = params.items.findIndex(item => entryKey(item) === key);
+  if (!value) {
+    if (index >= 0) params.items.splice(index, 1);
+    if (!params.items.length) doc.contents.delete('params');
+  } else if (index >= 0 && isMap(params.items[index])) {
+    params.items[index].set(key, doc.createNode(value));
+  } else {
+    const entry = new YAMLMap();
+    entry.set(key, doc.createNode(value));
+    params.items.push(entry);
+  }
   let next = doc.toString({ collectionStyle: 'any', lineWidth: 0 });
   if (!next.endsWith('\n')) next += '\n';
   return formatSchema(next);

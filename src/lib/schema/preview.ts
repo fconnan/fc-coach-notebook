@@ -1,6 +1,9 @@
+import type { ActionSpeed } from './play';
+import type { View } from './size';
 import type { ParamSession } from './parameters';
 import { readSchema } from './layout';
-import { buildScene, elementKind, elementScene, libraryFor, renderSvg } from './scene';
+import { buildScene, elementKind, elementPicture, elementScene, libraryFor, renderSvg, type PaintMode } from './scene';
+import type { PlacedTitle } from './title';
 import type { LibraryEntry, SchemaDoc, TrajectorySpec } from './types';
 
 export interface TrajectoryOverlay {
@@ -43,15 +46,29 @@ function loadLibrary(): Promise<LibraryEntry[]> {
 }
 
 export interface ExercisePreview {
-  phases: { name: string; duration: number }[];
-  render: (phase: number, progress: number, picks?: boolean, overlay?: TrajectoryOverlay, session?: ParamSession) => string;
+  steps: { name: string; at: number }[];
+  duration: number;
+  measure: (session?: ParamSession, speed?: Partial<ActionSpeed>) => { steps: { name: string; at: number }[]; duration: number };
+  render: (time: number, picks?: boolean, overlay?: TrajectoryOverlay, session?: ParamSession, speed?: Partial<ActionSpeed>, view?: View) => string;
+  picture: (time: number, picks?: boolean, overlay?: TrajectoryOverlay, session?: ParamSession, speed?: Partial<ActionSpeed>, view?: View) => { svg: string; titles: PlacedTitle[] };
+}
+
+function measureOf(doc: SchemaDoc, names: Map<string, LibraryEntry>): ExercisePreview['measure'] {
+  return (session, speed) => {
+    const scene = buildScene(doc, names, 0, session, speed);
+    return { steps: scene.steps, duration: scene.duration };
+  };
 }
 
 function svgOf(scene: ReturnType<typeof buildScene>, picks = false): string {
   return renderSvg(scene, picks).replace(/<\?xml[\s\S]*?\?>\s*/, '');
 }
 
-export async function liveElementPreview(source: string, elementId = ''): Promise<ExercisePreview> {
+function pictureOf(scene: ReturnType<typeof buildScene>, picks = false): { svg: string; titles: PlacedTitle[] } {
+  return { svg: svgOf(scene, picks), titles: scene.titles || [] };
+}
+
+export async function liveElementPreview(source: string, elementId = '', mode: PaintMode = 'dark', thumb = false): Promise<ExercisePreview> {
   const library = await loadLibrary();
   const doc = readSchema(source);
   if (!doc || typeof doc !== 'object') throw new Error('YAML illisible');
@@ -60,13 +77,13 @@ export async function liveElementPreview(source: string, elementId = ''): Promis
     doc.type = elementKind(elementId);
   }
   const names = libraryFor('elements', library);
-  const phases = (doc.phases || []).map(item => ({
-    name: item.name || 'Phase',
-    duration: typeof item.duration === 'number' && Number.isFinite(item.duration) ? item.duration : 4
-  }));
+  const scene = buildScene(doc, names, 0);
   return {
-    phases,
-    render: (phase, progress, picks, overlay, session) => elementScene(withOverlay(doc, overlay), names, phase, progress, Boolean(picks), session)
+    steps: scene.steps,
+    duration: scene.duration,
+    measure: measureOf(doc, names),
+    picture: (time, picks, overlay, session, speed, view) => elementPicture(withOverlay(doc, overlay), names, time, Boolean(picks), session, speed, mode, thumb, view),
+    render: (time, picks, overlay, session, speed, view) => elementScene(withOverlay(doc, overlay), names, time, 0, Boolean(picks), session, speed, mode, thumb, view)
   };
 }
 
@@ -75,9 +92,13 @@ export async function liveExercisePreview(source: string, at = '', id = ''): Pro
   const doc = readSchema(source || DEFAULT_SOURCE);
   if (!doc || typeof doc !== 'object') throw new Error('YAML illisible');
   const names = libraryFor(at || id, library, at ? `${at}/schema.yaml` : '');
+  const scene = buildScene(doc, names, 0, 0);
   return {
-    phases: buildScene(doc, names, 0, 0).phases,
-    render: (phase, progress, picks, _overlay, session) => svgOf(buildScene(doc, names, phase, progress, session), picks)
+    steps: scene.steps,
+    duration: scene.duration,
+    measure: measureOf(doc, names),
+    picture: (time, picks, _overlay, session, speed, view) => pictureOf(buildScene(doc, names, time, session, speed, 'dark', false, view), picks),
+    render: (time, picks, _overlay, session, speed, view) => svgOf(buildScene(doc, names, time, session, speed, 'dark', false, view), picks)
   };
 }
 
@@ -93,8 +114,12 @@ export async function loadExercisePreview(at: string, id = ''): Promise<Exercise
   if (!response.ok) throw new Error(body.error || 'Schéma illisible');
   const doc = readSchema(body.source || DEFAULT_SOURCE);
   const names = libraryFor(at || id, library, at ? `${at}/schema.yaml` : '');
+  const scene = buildScene(doc, names, 0, 0);
   return {
-    phases: buildScene(doc, names, 0, 0).phases,
-    render: (phase, progress, picks, _overlay, session) => svgOf(buildScene(doc, names, phase, progress, session), picks)
+    steps: scene.steps,
+    duration: scene.duration,
+    measure: measureOf(doc, names),
+    picture: (time, picks, _overlay, session, speed, view) => pictureOf(buildScene(doc, names, time, session, speed, 'dark', false, view), picks),
+    render: (time, picks, _overlay, session, speed, view) => svgOf(buildScene(doc, names, time, session, speed, 'dark', false, view), picks)
   };
 }
