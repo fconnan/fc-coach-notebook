@@ -1,24 +1,45 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import InspectorGroup from './InspectorGroup.svelte';
+  import StyleList from './StyleList.svelte';
+  import StylePane from './StylePane.svelte';
   import type { InspectorTab, InspectorTabId } from './inspector';
   import type { ShapeStyle } from '$lib/schema/shapeStyle';
 
   let {
     title = 'Fond',
     tabs = [],
+    focus = '',
     onfield,
     onaction,
-    onswatch
+    onswatch,
+    onstyles,
+    toolbar
   }: {
     title?: string;
     tabs?: InspectorTab[];
+    /** Change avec la sélection. Un objet qui a un style ouvre cet onglet. */
+    focus?: string;
     onfield?: (id: string, value: string, live: boolean) => void;
     onaction?: (id: string) => void;
     onswatch?: (style: ShapeStyle) => void;
+    onstyles?: (styles: ShapeStyle[]) => void;
+    toolbar?: Snippet;
   } = $props();
 
   let tab = $state<InspectorTabId>('params');
+  let seen = $state<string | null>(null);
   const current = $derived(tabs.find(item => item.id === tab) || tabs[0] || null);
+
+  $effect(() => {
+    const key = focus;
+    const ids = tabs.map(item => item.id);
+    if (seen !== key) {
+      seen = key;
+      if (ids.includes('style')) tab = 'style';
+    }
+    if (!ids.includes(tab)) tab = ids[0] || 'params';
+  });
 
   function send(id: string, value: string, live: boolean) {
     onfield?.(id, value, live);
@@ -39,14 +60,23 @@
     {/if}
   </div>
   <div class="body">
-    {#if current}
+    {#if current?.id === 'toolbar' && toolbar}
+      {@render toolbar()}
+    {:else if current}
       {#each current.groups as group (group.id)}
-        <InspectorGroup
-          {group}
-          onfield={send}
-          onaction={(id) => onaction?.(id)}
-          onswatch={(style) => onswatch?.(style)}
-        />
+        {#if group.pane === 'style' && group.style}
+          <StylePane
+            style={group.style}
+            styles={group.styles || []}
+            onfield={send}
+            onapply={(style) => onswatch?.(style)}
+            onchange={(styles) => onstyles?.(styles)}
+          />
+        {:else if group.pane === 'styles'}
+          <StyleList styles={group.styles || []} onchange={(styles) => onstyles?.(styles)} />
+        {:else}
+          <InspectorGroup {group} onfield={send} onaction={(id) => onaction?.(id)} />
+        {/if}
       {/each}
       {#if !current.groups.length}
         <p class="empty">Rien à régler ici.</p>
@@ -83,6 +113,7 @@
   .tabs {
     display: flex;
     width: 100%;
+    flex-wrap: wrap;
     gap: 0.05rem;
   }
   .tabs button,

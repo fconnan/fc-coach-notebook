@@ -2,7 +2,6 @@
   import { onMount } from 'svelte';
   import { browser } from '$app/environment';
   import { get } from 'svelte/store';
-  import { Button } from 'flowbite-svelte';
   import { registerEditorGate } from '$lib/workspace/editorLeave';
   import { refreshLibrary } from '$lib/schema/preview';
   import type { LibraryEntry } from '$lib/schema/types';
@@ -10,7 +9,6 @@
   import { elementRel } from '$lib/workspace/catalog';
   import { dottedId } from '$lib/schema/scene';
   import SchemaEditor from './SchemaEditor.svelte';
-  import { schemaFill } from '$lib/schema/chrome';
 
   let { file }: { file: string } = $props();
   const elementId = $derived(dottedId(file.split('/').pop() || ''));
@@ -37,9 +35,7 @@
 
   let view = $state<SchemaView>(storedView());
 
-  function chooseView(event: Event) {
-    const value = event.currentTarget instanceof HTMLSelectElement ? event.currentTarget.value : 'schema';
-    const next: SchemaView = value === 'raw' || value === 'both' ? value : 'schema';
+  function showPane(next: SchemaView) {
     view = next;
     try { sessionStorage.setItem(VIEW_KEY, next); } catch { /* quota */ }
   }
@@ -139,35 +135,24 @@
   });
 </script>
 
-<div class="flex h-full min-h-0 flex-col" class:gap-3={!$schemaFill}>
-  {#if !$schemaFill}
-  <div class="flex shrink-0 items-center gap-3">
-    <select class="view" aria-label="Vue" value={view} onchange={chooseView}>
-      <option value="raw">YAML</option>
-      <option value="schema">Schéma</option>
-      <option value="both">Les deux</option>
-    </select>
-    {#if status && status !== 'Enregistré'}<p class="text-sm text-body">{status}</p>{/if}
-    <div class="ms-auto flex items-center gap-2">
-      <Button size="sm" color="brand" disabled={!dirty || saving} onclick={() => { void save(); }}>Sauver</Button>
-      <Button size="sm" color="alternative" onclick={close}>Fermer</Button>
-    </div>
-  </div>
-  {/if}
+<div class="flex h-full min-h-0 flex-col">
   {#if error}<p class="text-sm text-red-700">{error}</p>{/if}
   <div class="min-h-0 flex-1">
-    <SchemaEditor source={yaml} {library} {loaded} {elementId} element pane={view} caption={file.split('/').pop() || ''} unsaved={dirty} onchange={onYaml} />
+    <SchemaEditor
+      source={yaml}
+      {library}
+      {loaded}
+      {elementId}
+      element
+      pane={view}
+      onpane={showPane}
+      caption={file.split('/').pop() || ''}
+      unsaved={dirty}
+      status={status !== 'Enregistré' ? status : ''}
+      {saving}
+      onsave={() => { void save(); }}
+      onclose={close}
+      onchange={onYaml}
+    />
   </div>
 </div>
-
-<style>
-  .view {
-    height: 2rem;
-    border: 1px solid var(--color-default-medium);
-    border-radius: var(--radius-base);
-    background: var(--color-neutral-primary);
-    padding: 0 0.5rem;
-    color: var(--color-heading);
-    font-size: 0.875rem;
-  }
-</style>

@@ -3,7 +3,8 @@
   import { uiDark } from '$lib/schema/chrome';
   import { applyParams } from '$lib/schema/params';
   import { liveElementPreview } from '$lib/schema/preview';
-  import { settings } from '$lib/schema/viewStyles';
+  import { readSchema } from '$lib/schema/layout';
+  import { seenFloor, settings } from '$lib/schema/viewStyles';
   import { dottedId, groundColor, thumbSvg } from '$lib/schema/scene';
   import { readSvg } from '$lib/schema/svg';
   import { generateTrajectory } from '$lib/trajectory';
@@ -50,11 +51,14 @@
       const body = await response.json() as { source?: string };
       if (!response.ok) return '';
       const source = body.source || '';
-      if (shape === 'svg') return thumbSvg(drawnSvg(source), 131, rules);
+      let over: { line?: number; text?: number; token?: number } | undefined;
+      try { over = readSchema(source).visibility?.thumb; } catch { over = undefined; }
+      const used = seenFloor(rules, over);
+      if (shape === 'svg') return thumbSvg(drawnSvg(source), 131, used);
       const preview = await liveElementPreview(source, dottedId(target.split('/').pop() || ''), mode, true);
-      const sceneRules = { ...rules };
+      const sceneRules = { ...used };
       delete sceneRules.line;
-      return thumbSvg(preview.render(0, false, undefined, {}, undefined, { ppm: 0, pixels: 131, rules: sceneRules }), 131, rules);
+      return thumbSvg(preview.render(0, false, undefined, {}, undefined, { ppm: 0, pixels: 131, rules: sceneRules }), 131, used);
     } catch {
       return '';
     }

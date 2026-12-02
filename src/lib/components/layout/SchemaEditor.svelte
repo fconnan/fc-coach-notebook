@@ -1,6 +1,7 @@
 <script lang="ts">
   import { browser } from '$app/environment';
   import { onDestroy, tick, untrack, type Snippet } from 'svelte';
+  import { get } from 'svelte/store';
   import { parse } from 'yaml';
   import { readSchema } from '$lib/schema/layout';
   import { insertElement, insertLine, insertShape, pitchOfSource } from '$lib/schema/assist';
@@ -14,12 +15,12 @@
   import type { LibraryEntry } from '$lib/schema/types';
   import { toolbarTiles, type ToolbarTile } from '$lib/schema/toolbar';
   import { arrowWrites, styleKind, styleWrites, type ArrowStyle, type ShapeStyle } from '$lib/schema/shapeStyle';
-  import { clearSettings, publishSettings, settings, settingsAsk } from '$lib/schema/viewStyles';
+  import { clearSettings, publishSettings, settings, settingsAsk, storeSettings } from '$lib/schema/viewStyles';
   import { behaviorOf } from '$lib/schema/behavior';
   import { argsAt, genreOf } from '$lib/schema/items';
   import { engineField } from '$lib/schema/engineFields';
   import { buildInspector } from '$lib/schema/inspectorBuild';
-  import { libraryFor, paramChoicePreview, recenterFrame, seatedPitchBoxes } from '$lib/schema/scene';
+  import { callPreview, libraryFor, paramChoicePreview, recenterFrame, seatedPitchBoxes } from '$lib/schema/scene';
   import ChoiceDialog, { type ChoiceTile } from './ChoiceDialog.svelte';
   import DrawTools from './DrawTools.svelte';
   import type { ObjectTools } from './objectTools';
@@ -29,6 +30,7 @@
   import LoadingIcon from './LoadingIcon.svelte';
   import RawWait from './RawWait.svelte';
   import SchemaPreview from './SchemaPreview.svelte';
+  import EditorFrame from './EditorFrame.svelte';
   import SplitPane from './SplitPane.svelte';
   import { schemaFill, uiDark } from '$lib/schema/chrome';
   import { printNow } from '$lib/print/print';
@@ -45,6 +47,11 @@
     pane = 'both' as 'raw' | 'schema' | 'both',
     caption = '',
     unsaved = false,
+    status = '',
+    saving = false,
+    onsave,
+    onclose,
+    onpane,
     onchange
   }: {
     source: string;
@@ -62,8 +69,22 @@
     caption?: string;
     /** Vrai tant que le fichier diffère de la copie enregistrée. */
     unsaved?: boolean;
+    /** Message d’enregistrement, vide une fois le fichier écrit. */
+    status?: string;
+    saving?: boolean;
+    onsave?: () => void;
+    onclose?: () => void;
+    onpane?: (pane: 'raw' | 'schema' | 'both') => void;
     onchange: (text: string) => void;
   } = $props();
+
+  let viewPick = $state<'raw' | 'schema' | 'both' | null>(null);
+  const shown = $derived(viewPick ?? pane);
+
+  function show(next: 'raw' | 'schema' | 'both') {
+    viewPick = next;
+    onpane?.(next);
+  }
 
   let root = $state<HTMLDivElement | null>(null);
   let host = $state<HTMLDivElement | null>(null);
@@ -80,10 +101,67 @@
   let chosen = $state<string[]>([]);
   let previewApi = $state<{ ungroupFrame: (ref: string) => { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } } | null } | null>(null);
   const storedPanels = browser ? readPanels() : { left: false, right: false, leftWidth: 240, rightWidth: 256 };
+  /** Largeur du schéma en dessous de laquelle les barres latérales se réduisent. */
+  const STAGE_MIN = 385;
+  const SIDE_MIN = 160;
   let leftFold = $state(storedPanels.left);
   let rightFold = $state(storedPanels.right);
+  let leftPref = $state(storedPanels.leftWidth);
+  let rightPref = $state(storedPanels.rightWidth);
   let leftWidth = $state(storedPanels.leftWidth);
   let rightWidth = $state(storedPanels.rightWidth);
+  let deskEl = $state<HTMLElement | null>(null);
+
+  function fitSides(priority?: 'left' | 'right') {
+    const desk = deskEl;
+    const width = desk?.clientWidth ?? 0;
+    if (width < 40) return;
+    const wantL = leftFold ? 0 : leftPref;
+    const wantR = rightFold ? 0 : rightPref;
+    const budget = width - STAGE_MIN;
+    if (budget >= wantL + wantR) {
+      leftWidth = wantL;
+      rightWidth = wantR;
+      return;
+    }
+    if (budget <= 0 || wantL + wantR === 0) {
+      leftWidth = 0;
+      rightWidth = 0;
+      return;
+    }
+    if (priority === 'left' && wantL) {
+      const keep = wantR ? Math.min(wantR, SIDE_MIN) : 0;
+      leftWidth = Math.min(wantL, Math.max(0, budget - keep));
+      rightWidth = wantR ? budget - leftWidth : 0;
+      return;
+    }
+    if (priority === 'right' && wantR) {
+      const keep = wantL ? Math.min(wantL, SIDE_MIN) : 0;
+      rightWidth = Math.min(wantR, Math.max(0, budget - keep));
+      leftWidth = wantL ? budget - rightWidth : 0;
+      return;
+    }
+    const open = (wantL > 0 ? 1 : 0) + (wantR > 0 ? 1 : 0);
+    const floor = Math.min(SIDE_MIN, Math.floor(budget / open));
+    const rest = budget - floor * open;
+    const extraL = Math.max(0, wantL - floor);
+    const extraR = Math.max(0, wantR - floor);
+    const extra = extraL + extraR;
+    const addL = !wantL || !extra ? 0 : Math.round(rest * extraL / extra);
+    leftWidth = wantL ? floor + addL : 0;
+    rightWidth = wantR ? budget - leftWidth : 0;
+  }
+
+  $effect(() => {
+    const desk = deskEl;
+    leftFold;
+    rightFold;
+    if (!desk) return;
+    fitSides();
+    const observer = new ResizeObserver(() => fitSides());
+    observer.observe(desk);
+    return () => observer.disconnect();
+  });
   let filled = $state(false);
   let objectTools = $state<ObjectTools | null>(null);
   let undoField = '';
@@ -231,8 +309,8 @@
     sessionStorage.setItem('fctactics.schema.panels', JSON.stringify({
       left: leftFold,
       right: rightFold,
-      leftWidth,
-      rightWidth
+      leftWidth: leftPref,
+      rightWidth: rightPref
     }));
   }
 
@@ -245,23 +323,24 @@
     event.preventDefault();
     const startX = event.clientX;
     const folded = side === 'left' ? leftFold : rightFold;
-    const startWidth = side === 'left' ? leftWidth : rightWidth;
+    const startWidth = side === 'left' ? leftPref : rightPref;
     let moved = false;
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       if (Math.abs(dx) < 3) return;
       moved = true;
       const delta = side === 'left' ? dx : -dx;
-      const other = side === 'left' ? (rightFold ? 0 : rightWidth) : (leftFold ? 0 : leftWidth);
-      const room = desk.clientWidth - other - 12 - 120;
-      const next = Math.min(Math.max(160, (folded ? 0 : startWidth) + delta), Math.max(160, room));
+      const otherOpen = side === 'left' ? !rightFold : !leftFold;
+      const room = desk.clientWidth - STAGE_MIN - (otherOpen ? SIDE_MIN : 0);
+      const next = Math.min(Math.max(SIDE_MIN, (folded ? 0 : startWidth) + delta), Math.max(SIDE_MIN, room));
       if (side === 'left') {
-        leftWidth = next;
+        leftPref = next;
         leftFold = false;
       } else {
-        rightWidth = next;
+        rightPref = next;
         rightFold = false;
       }
+      fitSides(side);
     };
     const onUp = () => {
       handle.removeEventListener('pointermove', onMove);
@@ -375,8 +454,31 @@
       defaults: page
         ? fileChoices
           .filter(item => !element || (item.element !== selfName && item.element !== entry?.id))
-          .map(item => ({ element: item.element, key: item.key, names: item.names, current: fileSelected[item.element]?.[item.key] || '' }))
+          .map(item => {
+            const found = shownLibrary.find(row => row.id === item.element);
+            const declared = found ? (declaredParams(found, shownLibrary).find(row => row.key === item.key)?.value || '') : '';
+            const map = libraryFor('', shownLibrary);
+            const mode = $uiDark ? 'dark' : 'light';
+            const view = { ppm: 0, pixels: 36, rules: $settings.visibility.thumb };
+            const inherited = $settings.params[item.element]?.[item.key] || '';
+            return {
+              element: item.element,
+              key: item.key,
+              names: item.names,
+              current: fileSelected[item.element]?.[item.key] || '',
+              declared,
+              options: item.names.map(name => ({
+                value: name,
+                label: name,
+                preview: callPreview(item.element, { x: 0, y: 0, [item.key]: name }, map, mode, view)
+              })),
+              blankPreview: callPreview(item.element, { x: 0, y: 0, ...(inherited ? { [item.key]: inherited } : {}) }, map, mode, view)
+            };
+          })
         : [],
+      appSpeed: $settings.speed,
+      appVisibility: $settings.visibility,
+      appParams: $settings.params,
       params,
       name: picked ? readArg(source, picked, 'name') || '' : '',
       args: parsedDoc && picked ? argsAt(parsedDoc, picked) : null,
@@ -844,6 +946,11 @@
     assist(() => insertElement(source, entry, shownLibrary, look, tile.args));
   }
 
+  async function writeStyles(next: ShapeStyle[]) {
+    const current = get(settings);
+    await storeSettings({ ...current, styles: next.map(style => ({ ...style })) });
+  }
+
   function applyStyle(ref: string, next: ShapeStyle, field = '') {
     const kind = styleKind(ref);
     if (!kind) return;
@@ -964,6 +1071,34 @@
     }
     if (id === 'action:meet' && picked) {
       meetItem(picked, value === 'true');
+      return;
+    }
+    if (id.startsWith('speed:')) {
+      const key = id.slice(6);
+      if (key !== 'run' && key !== 'dribble' && key !== 'pass' && key !== 'shoot') return;
+      const speed = { ...(parsedDoc?.speed || {}) };
+      if (!value) delete speed[key];
+      else {
+        const number = Number(value);
+        if (!Number.isFinite(number) || number <= 0) return;
+        speed[key] = number;
+      }
+      commitYaml(writeEngine(current, 'action.speed', Object.keys(speed).length ? speed : null), field);
+      return;
+    }
+    if (id.startsWith('visibility:')) {
+      const parts = id.split(':');
+      const surface = parts[1];
+      const key = parts[2];
+      if ((surface !== 'schema' && surface !== 'thumb' && surface !== 'print') || (key !== 'line' && key !== 'text' && key !== 'token')) return;
+      const floor = { ...(parsedDoc?.visibility?.[surface] || {}) };
+      if (!value) delete floor[key];
+      else {
+        const number = Number(value);
+        if (!Number.isFinite(number) || number <= 0) return;
+        floor[key] = number;
+      }
+      commitYaml(writeEngine(current, `visibility.${surface}`, Object.keys(floor).length ? floor : null), field);
       return;
     }
     if (id.startsWith('engine:')) {
@@ -1182,7 +1317,7 @@
   });
 
   $effect(() => {
-    if (pane === 'schema') return;
+    if (shown === 'schema') return;
     yamlEditor?.layout();
   });
 </script>
@@ -1225,50 +1360,53 @@
   {/snippet}
 </SplitPane>
 {:else}
-<SplitPane view={element ? 'element-yaml' : 'exercise-schema'} solo={pane === 'raw' ? 'left' : pane === 'schema' ? 'right' : null} class="min-h-0 flex-1">
+<EditorFrame
+  class="min-h-0 flex-1"
+  {caption}
+  {unsaved}
+  {status}
+  yaml={shown !== 'schema'}
+  schema={shown !== 'raw'}
+  onyaml={() => show(shown === 'both' ? 'schema' : 'both')}
+  onschema={() => show(shown === 'both' ? 'raw' : 'both')}
+  {onsave}
+  {onclose}
+  canSave={unsaved}
+  {saving}
+  {filled}
+  onfill={toggleFill}
+  split={element ? 'element-yaml' : 'exercise-schema'}
+>
+  {#snippet leading()}
+    <button type="button" class="pane" aria-pressed={!leftFold} aria-label={leftFold ? 'Afficher la palette' : 'Masquer la palette'} title={leftFold ? 'Afficher la palette' : 'Masquer la palette'} onclick={() => togglePanel('left')}>
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <path d="M9 4.5v15" stroke="currentColor" stroke-width="1.6"/>
+        {#if !leftFold}<rect x="4.3" y="5.3" width="4" height="13.4" fill="currentColor" opacity="0.28"/>{/if}
+      </svg>
+    </button>
+  {/snippet}
+  {#snippet tools()}
+    <button type="button" class="print" aria-label="Imprimer" title="Imprimer" onclick={() => { void printNow({ kind: 'schema', at, id: exerciseId, source, element, elementId }); }}>Imprimer</button>
+    <button type="button" class="pane" aria-pressed={!rightFold} aria-label={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} title={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} onclick={() => togglePanel('right')}>
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <path d="M15 4.5v15" stroke="currentColor" stroke-width="1.6"/>
+        {#if !rightFold}<rect x="15.7" y="5.3" width="4" height="13.4" fill="currentColor" opacity="0.28"/>{/if}
+      </svg>
+    </button>
+  {/snippet}
   {#snippet left()}
-  <div class="panel editor">
+  <div class="panel editor embedded">
     <RawWait ready={editorReady} error={fault}>
       <div class="monaco" bind:this={host}></div>
     </RawWait>
   </div>
   {/snippet}
   {#snippet right()}
-  <div class="desk">
-    <div class="toolbar">
-      <button type="button" class="pane" aria-pressed={!leftFold} aria-label={leftFold ? 'Afficher la palette' : 'Masquer la palette'} title={leftFold ? 'Afficher la palette' : 'Masquer la palette'} onclick={() => togglePanel('left')}>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
-          <path d="M9 4.5v15" stroke="currentColor" stroke-width="1.6"/>
-          {#if !leftFold}<rect x="4.3" y="5.3" width="4" height="13.4" fill="currentColor" opacity="0.28"/>{/if}
-        </svg>
-      </button>
-      <span class="caption">{caption}{#if unsaved && caption}*{/if}</span>
-      <div class="tools">
-      <button type="button" class="print" aria-label="Imprimer" title="Imprimer" onclick={() => { void printNow({ kind: 'schema', at, id: exerciseId, source, element, elementId }); }}>Imprimer</button>
-      <button type="button" class="pane" aria-pressed={!rightFold} aria-label={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} title={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} onclick={() => togglePanel('right')}>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
-          <path d="M15 4.5v15" stroke="currentColor" stroke-width="1.6"/>
-          {#if !rightFold}<rect x="15.7" y="5.3" width="4" height="13.4" fill="currentColor" opacity="0.28"/>{/if}
-        </svg>
-      </button>
-      <span class="sep"></span>
-      <button type="button" class="pane" aria-pressed={filled} aria-label={filled ? 'Restaurer' : 'Agrandir'} title={filled ? 'Restaurer' : 'Agrandir'} onclick={toggleFill}>
-        {#if filled}
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M9 4.5v4.5H4.5M15 4.5v4.5h4.5M9 19.5v-4.5H4.5M15 19.5v-4.5h4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        {:else}
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        {/if}
-      </button>
-      </div>
-    </div>
+  <div class="desk" bind:this={deskEl}>
     <div class="columns">
-    {#if !leftFold}
+    {#if !leftFold && leftWidth > 0}
       <div class="slot" style:width="{leftWidth}px">
         <SchemaPalette library={shownLibrary} oninsert={insertTile} ondraw={drawShape} onsettings={() => settingsAsk.set(true)} />
         <button type="button" class="grip" aria-label="Replier la palette" onpointerdown={(event) => startGrip(event, 'left')}></button>
@@ -1283,22 +1421,24 @@
       {/snippet}
       {@render board()}
     </DrawingStage>
-    {#if !rightFold}
+    {#if !rightFold && rightWidth > 0}
     <div class="slot" style:width="{rightWidth}px">
     <button type="button" class="grip edge-left" aria-label="Replier les propriétés" onpointerdown={(event) => startGrip(event, 'right')}></button>
     <SchemaInspector
       title={inspector.title}
       tabs={inspector.tabs}
+      focus={picked || 'page'}
       onfield={onInspector}
       onaction={onInspectorAction}
       onswatch={(style) => { if (picked) applyStyle(picked, style); }}
+      onstyles={(styles) => { void writeStyles(styles); }}
     />
     </div>
     {/if}
     </div>
   </div>
   {/snippet}
-</SplitPane>
+</EditorFrame>
 {/if}
 </div>
 {#if ElementEditDialog}
@@ -1319,36 +1459,7 @@
     min-height: 0;
     height: 100%;
     overflow: hidden;
-    border: 1px solid var(--color-default-medium);
-    border-radius: var(--radius-base);
     background: var(--color-neutral-primary);
-  }
-  .toolbar {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 0.15rem;
-    min-height: 2.25rem;
-    border-bottom: 1px solid var(--color-default-medium);
-    background: var(--color-neutral-primary);
-    padding: 0.2rem 0.45rem;
-  }
-  .caption {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    padding: 0 0.45rem;
-    color: var(--color-heading);
-    font-size: 0.8rem;
-    font-weight: 400;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .tools {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 0.15rem;
   }
   .print {
     height: 1.85rem;
@@ -1376,12 +1487,6 @@
   .pane:hover,
   .pane[aria-pressed="true"] { background: transparent; }
   .pane svg { width: 18px; height: 18px; flex: 0 0 auto; }
-  .sep {
-    width: 1px;
-    height: 1.1rem;
-    margin: 0 0.2rem;
-    background: var(--color-default-medium);
-  }
   .columns {
     display: flex;
     flex: 1 1 auto;
@@ -1443,6 +1548,14 @@
     border-radius: var(--radius-base);
     background: var(--color-neutral-primary);
   }
+  .panel.embedded {
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  .panel.embedded.editor { padding: 0 0.65rem 0 0; }
+  .panel.embedded .monaco { border: 0; }
   .zoom {
     display: inline-flex;
     align-items: center;

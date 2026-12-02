@@ -86,6 +86,15 @@ function readSpeed(value: unknown): ActionSpeed | null {
 const FLOOR_KEYS = ['line', 'text', 'token'] as const;
 const SURFACES = ['schema', 'thumb', 'print'] as const;
 
+/** Minimums d'une surface : la valeur du document remplace celle de l'application. */
+export function seenFloor(base: VisibilityFloor, over?: VisibilityFloor | null): VisibilityFloor {
+  const floor = copyFloor(base);
+  if (over?.line) floor.line = over.line;
+  if (over?.text) floor.text = over.text;
+  if (over?.token) floor.token = over.token;
+  return floor;
+}
+
 function copyFloor(floor: VisibilityFloor): VisibilityFloor {
   return {
     ...(floor.line ? { line: floor.line } : {}),
@@ -418,6 +427,9 @@ export const settingsOpen = writable(false);
 
 /** Demande d'ouvrir la boîte Réglages, par exemple quand la barre est vide. */
 export const settingsAsk = writable(false);
+
+/** La page Réglages occupe la zone principale. */
+export const settingsPage = writable(false);
 
 /** Paramètres déclarés par la bibliothèque. */
 export const paramCatalog = writable<ParamChoice[]>([]);

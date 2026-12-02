@@ -1,7 +1,11 @@
 import { engineCategories, type EngineField } from './engineFields';
 import type { InspectorField, InspectorGroup, InspectorOption, InspectorTab } from '$lib/components/layout/inspector';
+import type { ActionSpeed } from './play';
+import type { ParamSession } from './parameters';
+import { settingsGroups, type DefaultSlot } from './settingsInspector';
 import type { ArrowStyle, ShapeStyle } from './shapeStyle';
 import type { SchemaDoc } from './types';
+import type { VisibilitySettings } from './viewStyles';
 
 export interface InspectorParam {
   key: string;
@@ -29,7 +33,11 @@ export interface InspectorInput {
   /** Paramètres d’auteur du fichier élément. */
   author: Array<{ key: string; value: string; names: string[] }>;
   /** Défauts `type.champ` du schéma. */
-  defaults: Array<{ element: string; key: string; names: string[]; current: string }>;
+  defaults: DefaultSlot[];
+  /** Réglages de l'application, hérités par le fond d'un schéma. */
+  appSpeed: ActionSpeed;
+  appVisibility: VisibilitySettings;
+  appParams: ParamSession;
   params: InspectorParam[];
   name: string;
   args: Record<string, unknown> | null;
@@ -114,29 +122,7 @@ function paramField(param: InspectorParam): InspectorField {
 }
 
 function styleGroup(style: ShapeStyle, styles: ShapeStyle[]): InspectorGroup {
-  return {
-    id: 'style',
-    title: 'Style',
-    swatches: styles.map((item, index) => ({ label: `Style ${index + 1}`, style: item })),
-    fields: [
-      { id: 'style.fill', label: 'Fond', kind: 'color', value: style.fill || '', live: true },
-      { id: 'style.fillOpacity', label: 'Opacité du fond', kind: 'number', value: String(style.fillOpacity), min: 0, max: 1, step: 0.01, live: true },
-      { id: 'style.stroke', label: 'Contour', kind: 'color', value: style.stroke || '', live: true },
-      { id: 'style.strokeWidth', label: 'Épaisseur', kind: 'number', value: String(style.strokeWidth), min: 0.02, max: 1.2, step: 0.01, live: true },
-      {
-        id: 'style.dash',
-        label: 'Tirets',
-        kind: 'choice',
-        value: style.dash,
-        options: [
-          { value: 'plein', label: 'Plein' },
-          { value: 'pointille', label: 'Pointillé' },
-          { value: 'tirets', label: 'Tirets' },
-          { value: 'tiret-point', label: 'Tiret-point' }
-        ]
-      }
-    ]
-  };
+  return { id: 'style', title: 'Style', fields: [], pane: 'style', style, styles };
 }
 
 function arrowGroup(arrow: ArrowStyle): InspectorGroup {
@@ -170,7 +156,8 @@ function arrowGroup(arrow: ArrowStyle): InspectorGroup {
 function engineGroups(doc: SchemaDoc | null, args: Record<string, unknown> | null, page: boolean, arrow: ArrowStyle | null): InspectorGroup[] {
   const groups: InspectorGroup[] = [];
   for (const category of engineCategories()) {
-    const fields = category.fields.filter(field => page || field.overridable);
+    if (category.id === 'visibility') continue;
+    const fields = category.fields.filter(field => field.path !== 'action.speed' && (page || field.overridable));
     if (!fields.length) continue;
     const shown = fields.map(field => fieldOf(field, page && doc ? pageValue(doc, field) : textOf(args?.[field.internal])));
     if (!page && shown.every(field => field.value === '') && category.id !== 'layer' && category.id !== 'size' && category.id !== 'drawing') continue;
@@ -209,9 +196,19 @@ function layoutGroup(input: InspectorInput): InspectorGroup {
   return { id: 'layout', title: input.placeHint || 'Disposition', fields, actions };
 }
 
-/** Onglets du panneau, selon la sélection. */
+function alive(groups: InspectorGroup[]): boolean {
+  return groups.some(group => group.fields.length > 0 || (group.actions?.length ?? 0) > 0 || group.pane);
+}
+
+function keep(id: InspectorTab['id'], label: string, groups: InspectorGroup[]): InspectorTab | null {
+  return alive(groups) ? { id, label, groups } : null;
+}
+
+/** Onglets du panneau, selon la sélection. Un onglet vide n'est pas retourné. */
 export function buildInspector(input: InspectorInput): { title: string; tabs: InspectorTab[] } {
   const paramGroups: InspectorGroup[] = [];
+  let speedGroups: InspectorGroup[] = [];
+  let visibilityGroups: InspectorGroup[] = [];
   if (input.page) {
     if (input.author.length) {
       paramGroups.push({
@@ -221,14 +218,15 @@ export function buildInspector(input: InspectorInput): { title: string; tabs: In
           .map(field => ({ ...field, id: field.id.replace('param:', 'author:') }))
       });
     }
-    const byElement = new Map<string, InspectorGroup>();
-    for (const item of input.defaults) {
-      const group = byElement.get(item.element) || { id: `defaults-${item.element}`, title: item.element, fields: [] };
-      group.fields.push(paramField({ key: item.key, names: item.names, current: item.current }));
-      group.fields[group.fields.length - 1].id = `default:${item.element}:${item.key}`;
-      byElement.set(item.element, group);
-    }
-    paramGroups.push(...byElement.values());
+    const shared = settingsGroups({
+      defaults: input.defaults,
+      speed: input.doc?.speed || {},
+      visibility: input.doc?.visibility || {},
+      inherited: { speed: input.appSpeed, visibility: input.appVisibility, params: input.appParams }
+    });
+    paramGroups.push(...shared.params);
+    speedGroups = shared.speed;
+    visibilityGroups = shared.visibility;
   } else if (!input.knot) {
     const fields: InspectorField[] = [];
     if (input.label === 'Joueur' || input.name) fields.push({ id: 'name', label: 'Nom', kind: 'text', value: input.name });
@@ -253,12 +251,28 @@ export function buildInspector(input: InspectorInput): { title: string; tabs: In
       }
       paramGroups.push({ id: 'gesture', title: 'Geste', fields: gesture });
     }
-    if (input.style) paramGroups.push(styleGroup(input.style, input.styles));
   }
 
   const tabs: InspectorTab[] = [];
-  if (!input.knot) tabs.push({ id: 'params', label: 'Paramètres', groups: paramGroups });
-  if (!input.knot) tabs.push({ id: 'engine', label: 'Moteur', groups: engineGroups(input.doc, input.args, input.page, input.page ? null : input.arrow) });
-  tabs.push({ id: 'layout', label: 'Disposition', groups: [layoutGroup(input)] });
+  if (input.style) {
+    const style = keep('style', 'Style', [styleGroup(input.style, input.styles)]);
+    if (style) tabs.push(style);
+  }
+  if (!input.knot) {
+    const params = keep('params', 'Paramètres', paramGroups);
+    if (params) tabs.push(params);
+  }
+  if (input.page) {
+    const speed = keep('speed', 'Vitesses', speedGroups);
+    const visibility = keep('visibility', 'Lisibilité', visibilityGroups);
+    if (speed) tabs.push(speed);
+    if (visibility) tabs.push(visibility);
+  }
+  if (!input.knot) {
+    const engine = keep('engine', 'Moteur', engineGroups(input.doc, input.args, input.page, input.page ? null : input.arrow));
+    if (engine) tabs.push(engine);
+  }
+  const layout = keep('layout', 'Disposition', [layoutGroup(input)]);
+  if (layout) tabs.push(layout);
   return { title: input.page ? 'Fond' : input.label, tabs };
 }

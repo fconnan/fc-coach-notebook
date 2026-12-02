@@ -55,7 +55,10 @@ export const ENGINE_PATHS: EnginePath[] = [
   { category: 'view', field: 'pivot', internal: 'pivot', overridable: false, legacy: 'pivot' },
   { category: 'view', field: 'perspective', internal: 'perspective', overridable: false, legacy: 'perspective' },
   { category: 'display', field: 'scale', internal: 'sizes', overridable: false, legacy: '' },
-  { category: 'display', field: 'min', internal: 'sizes', overridable: false, legacy: 'sizes' }
+  { category: 'display', field: 'min', internal: 'sizes', overridable: false, legacy: 'sizes' },
+  { category: 'visibility', field: 'schema', internal: 'visibility', overridable: false, legacy: '' },
+  { category: 'visibility', field: 'thumb', internal: 'visibility', overridable: false, legacy: '' },
+  { category: 'visibility', field: 'print', internal: 'visibility', overridable: false, legacy: '' }
 ];
 
 /** Chemins `$catégorie.champ` qu’un test ou un appel peut recouvrir. */
@@ -183,6 +186,27 @@ function readSpeed(value: unknown): NonNullable<SchemaDoc['speed']> {
   return speed;
 }
 
+function readVisibility(current: unknown, surface: string, value: unknown, written: string): NonNullable<SchemaDoc['visibility']> {
+  if (surface !== 'schema' && surface !== 'thumb' && surface !== 'print') {
+    throw new SchemaLayoutError(`Clé ${written} inconnue dans params`);
+  }
+  if (!isRecord(value)) throw new SchemaLayoutError(`${written} doit être un groupe`);
+  const floor: { line?: number; text?: number; token?: number } = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (key !== 'line' && key !== 'text' && key !== 'token') {
+      throw new SchemaLayoutError(`Clé ${key} inconnue dans ${written}`);
+    }
+    if (typeof item !== 'number' || !Number.isFinite(item) || item <= 0) {
+      throw new SchemaLayoutError(`${written}.${key} doit être un nombre positif`);
+    }
+    floor[key] = item;
+  }
+  const visibility = (isRecord(current) ? { ...current } : {}) as NonNullable<SchemaDoc['visibility']>;
+  if (visibility[surface]) throw new SchemaLayoutError(`Clé ${written} en double dans params`);
+  visibility[surface] = floor;
+  return visibility;
+}
+
 /** Feuilles d’un groupe, en chemins `a.b`. Sert à `$display.min` et aux params. */
 function flattenScalars(value: unknown, prefix: string): Record<string, string | number> {
   if (typeof value === 'string' || typeof value === 'number') {
@@ -213,6 +237,10 @@ function assignEngine(out: Record<string, unknown>, spec: EnginePath, value: unk
       }
     }
     out.sizes = sizes;
+    return;
+  }
+  if (spec.internal === 'visibility') {
+    out.visibility = readVisibility(out.visibility, spec.field, value, written);
     return;
   }
   if (Object.prototype.hasOwnProperty.call(out, spec.internal)) {

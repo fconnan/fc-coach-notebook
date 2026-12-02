@@ -2,7 +2,7 @@ import { paramChoices, paramValues } from './parameters';
 import { callPreview, libraryFor, type PaintMode } from './scene';
 import type { View } from './size';
 import type { LibraryEntry } from './types';
-import type { ToolbarCall, ToolbarCategory } from './viewStyles';
+import { seenFloor, type ToolbarCall, type ToolbarCategory } from './viewStyles';
 
 export interface ToolbarTile {
   element: string;
@@ -86,7 +86,8 @@ export function toolbarTiles(category: ToolbarCategory, library: LibraryEntry[],
     }
     const fromDefaults = paramValues(entry, params, map).name || '';
     const fallback = fromDefaults || elementName(entry);
-    const preview = callPreview(entry.id, { x: 0, y: 0, ...args }, map, mode, view);
+    const rules = view?.rules ? seenFloor(view.rules, entry.doc.visibility?.thumb) : undefined;
+    const preview = callPreview(entry.id, { x: 0, y: 0, ...args }, map, mode, view ? { ...view, ...(rules ? { rules } : {}) } : undefined);
     tiles.push({ element, entry, args, label: name || fallback, name, fallback, preview });
   }
   return tiles;

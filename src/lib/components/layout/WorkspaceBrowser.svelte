@@ -7,6 +7,8 @@
   import ElementYamlEditor from './ElementYamlEditor.svelte';
   import ElementGallery from './ElementGallery.svelte';
   import SvgEditor from './SvgEditor.svelte';
+  import SettingsEditor from './SettingsEditor.svelte';
+  import { settingsPage } from '$lib/schema/viewStyles';
   import { RowDrag } from '$lib/utils/rowDrag.svelte';
   import { matches } from '$lib/utils/search';
   import SearchTable from './SearchTable.svelte';
@@ -674,7 +676,8 @@
   </div>
 {/snippet}
 
-<div class={editingExercise || $schemaFill ? 'flex h-full min-h-0 flex-col' : ''}>
+<div class={editingExercise || $schemaFill || $settingsPage ? 'flex h-full min-h-0 flex-col' : ''}>
+  <div class:off={$settingsPage}>
   {#if $missingPage}
     {@render panelTitle('Page introuvable')}
     <Card size="xl" class="p-6">
@@ -997,6 +1000,12 @@
       />
     </Card>
   {/if}
+  </div>
+  {#if $settingsPage}
+    <div class="element-editor">
+      <SettingsEditor />
+    </div>
+  {/if}
 </div>
 
 <svelte:window onkeydown={(e) => { if (entryOpen && e.key === 'Escape') closeDialog(); }} />
@@ -1036,6 +1045,7 @@
 <ConfirmDelete bind:request={deleteRequest} />
 
 <style>
+  .off { display: none; }
   .element-editor {
     height: calc(100dvh - 10.5rem);
     min-height: 24rem;

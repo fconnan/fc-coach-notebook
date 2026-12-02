@@ -37,7 +37,7 @@
   {:else}
     <span class="name">{field.label}</span>
     {#if field.kind === 'choice'}
-      <select value={field.value} onchange={commit} aria-label={field.label}>
+      <select class:inherited={field.inherited} value={field.value} onchange={commit} aria-label={field.label}>
         <option value="">—</option>
         {#each field.options || [] as option (option.value)}
           <option value={option.value}>{option.label}</option>
@@ -74,6 +74,7 @@
         max={field.max}
         step={field.step}
         value={field.value}
+        placeholder={field.placeholder || undefined}
         aria-label={field.label}
         onchange={commit}
         onkeydown={(event) => { if (event.key === 'Enter') commit(event); }}
@@ -112,12 +113,15 @@
     box-sizing: border-box;
     height: 1.45rem;
     border: 1px solid var(--color-default-medium);
-    border-radius: var(--radius-base);
+    border-radius: 2px;
     background: var(--color-neutral-primary);
     color: var(--color-heading);
     padding: 0 0.3rem;
     font: inherit;
     font-size: 0.75rem;
+  }
+  select.inherited {
+    color: var(--color-body);
   }
   input[type='checkbox'] {
     margin: 0;
@@ -140,11 +144,19 @@
     height: 1.25rem;
     padding: 0;
     border: 1px solid var(--color-default-medium);
+    border-radius: 2px;
     background: transparent;
+  }
+  input[type='color']::-webkit-color-swatch-wrapper {
+    padding: 1px;
+  }
+  input[type='color']::-webkit-color-swatch {
+    border: 0;
+    border-radius: 1px;
   }
   .color button {
     border: 1px solid var(--color-default-medium);
-    border-radius: var(--radius-base);
+    border-radius: 2px;
     background: var(--color-neutral-primary);
     color: var(--color-heading);
     padding: 0 0.3rem;
@@ -178,7 +190,7 @@
     gap: 0.15rem;
     width: 4.2rem;
     border: 1px solid var(--color-default-medium);
-    border-radius: var(--radius-base);
+    border-radius: 2px;
     background: var(--color-neutral-primary);
     color: var(--color-heading);
     padding: 0.2rem;

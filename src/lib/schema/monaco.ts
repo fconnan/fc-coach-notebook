@@ -55,6 +55,9 @@ export function mountYaml(
     model,
     automaticLayout: true,
     minimap: { enabled: false },
+    overviewRulerLanes: 0,
+    overviewRulerBorder: false,
+    scrollbar: { useShadows: false },
     fontSize: 14,
     tabSize: 2,
     scrollBeyondLastLine: false
@@ -71,6 +74,9 @@ export function mountXml(host: HTMLElement, value: string, onChange: (text: stri
     model,
     automaticLayout: true,
     minimap: { enabled: false },
+    overviewRulerLanes: 0,
+    overviewRulerBorder: false,
+    scrollbar: { useShadows: false },
     fontSize: 14,
     tabSize: 2,
     scrollBeyondLastLine: false
@@ -87,6 +93,9 @@ export function mountMarkdown(host: HTMLElement, value: string, onChange: (text:
     model,
     automaticLayout: true,
     minimap: { enabled: false },
+    overviewRulerLanes: 0,
+    overviewRulerBorder: false,
+    scrollbar: { useShadows: false },
     fontSize: 14,
     wordWrap: 'on',
     scrollBeyondLastLine: false

@@ -27,7 +27,7 @@
   import { draftOf, type TrajectoryDraft } from '$lib/schema/arrowDraft';
   import { liveElementPreview, liveExercisePreview, loadExercisePreview, type ExercisePreview, type TrajectoryOverlay } from '$lib/schema/preview';
   import { titleOffset } from '$lib/schema/title';
-  import { settings, viewSession } from '$lib/schema/viewStyles';
+  import { seenFloor, settings, viewSession } from '$lib/schema/viewStyles';
   import type { SchemaDoc, TrajectorySpec } from '$lib/schema/types';
   import TrajectoryControls from './TrajectoryControls.svelte';
 
@@ -281,7 +281,11 @@
   });
   const trackShown = $derived(track ?? trackBase);
   const pace = $derived($settings.speed);
-  const schemaRules = $derived($settings.visibility.schema);
+  const pageDoc = $derived.by(() => {
+    if (!source) return null;
+    try { return readSchema(source); } catch { return null; }
+  });
+  const schemaRules = $derived(seenFloor($settings.visibility.schema, pageDoc?.visibility?.schema));
   let ppm = $state(0);
   const clock = $derived(active ? active.measure($viewSession, pace) : null);
   const picture = $derived(active ? active.picture(time, editable, arrowOn && track && trackBase ? overlayOf(track, trackBase) : undefined, $viewSession, pace, ppm > 0 ? { ppm, rules: schemaRules } : undefined) : null);

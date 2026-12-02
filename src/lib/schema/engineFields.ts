@@ -27,7 +27,8 @@ const CATEGORIES: Record<string, string> = {
   render: 'Rendu',
   action: 'Action',
   view: 'Vue',
-  display: 'Affichage'
+  display: 'Affichage',
+  visibility: 'Lisibilité'
 };
 
 const META: Record<string, { label: string; kind: EngineKind; options?: string[] }> = {
@@ -61,6 +62,9 @@ const META: Record<string, { label: string; kind: EngineKind; options?: string[]
   'action.role': { label: 'Rôle', kind: 'choice', options: ['player', 'ball', 'player_run', 'player_move', 'ball_move'] },
   'action.trace': { label: 'Tracé', kind: 'object' },
   'action.speed': { label: 'Vitesse', kind: 'object' },
+  'visibility.schema': { label: 'Schéma', kind: 'object' },
+  'visibility.thumb': { label: 'Vignette', kind: 'object' },
+  'visibility.print': { label: 'Impression', kind: 'object' },
   'view.pivot': { label: 'Pivot', kind: 'number' },
   'view.perspective': { label: 'Perspective', kind: 'number' },
   'display.scale': { label: 'Échelle', kind: 'number' },

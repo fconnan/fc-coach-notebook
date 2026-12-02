@@ -60,6 +60,14 @@ export function dashOf(array: string, strokeWidth: number): LineDash {
 }
 
 /** Trait CSS du petit rectangle. Tiret-point se dessine en tirets. */
+export function sameStyle(a: ShapeStyle, b: ShapeStyle): boolean {
+  return a.fill === b.fill
+    && a.fillOpacity === b.fillOpacity
+    && a.stroke === b.stroke
+    && a.strokeWidth === b.strokeWidth
+    && a.dash === b.dash;
+}
+
 export function dashCss(dash: LineDash): 'solid' | 'dotted' | 'dashed' {
   if (dash === 'pointille') return 'dotted';
   if (dash === 'plein') return 'solid';

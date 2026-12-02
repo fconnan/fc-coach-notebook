@@ -1,20 +1,16 @@
 <script lang="ts">
   import { browser } from '$app/environment';
-  import StyleSwatch from './StyleSwatch.svelte';
   import InspectorField from './InspectorField.svelte';
   import type { InspectorGroup } from './inspector';
-  import type { ShapeStyle } from '$lib/schema/shapeStyle';
 
   let {
     group,
     onfield,
-    onaction,
-    onswatch
+    onaction
   }: {
     group: InspectorGroup;
     onfield: (id: string, value: string, live: boolean) => void;
     onaction: (id: string) => void;
-    onswatch: (style: ShapeStyle) => void;
   } = $props();
 
   const storage = `fctactics.inspector.${group.id}`;
@@ -31,15 +27,6 @@
     <span>{shut ? '▸' : '▾'}</span> {group.title}
   </button>
   {#if !shut}
-    {#if group.swatches?.length}
-      <div class="swatches">
-        {#each group.swatches as swatch, index (`${swatch.label}-${index}`)}
-          <button type="button" title={swatch.label} aria-label={swatch.label} onclick={() => onswatch(swatch.style)}>
-            <StyleSwatch style={swatch.style} />
-          </button>
-        {/each}
-      </div>
-    {/if}
     {#if group.fields.length}
       <div class="fields">
         {#each group.fields as field (field.id)}
@@ -88,18 +75,6 @@
       grid-column: 1 / -1;
     }
   }
-  .swatches {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-    margin: 0 0 0.3rem;
-  }
-  .swatches button {
-    border: 1px solid var(--color-default-medium);
-    border-radius: var(--radius-base);
-    background: var(--color-neutral-primary);
-    padding: 0.1rem;
-  }
   .actions {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -108,7 +83,7 @@
   }
   .actions button {
     border: 1px solid var(--color-default-medium);
-    border-radius: var(--radius-base);
+    border-radius: 2px;
     background: var(--color-neutral-primary);
     color: var(--color-heading);
     padding: 0.18rem 0.3rem;

@@ -4,29 +4,16 @@
   import { Button, ButtonGroup, Navbar, NavBrand } from 'flowbite-svelte';
   import { RefreshOutline } from 'flowbite-svelte-icons';
   import { onMount } from 'svelte';
-  import { readSettings, replaceSettings, settings, settingsOpen, settingsAsk, paramCatalog, elementCatalog, storeSettings } from '$lib/schema/viewStyles';
+  import { readSettings, replaceSettings, settingsOpen, settingsAsk, settingsPage } from '$lib/schema/viewStyles';
   import { folderLabel, needsPermission, pickWorkspace, refreshWorkspace, resumeWorkspace, showHome, workspaceOpen } from '$lib/workspace/state';
   import { confirmRefreshLoss, editorsDirty, permitUnload } from '$lib/workspace/editorLeave';
-  import SettingsDialog from './SettingsDialog.svelte';
   import PrintRoot from '$lib/print/PrintRoot.svelte';
-  import { schemaFill, uiDark } from '$lib/schema/chrome';
+  import { loadPageWide, pageWide, schemaFill, uiDark } from '$lib/schema/chrome';
 
   let { children, fill = false, bar }: { children?: Snippet; fill?: boolean; bar?: Snippet } = $props();
 
-  const WIDE = 'fctactics.wide';
   const DARK = 'fctactics_ui_dark';
-  let wide = $state(false);
   let choosing = $state(false);
-  let viewOpen = $state(false);
-
-  function savedWide(): boolean {
-    try { return sessionStorage.getItem(WIDE) === '1'; } catch { return false; }
-  }
-
-  function toggleWide() {
-    wide = !wide;
-    try { sessionStorage.setItem(WIDE, wide ? '1' : '0'); } catch { /* ignore */ }
-  }
 
   function toggleDark() {
     const dark = document.documentElement.classList.toggle('dark');
@@ -76,12 +63,12 @@
 
   $effect(() => {
     if (!$workspaceOpen) return;
-    wide = savedWide();
+    loadPageWide();
   });
 
   $effect(() => {
     if (!$settingsAsk) return;
-    viewOpen = true;
+    settingsPage.set(true);
     settingsAsk.set(false);
   });
 
@@ -107,26 +94,9 @@
             <RefreshOutline class="h-4 w-4" />
           </Button>
         </ButtonGroup>
-        <Button
-          color="alternative"
-          aria-pressed={wide}
-          aria-label={wide ? 'Resserrer la page' : 'Élargir la page'}
-          title={wide ? 'Resserrer la page' : 'Élargir la page'}
-          onclick={toggleWide}
-        >
-          {#if wide}
-            <svg class="icon-margins" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <path d="M3 12h6M9 12l-3-3M9 12l-3 3M21 12h-6M15 12l3-3M15 12l3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          {:else}
-            <svg class="icon-expand" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <path d="M9 12H3M3 12l3-3M3 12l3 3M15 12h6M21 12l-3-3M21 12l-3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          {/if}
-        </Button>
       {/if}
       {#if $settingsOpen}
-        <button type="button" class="inline-flex h-8 w-8 items-center justify-center rounded-base p-2 text-sm text-body hover:bg-neutral-secondary-soft hover:text-heading focus:ring-2 focus:ring-neutral-tertiary focus:outline-none" aria-label="Réglages" title="Réglages" onclick={() => viewOpen = true}>
+        <button type="button" class="inline-flex h-8 w-8 items-center justify-center rounded-base p-2 text-sm text-body hover:bg-neutral-secondary-soft hover:text-heading focus:ring-2 focus:ring-neutral-tertiary focus:outline-none" aria-label="Réglages" title="Réglages" onclick={() => settingsPage.set(true)}>
           <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" aria-hidden="true">
             <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.3 4.3a1.7 1.7 0 0 1 3.4 0 1.7 1.7 0 0 0 2.5 1 1.7 1.7 0 0 1 2.3 2.3 1.7 1.7 0 0 0 1 2.5 1.7 1.7 0 0 1 0 3.4 1.7 1.7 0 0 0-1 2.5 1.7 1.7 0 0 1-2.3 2.3 1.7 1.7 0 0 0-2.5 1 1.7 1.7 0 0 1-3.4 0 1.7 1.7 0 0 0-2.5-1 1.7 1.7 0 0 1-2.3-2.3 1.7 1.7 0 0 0-1-2.5 1.7 1.7 0 0 1 0-3.4 1.7 1.7 0 0 0 1-2.5 1.7 1.7 0 0 1 2.3-2.3 1.7 1.7 0 0 0 2.5-1Z"/>
             <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="2"/>
@@ -144,25 +114,13 @@
     </div>
   </Navbar>
   {/if}
-  <SettingsDialog
-    bind:open={viewOpen}
-    choices={$paramCatalog}
-    selected={$settings.params}
-    toolbar={$settings.toolbar}
-    styles={$settings.styles}
-    speed={$settings.speed}
-    visibility={$settings.visibility}
-    library={$elementCatalog}
-    onapply={replaceSettings}
-    onsave={storeSettings}
-  />
   {#if bar && !$schemaFill}
     <div class="flex shrink-0 items-center px-2 py-1.5 sm:px-4" data-scope="app-path">
       {@render bar()}
     </div>
   {/if}
   <div class={$schemaFill || fill ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'min-h-0 flex-1 overflow-y-auto'}>
-    <main class={$schemaFill ? 'flex h-full min-h-0 flex-col p-0' : fill ? 'flex h-full min-h-0 flex-col px-4 py-4' : wide ? 'is-wide w-full px-4 py-6' : 'mx-auto w-full max-w-6xl px-4 py-6'}>
+    <main class={$schemaFill ? 'flex h-full min-h-0 flex-col p-0' : fill ? 'flex h-full min-h-0 flex-col px-4 py-4' : $pageWide ? 'is-wide w-full px-4 py-6' : 'mx-auto w-full max-w-6xl px-4 py-6'}>
       {#if children}{@render children()}{/if}
     </main>
   </div>

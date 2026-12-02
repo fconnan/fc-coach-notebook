@@ -78,6 +78,12 @@ export interface SchemaDoc {
   steps?: StepSpec[];
   /** Vitesses en m/s. Une clé absente laisse le réglage de l'application. */
   speed?: Partial<ActionSpeed>;
+  /** Minimums d'affichage, en pixels. Une clé absente laisse le réglage de l'application. */
+  visibility?: {
+    schema?: { line?: number; text?: number; token?: number };
+    thumb?: { line?: number; text?: number; token?: number };
+    print?: { line?: number; text?: number; token?: number };
+  };
   /** Paramètres déclarés et leur valeur. Une entrée, une clé. */
   parameters?: Array<Record<string, string | number>>;
   /** Valeurs conditionnelles `p=v`. Les groupes nommés des paramètres règlent les appels. */

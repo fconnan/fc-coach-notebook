@@ -1,7 +1,8 @@
 <script lang="ts">
   import { liveElementPreview, liveExercisePreview, loadExercisePreview, type ExercisePreview } from '$lib/schema/preview';
   import type { PlacedTitle } from '$lib/schema/title';
-  import { settings } from '$lib/schema/viewStyles';
+  import { readSchema } from '$lib/schema/layout';
+  import { seenFloor, settings } from '$lib/schema/viewStyles';
   import { markPrintReady, printLandscape } from './print';
 
   let {
@@ -27,7 +28,14 @@
   let svg = $state('');
   let titles = $state<PlacedTitle[]>([]);
   let box = $state({ x: 0, y: 0, w: 1, h: 1, left: 0, top: 0, length: 0 });
-  const textPx = $derived(Math.max(10, $settings.visibility.print.text || 10));
+  const printRules = $derived.by(() => {
+    let over: { line?: number; text?: number; token?: number } | undefined;
+    if (source) {
+      try { over = readSchema(source).visibility?.print; } catch { over = undefined; }
+    }
+    return seenFloor($settings.visibility.print, over);
+  });
+  const textPx = $derived(Math.max(10, printRules.text || 10));
 
   function readBox(markup: string) {
     const parts = markup.match(/\bviewBox="([^"]+)"/)?.[1]?.trim().split(/[\s,]+/).map(Number) ?? [];
@@ -44,7 +52,8 @@
   }
 
   $effect(() => {
-    const key = `${element}:${elementId}:${at}:${id}:${source}:${widthMm}:${orient}`;
+    const rules = printRules;
+    const key = `${element}:${elementId}:${at}:${id}:${source}:${widthMm}:${orient}:${rules.line}:${rules.text}:${rules.token}`;
     let stop = false;
     void (async () => {
       try {
@@ -60,7 +69,7 @@
         if (orient) printLandscape.set(land);
         const mm = orient ? (land ? 273 : 186) : widthMm;
         const ppm = frame.w > 0 ? (mm / 25.4) * 96 / frame.w : 0;
-        const drawn = preview.picture(0, false, undefined, {}, undefined, { ppm, rules: $settings.visibility.print });
+        const drawn = preview.picture(0, false, undefined, {}, undefined, { ppm, rules });
         if (stop) return;
         svg = drawn.svg;
         titles = drawn.titles;

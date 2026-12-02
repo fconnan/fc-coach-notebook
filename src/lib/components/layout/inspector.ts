@@ -1,6 +1,6 @@
 import type { ShapeStyle } from '$lib/schema/shapeStyle';
 
-export type InspectorTabId = 'params' | 'engine' | 'layout';
+export type InspectorTabId = 'params' | 'engine' | 'layout' | 'style' | 'speed' | 'visibility' | 'styles' | 'toolbar';
 
 export interface InspectorOption {
   value: string;
@@ -21,6 +21,10 @@ export interface InspectorField {
   live?: boolean;
   /** Occupe toute la largeur du panneau. */
   wide?: boolean;
+  /** Valeur montrée en gris quand le champ est vide : le réglage hérité. */
+  placeholder?: string;
+  /** Le champ affiche l’héritage, pas une valeur écrite ici. */
+  inherited?: boolean;
 }
 
 export interface InspectorAction {
@@ -35,7 +39,10 @@ export interface InspectorGroup {
   title: string;
   fields: InspectorField[];
   actions?: InspectorAction[];
-  swatches?: Array<{ label: string; style: ShapeStyle }>;
+  /** `style` : le tracé. `styles` : la liste seule. */
+  pane?: 'style' | 'styles';
+  style?: ShapeStyle;
+  styles?: ShapeStyle[];
 }
 
 export interface InspectorTab {

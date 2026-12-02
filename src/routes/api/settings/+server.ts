@@ -7,9 +7,13 @@ import type { RequestHandler } from './$types';
 
 const file = path.resolve('data', 'settings.yaml');
 
-export const GET: RequestHandler = async () => {
+export const GET: RequestHandler = async ({ url }) => {
   try {
-    const settings = readSettings(parse(await readFile(file, 'utf8')));
+    const source = await readFile(file, 'utf8');
+    if (url.searchParams.has('raw')) {
+      return new Response(source, { headers: { 'content-type': 'text/yaml; charset=utf-8' } });
+    }
+    const settings = readSettings(parse(source));
     if (!settings) return json({ error: 'Réglages illisibles.' }, { status: 400 });
     return json({ settings });
   } catch {
@@ -18,6 +22,16 @@ export const GET: RequestHandler = async () => {
 };
 
 export const PUT: RequestHandler = async ({ request }) => {
+  const type = request.headers.get('content-type') || '';
+  if (type.includes('yaml') || type.includes('text/plain')) {
+    const text = await request.text();
+    let settings: ReturnType<typeof readSettings> = null;
+    try { settings = readSettings(parse(text)); } catch { settings = null; }
+    if (!settings) return json({ error: 'Réglages invalides.' }, { status: 400 });
+    const next = text.endsWith('\n') ? text : `${text}\n`;
+    await writeFile(file, next, 'utf8');
+    return json({ settings });
+  }
   const settings = readSettings(await request.json().catch(() => null));
   if (!settings) return json({ error: 'Réglages invalides.' }, { status: 400 });
   await writeFile(file, formatSettings(settings), 'utf8');

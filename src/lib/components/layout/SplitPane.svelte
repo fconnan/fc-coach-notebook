@@ -142,26 +142,26 @@
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     min-width: 0;
     min-height: 0;
+    overflow: hidden;
   }
   .grip {
     display: flex;
-    align-items: center;
+    align-items: stretch;
     justify-content: center;
     cursor: col-resize;
     touch-action: none;
     outline: none;
   }
   .grip span {
-    width: 3px;
-    height: 2.5rem;
-    border-radius: 2px;
+    width: 1px;
+    height: auto;
+    border-radius: 0;
     background: var(--color-default-medium, #d1d5db);
-    transition: background 0.15s, height 0.15s;
   }
   .grip:hover span,
   .grip:focus-visible span,
   .dragging .grip span {
-    height: 4rem;
+    width: 3px;
     background: var(--color-brand, #2563eb);
   }
   .split.solo-left,
