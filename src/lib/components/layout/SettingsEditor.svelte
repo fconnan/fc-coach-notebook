@@ -17,7 +17,7 @@
     type AppSettings,
     type ToolbarCategory
   } from '$lib/schema/viewStyles';
-  import { schemaFill, uiDark } from '$lib/schema/chrome';
+  import { schemaFill, setPageWide, uiDark } from '$lib/schema/chrome';
   import EditorFrame from './EditorFrame.svelte';
   import { registerEditorGate, confirmLeaveEditors, type EditorGate } from '$lib/workspace/editorLeave';
   import SchemaInspector from './SchemaInspector.svelte';
@@ -55,6 +55,7 @@
 
   function toggleFill() {
     filled = !filled;
+    if (filled) setPageWide(false);
     schemaFill.set(filled);
   }
 

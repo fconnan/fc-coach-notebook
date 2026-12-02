@@ -677,7 +677,7 @@
 {/snippet}
 
 <div class={editingExercise || $schemaFill || $settingsPage ? 'flex h-full min-h-0 flex-col' : ''}>
-  <div class:off={$settingsPage}>
+  <div class:off={$settingsPage} class={$schemaFill ? 'flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden' : ''}>
   {#if $missingPage}
     {@render panelTitle('Page introuvable')}
     <Card size="xl" class="p-6">
@@ -1052,8 +1052,9 @@
   }
   :global(.schema-fill) .element-editor {
     flex: 1 1 auto;
-    height: auto;
+    height: 100%;
     min-height: 0;
+    overflow: hidden;
   }
   .eval-split {
     height: calc(100dvh - 12.5rem);

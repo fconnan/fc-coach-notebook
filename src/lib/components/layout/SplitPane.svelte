@@ -7,7 +7,9 @@
     right,
     stack = false,
     solo = null as 'left' | 'right' | null,
-    class: className = ''
+    class: className = '',
+    portion = null as number | null,
+    share = 0
   }: {
     /** Clé de sauvegarde : une position par type de vue. */
     view: string;
@@ -18,6 +20,10 @@
     /** Un seul panneau : `left` le YAML, `right` le schéma. */
     solo?: 'left' | 'right' | null;
     class?: string;
+    /** Part du volet gauche, entre 0 et 1, quand l’espace vient d’être redistribué. */
+    portion?: number | null;
+    /** Incrémenté pour réappliquer `portion` même si la valeur ne change pas. */
+    share?: number;
   } = $props();
 
   const MIN = 0.15;
@@ -25,7 +31,22 @@
 
   let box = $state<HTMLDivElement | null>(null);
   let dragging = $state(false);
-  let ratio = $derived(saved(view));
+  let ratio = $state<number | null>(null);
+  let seenView = '';
+
+  $effect(() => {
+    const name = view;
+    if (name === seenView) return;
+    seenView = name;
+    ratio = saved(name);
+  });
+
+  $effect(() => {
+    if (portion == null) return;
+    share;
+    ratio = clamp(portion);
+    store();
+  });
 
   function key(name: string): string {
     return `fctactics.split.${name}`;

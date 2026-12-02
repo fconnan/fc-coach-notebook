@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { pageWide, togglePageWide } from '$lib/schema/chrome';
+  import { tick } from 'svelte';
+  import { get } from 'svelte/store';
+  import { pageWide, setPageWide, sideLock } from '$lib/schema/chrome';
   import SplitPane from './SplitPane.svelte';
 
   let {
@@ -21,8 +23,9 @@
     onfill,
     split,
     class: className = '',
-    leading,
-    tools,
+    palette,
+    properties,
+    print,
     left,
     right
   }: {
@@ -44,26 +47,89 @@
     /** Clé de position du partage YAML / volet droit. */
     split: string;
     class?: string;
-    leading?: Snippet;
-    tools?: Snippet;
+    palette?: Snippet;
+    properties?: Snippet;
+    print?: Snippet;
     left: Snippet;
     right: Snippet;
   } = $props();
 
+  let frameEl = $state<HTMLDivElement | null>(null);
+  let portion = $state<number | null>(null);
+  let share = $state(0);
+
   function pressYaml() {
     if (yaml && !schema) return;
+    sideLock.set(null);
     onyaml?.();
   }
 
   function pressSchema() {
     if (schema && !yaml) return;
+    sideLock.set(null);
     onschema?.();
+  }
+
+  function pressNormal() {
+    if (!filled && !get(pageWide)) return;
+    void redistribute(() => {
+      if (filled) onfill?.();
+      setPageWide(false);
+    });
+  }
+
+  function pressWide() {
+    if (!filled && get(pageWide)) return;
+    void redistribute(() => {
+      if (filled) onfill?.();
+      setPageWide(true);
+    });
+  }
+
+  function pressFill() {
+    if (filled) return;
+    void redistribute(() => onfill?.());
+  }
+
+  function slotWidth(label: string): number {
+    const slot = frameEl?.querySelector(`[aria-label="${label}"]`)?.closest('.slot');
+    return slot instanceof HTMLElement ? slot.getBoundingClientRect().width : 0;
+  }
+
+  async function redistribute(apply: () => void) {
+    const root = frameEl?.querySelector('.split');
+    if (!(root instanceof HTMLElement)) {
+      apply();
+      return;
+    }
+    const before = root.getBoundingClientRect().width;
+    const panes = root.querySelectorAll(':scope > .side');
+    const yamlPane = panes[0];
+    const deskPane = panes[1];
+    const yamlW = yaml && yamlPane instanceof HTMLElement ? yamlPane.getBoundingClientRect().width : 0;
+    const deskW = schema && deskPane instanceof HTMLElement ? deskPane.getBoundingClientRect().width : 0;
+    const stage = frameEl?.querySelector('.schema-stage');
+    const drawing = schema && stage instanceof HTMLElement && stage.getBoundingClientRect().width > 0;
+    sideLock.set({ left: slotWidth('Replier la palette'), right: slotWidth('Replier les propriétés') });
+    apply();
+    await tick();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const delta = root.getBoundingClientRect().width - before;
+    if (!delta) {
+      sideLock.set(null);
+      return;
+    }
+    if (!yaml || !schema || !drawing) return;
+    const y = Math.max(0, yamlW + delta / 2);
+    const desk = Math.max(0, deskW + delta / 2);
+    if (y + desk <= 0) return;
+    portion = y / (y + desk);
+    share += 1;
   }
 </script>
 
-<div class="frame {className}">
+<div class="frame {className}" bind:this={frameEl}>
   <div class="toolbar">
-    {#if schema && leading}{@render leading()}{/if}
     <button
       type="button"
       class="pane view"
@@ -92,16 +158,33 @@
         </svg>
       {:else}
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
-          <path d="M3.5 12h17M12 4.5v15" stroke="currentColor" stroke-width="1.2"/>
-          {#if schema}<rect x="4.3" y="5.3" width="15.4" height="13.4" fill="currentColor" opacity="0.12"/>{/if}
+          <path d="M15.4 4.8 19.2 8.6 9.6 18.2 4 20 5.8 14.4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M13.3 6.9 17.1 10.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
         </svg>
       {/if}
     </button>
     <span class="caption">{caption}{#if unsaved && caption}*{/if}</span>
     {#if status}<span class="status" class:alarm>{status}</span>{/if}
     <div class="tools">
-      {#if schema && tools}{@render tools()}{/if}
+      {#if schema && palette}{@render palette()}{/if}
+      {#if schema && properties}{@render properties()}{/if}
+      <button type="button" class="pane" aria-pressed={!filled && !$pageWide} aria-label="Normal" title="Normal" onclick={pressNormal}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path d="M3.5 12h4M10.2 12l-2.7-2.6M10.2 12l-2.7 2.6M20.5 12h-4M13.8 12l2.7-2.6M13.8 12l2.7 2.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <button type="button" class="pane" aria-pressed={!filled && $pageWide} aria-label="Élargi" title="Élargi" onclick={pressWide}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path d="M9 12H3M3 12l3-3M3 12l3 3M15 12h6M21 12l-3-3M21 12l-3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <button type="button" class="pane" aria-pressed={filled} aria-label="Agrandi" title="Agrandi" onclick={pressFill}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <span class="sep"></span>
+      {#if schema && print}{@render print()}{/if}
       {#if onsave}
         <button type="button" class="pane" aria-label="Sauver" title="Sauver" disabled={!canSave || saving} onclick={() => onsave?.()}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
@@ -117,39 +200,9 @@
           </svg>
         </button>
       {/if}
-      <span class="sep"></span>
-      <button
-        type="button"
-        class="pane"
-        aria-pressed={$pageWide}
-        aria-label={$pageWide ? 'Resserrer la page' : 'Élargir la page'}
-        title={$pageWide ? 'Resserrer la page' : 'Élargir la page'}
-        onclick={togglePageWide}
-      >
-        {#if $pageWide}
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M3 12h6M9 12l-3-3M9 12l-3 3M21 12h-6M15 12l3-3M15 12l3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        {:else}
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M9 12H3M3 12l3-3M3 12l3 3M15 12h6M21 12l-3-3M21 12l-3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        {/if}
-      </button>
-      <button type="button" class="pane" aria-pressed={filled} aria-label={filled ? 'Restaurer' : 'Agrandir'} title={filled ? 'Restaurer' : 'Agrandir'} onclick={() => onfill?.()}>
-        {#if filled}
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M9 4.5v4.5H4.5M15 4.5v4.5h4.5M9 19.5v-4.5H4.5M15 19.5v-4.5h4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        {:else}
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        {/if}
-      </button>
     </div>
   </div>
-  <SplitPane view={split} {left} {right} solo={yaml && schema ? null : yaml ? 'left' : 'right'} class="grow" />
+  <SplitPane view={split} {left} {right} {portion} {share} solo={yaml && schema ? null : yaml ? 'left' : 'right'} class="grow" />
 </div>
 
 <style>
@@ -222,8 +275,9 @@
     opacity: 0.35;
     cursor: default;
   }
-  .pane.view[aria-pressed="true"] {
-    background: color-mix(in srgb, var(--color-heading) 12%, transparent);
+  .pane[aria-pressed="true"] {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--color-brand);
   }
   .pane svg { width: 18px; height: 18px; flex: 0 0 auto; }
   .sep {
