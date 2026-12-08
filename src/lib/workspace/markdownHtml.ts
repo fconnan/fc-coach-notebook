@@ -63,7 +63,10 @@ export function exerciseHtml(page: Page): string {
       duration: drill.duration || '',
       area: drill.area || '',
       headcount: drill.headcount || '',
-      equipment: drill.equipment || ''
+      equipment: drill.equipment || '',
+      moving: drill.moving || '',
+      dribbling: drill.dribbling || '',
+      finishing: drill.finishing || ''
     },
     markdownContent: page.markdownContent || ''
   }));

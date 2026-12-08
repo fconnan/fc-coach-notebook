@@ -3,7 +3,7 @@
   import { onDestroy, tick, untrack, type Snippet } from 'svelte';
   import { get } from 'svelte/store';
   import { parse } from 'yaml';
-  import { readSchema } from '$lib/schema/layout';
+  import { pivotTurn, readSchema } from '$lib/schema/layout';
   import { insertElement, insertLine, insertShape, pitchOfSource } from '$lib/schema/assist';
   import { actionAimsPlayer, addAction, addVia, clearArg, cloneItem, ensureId, groupBlocksUngroup, groupChildRefs, groupHasBox, groupItems, groupSchema, inlineGroup, itemAt, itemOffset, moveKnot, movePoint, passAimsAt, readArg, readKnotTitle, readTitleAt, recenter, rekind, relocate, removeAction, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, retargetPass, setAngle, setArg, setSize, setTravel, shiftEnd, unbindEnd, ungroupItems, writeArg, writeArgToken, writeArrowStyle, writeEngine, writeKnotTitle, writeShape, writeStyle, writeTitle, type KnotRole } from '$lib/schema/edit';
   import { refreshLibrary } from '$lib/schema/preview';
@@ -15,7 +15,7 @@
   import type { LibraryEntry } from '$lib/schema/types';
   import { toolbarTiles, type ToolbarTile } from '$lib/schema/toolbar';
   import { arrowWrites, styleKind, styleWrites, type ArrowStyle, type ShapeStyle } from '$lib/schema/shapeStyle';
-  import { clearSettings, publishSettings, settings, settingsAsk, storeSettings } from '$lib/schema/viewStyles';
+  import { clearSettings, pitchArgs, PREVIEW_PIXELS, publishSettings, settings, settingsAsk, storeSettings } from '$lib/schema/viewStyles';
   import { behaviorOf } from '$lib/schema/behavior';
   import { argsAt, genreOf } from '$lib/schema/items';
   import { engineField } from '$lib/schema/engineFields';
@@ -32,7 +32,7 @@
   import SchemaPreview from './SchemaPreview.svelte';
   import EditorFrame from './EditorFrame.svelte';
   import SplitPane from './SplitPane.svelte';
-  import { pageWide, schemaFill, setPageWide, sideLock, uiDark } from '$lib/schema/chrome';
+  import { attachViewChrome, detachViewChrome, pageWide, setPageWide, setViewFill, sideLock, uiDark } from '$lib/schema/chrome';
   import { printNow } from '$lib/print/print';
 
   let {
@@ -45,6 +45,7 @@
     elementId = '',
     bare = false,
     pane = 'both' as 'raw' | 'schema' | 'both',
+    chrome = '',
     caption = '',
     unsaved = false,
     status = '',
@@ -65,6 +66,8 @@
     bare?: boolean;
     /** `raw` le YAML, `schema` le dessin, `both` les deux. */
     pane?: 'raw' | 'schema' | 'both';
+    /** Identité de la vue : son élargissement et son agrandissement lui restent. */
+    chrome?: string;
     /** Nom du fichier, affiché dans la barre du schéma. */
     caption?: string;
     /** Vrai tant que le fichier diffère de la copie enregistrée. */
@@ -233,39 +236,54 @@
   });
   const fileChoices = $derived(parsedDoc ? documentChoices(parsedDoc, shownLibrary, elementId) : []);
   const fileSelected = $derived(callDefaults(parsedDoc));
+  const pageChoices = $derived.by(() => {
+    const rows = [...fileChoices];
+    const add = (id: string, key: string) => {
+      if (key === 'team' || rows.some(item => item.element === id && item.key === key)) return;
+      const entry = shownLibrary.find(item => item.id === id);
+      const choice = entry ? paramChoices(entry, shownLibrary).find(item => item.key === key) : undefined;
+      if (!choice) return;
+      rows.push({ element: id, key: choice.key, names: choice.names });
+    };
+    add('player', 'shape');
+    add('object.ball', 'shape');
+    return rows;
+  });
 
   const defaultChoices = $derived(shownLibrary.flatMap(entry => {
     const own = (entry.doc.parameters || []).some(item => item && typeof item === 'object' && !Array.isArray(item) && Object.keys(item).length > 0);
     if (!own) return [];
-    return paramChoices(entry, shownLibrary).map(choice => ({ element: entry.id, key: choice.key, names: choice.names }));
+    return paramChoices(entry, shownLibrary).filter(choice => choice.key !== 'team').map(choice => ({ element: entry.id, key: choice.key, names: choice.names }));
   }));
   $effect(() => {
     if (bare) return;
     publishSettings(defaultChoices, shownLibrary);
   });
 
-  let fillReady = false;
+  let chromeReady = false;
   $effect(() => {
-    if (bare) return;
+    if (bare || !chrome) return;
+    const view = chrome;
+    const saved = attachViewChrome(view);
+    chromeReady = false;
+    filled = saved.fill;
+    chromeReady = true;
+    return () => {
+      chromeReady = false;
+      detachViewChrome(view);
+    };
+  });
+
+  $effect(() => {
+    if (bare || !chromeReady) return;
     const next = filled;
-    if (!fillReady) {
-      fillReady = true;
-      if (browser && sessionStorage.getItem('fctactics.schema.fill') === '1') {
-        filled = true;
-        return;
-      }
-    }
     if (next && get(pageWide)) setPageWide(false);
-    schemaFill.set(next);
-    if (browser) sessionStorage.setItem('fctactics.schema.fill', next ? '1' : '0');
+    setViewFill(next);
   });
 
   onDestroy(() => {
     window.clearTimeout(undoTimer);
-    if (!bare) {
-      clearSettings();
-      schemaFill.set(false);
-    }
+    if (!bare) clearSettings();
   });
 
   function choicesOf(element: string) {
@@ -444,6 +462,10 @@
       : undefined;
     const selfName = entry?.id.split('.').pop() || '';
     const choiceNames = new Map((entry ? paramChoices(entry, shownLibrary) : []).map(item => [item.key, item.names]));
+    const tone = $uiDark ? 'dark' : 'light';
+    const names = libraryFor('', shownLibrary);
+    const thumb = { ppm: 0, pixels: PREVIEW_PIXELS, rules: $settings.visibility.thumb };
+    const chosen = $settings.pitches.find(style => style.name === $settings.pitch) || $settings.pitches[0];
     return buildInspector({
       page,
       knot: knotOnly,
@@ -460,14 +482,14 @@
       doc: parsedDoc,
       author: page && entry ? declaredParams(entry, shownLibrary).map(item => ({ key: item.key, value: item.value, names: choiceNames.get(item.key) || [] })) : [],
       defaults: page
-        ? fileChoices
-          .filter(item => !element || (item.element !== selfName && item.element !== entry?.id))
+        ? pageChoices
+          .filter(item => item.key !== 'team' && (!element || (item.element !== selfName && item.element !== entry?.id)))
           .map(item => {
             const found = shownLibrary.find(row => row.id === item.element);
             const declared = found ? (declaredParams(found, shownLibrary).find(row => row.key === item.key)?.value || '') : '';
             const map = libraryFor('', shownLibrary);
             const mode = $uiDark ? 'dark' : 'light';
-            const view = { ppm: 0, pixels: 36, rules: $settings.visibility.thumb };
+            const view = { ppm: 0, pixels: PREVIEW_PIXELS, rules: $settings.visibility.thumb };
             const inherited = $settings.params[item.element]?.[item.key] || '';
             return {
               element: item.element,
@@ -487,11 +509,24 @@
       appSpeed: $settings.speed,
       appVisibility: $settings.visibility,
       appParams: $settings.params,
+      pitch: page ? {
+        styles: $settings.pitches,
+        current: fileSelected.look?.pitch || '',
+        edit: false,
+        fallback: $settings.pitch,
+        options: $settings.pitches.map(style => ({
+          value: style.name,
+          label: style.name,
+          preview: callPreview('pitch.rect', pitchArgs(style), names, tone, thumb)
+        })),
+        blank: chosen ? callPreview('pitch.rect', pitchArgs(chosen), names, tone, thumb) : ''
+      } : undefined,
       params,
       name: picked ? readArg(source, picked, 'name') || '' : '',
       args: parsedDoc && picked ? argsAt(parsedDoc, picked) : null,
       style: knotOnly ? null : objectTools?.style || null,
       styles: $settings.styles || [],
+      properties: $settings.properties,
       arrow: knotOnly || page ? null : objectTools?.arrowStyle || null,
       canAdd: Boolean(objectTools?.shape?.canAdd || objectTools?.arrow?.canAdd),
       canRemove: Boolean(objectTools?.shape?.canRemove || objectTools?.arrow?.canRemove),
@@ -974,7 +1009,11 @@
   function enginePayload(path: string, value: string): unknown {
     const field = engineField(path);
     if (!field || value === '') return null;
-    if (field.kind === 'bool') return value === 'true';
+    if (path === 'view.pivot') {
+      const turn = pivotTurn(Number(value));
+      return turn === 90 || turn === 180 || turn === 270 ? turn : null;
+    }
+    if (field.kind === 'bool') return path === 'action.past' && value !== 'true' ? null : value === 'true';
     if (field.kind === 'number') {
       const number = Number(value);
       return Number.isFinite(number) ? number : null;
@@ -1048,6 +1087,10 @@
       commitYaml(writeParam(current, id.slice(7), value), field);
       return;
     }
+    if (id === 'look:pitch') {
+      commitYaml(writeDefaults(current, 'look', 'pitch', value), field);
+      return;
+    }
     if (id.startsWith('default:')) {
       const rest = id.slice(8);
       const cut = rest.lastIndexOf(':');
@@ -1098,7 +1141,7 @@
       const parts = id.split(':');
       const surface = parts[1];
       const key = parts[2];
-      if ((surface !== 'schema' && surface !== 'thumb' && surface !== 'print') || (key !== 'line' && key !== 'text' && key !== 'token')) return;
+      if ((surface !== 'schema' && surface !== 'thumb' && surface !== 'print') || (key !== 'line' && key !== 'text' && key !== 'token' && key !== 'label')) return;
       const floor = { ...(parsedDoc?.visibility?.[surface] || {}) };
       if (!value) delete floor[key];
       else {

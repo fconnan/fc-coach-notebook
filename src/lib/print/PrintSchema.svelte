@@ -2,7 +2,8 @@
   import { liveElementPreview, liveExercisePreview, loadExercisePreview, type ExercisePreview } from '$lib/schema/preview';
   import type { PlacedTitle } from '$lib/schema/title';
   import { readSchema } from '$lib/schema/layout';
-  import { seenFloor, settings } from '$lib/schema/viewStyles';
+  import type { SchemaDoc } from '$lib/schema/types';
+  import { seenFloor, settings, styledSession } from '$lib/schema/viewStyles';
   import { markPrintReady, printLandscape } from './print';
 
   let {
@@ -53,6 +54,11 @@
 
   $effect(() => {
     const rules = printRules;
+    let page: SchemaDoc | null = null;
+    if (source) {
+      try { page = readSchema(source); } catch { page = null; }
+    }
+    const session = styledSession($settings, page);
     const key = `${element}:${elementId}:${at}:${id}:${source}:${widthMm}:${orient}:${rules.line}:${rules.text}:${rules.token}`;
     let stop = false;
     void (async () => {
@@ -69,7 +75,7 @@
         if (orient) printLandscape.set(land);
         const mm = orient ? (land ? 273 : 186) : widthMm;
         const ppm = frame.w > 0 ? (mm / 25.4) * 96 / frame.w : 0;
-        const drawn = preview.picture(0, false, undefined, {}, undefined, { ppm, rules });
+        const drawn = preview.picture(0, false, undefined, session, undefined, { ppm, rules });
         if (stop) return;
         svg = drawn.svg;
         titles = drawn.titles;

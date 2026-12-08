@@ -145,6 +145,7 @@
       {elementId}
       element
       pane={view}
+      chrome={`yaml:${file}`}
       onpane={showPane}
       caption={file.split('/').pop() || ''}
       unsaved={dirty}

@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { Button } from 'flowbite-svelte';
+  import { onMount, tick } from 'svelte';
+  import { browser } from '$app/environment';
   import { registerEditorGate } from '$lib/workspace/editorLeave';
+  import { attachViewChrome, detachViewChrome, pageWide, setPageWide, setViewFill, sideLock } from '$lib/schema/chrome';
   import { applyParams, hexForInput, isColorValue, paramsOf } from '$lib/schema/params';
   import { readSvg } from '$lib/schema/svg';
   import { layoutAxis, parseStretch, stretchSvg, viewBoxOf as stretchBox } from '$lib/schema/stretch';
@@ -17,19 +18,38 @@
   import { elementRel } from '$lib/workspace/catalog';
   import LoadingIcon from './LoadingIcon.svelte';
   import RawWait from './RawWait.svelte';
-  import SplitPane from './SplitPane.svelte';
   import { libraryDraft, openNavItem, rememberLibraryFile } from '$lib/workspace/state';
   import { fileFrame } from '$lib/editor/board';
   import DrawTools from './DrawTools.svelte';
   import DrawingBoard from './DrawingBoard.svelte';
   import DrawingStage from './DrawingStage.svelte';
+  import EditorFrame from './EditorFrame.svelte';
 
   let { file }: { file: string } = $props();
+
+  const VIEW_KEY = 'fctactics.svg.view';
+  type SvgView = 'raw' | 'draw' | 'both';
+
+  function storedView(): SvgView {
+    if (!browser) return 'both';
+    try {
+      const value = sessionStorage.getItem(VIEW_KEY);
+      return value === 'raw' || value === 'draw' ? value : 'both';
+    } catch {
+      return 'both';
+    }
+  }
+
+  let view = $state<SvgView>(storedView());
+
+  function showPane(next: SvgView) {
+    view = next;
+    try { sessionStorage.setItem(VIEW_KEY, next); } catch { /* quota */ }
+  }
 
   let fileMeta = $state<{ realW?: number; realH?: number; min?: number; stretchX?: string; stretchY?: string; fixed?: boolean }>({});
   let source = $state('');
   let disk = $state('');
-  let opened = $state('');
   let error = $state('');
   let status = $state('');
   let loaded = $state(false);
@@ -86,6 +106,7 @@
     focus(): void;
     pushUndoStop(): void;
     trigger(source: string, handlerId: string, payload: null): void;
+    layout(): void;
     executeEdits(source: string, edits: { range: XmlRange; text: string }[]): void;
     onDidChangeCursorPosition(listener: () => void): { dispose(): void };
     getModel(): XmlModel | null;
@@ -260,7 +281,7 @@
     await loadMeta();
     const draft = get(libraryDraft);
     if (draft && draft.path === file) {
-      source = opened = draft.source;
+      source = draft.source;
       disk = '';
       selected = -1;
       growX = 1;
@@ -277,7 +298,7 @@
       error = body.error || 'Lecture impossible';
       return;
     }
-    source = disk = opened = body.source || '';
+    source = disk = body.source || '';
     selected = -1;
     growX = 1;
     growY = 1;
@@ -294,18 +315,6 @@
     epoch += 1;
     source = disk;
     editor?.setValue(disk);
-  }
-
-  function revert() {
-    epoch += 1;
-    source = opened;
-    editor?.setValue(opened);
-    paramValues = {};
-    growX = 1;
-    growY = 1;
-    selected = -1;
-    shapeMenu = null;
-    status = '';
   }
 
   async function persist(): Promise<boolean> {
@@ -1050,31 +1059,245 @@
       selected = -1;
     }
   }
+
+  const STAGE_MIN = 385;
+  const SIDE_MIN = 160;
+
+  function readPanels(): { left: boolean; right: boolean; leftWidth: number; rightWidth: number } {
+    const fallback = { left: false, right: false, leftWidth: 240, rightWidth: 256 };
+    try {
+      const raw = JSON.parse(sessionStorage.getItem('fctactics.svg.panels') || '');
+      const width = (value: unknown, base: number) => {
+        const next = Number(value);
+        return Number.isFinite(next) && next >= 160 ? next : base;
+      };
+      return {
+        left: raw?.left === true,
+        right: raw?.right === true,
+        leftWidth: width(raw?.leftWidth, fallback.leftWidth),
+        rightWidth: width(raw?.rightWidth, fallback.rightWidth)
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  const storedPanels = browser ? readPanels() : { left: false, right: false, leftWidth: 240, rightWidth: 256 };
+  let leftFold = $state(storedPanels.left);
+  let rightFold = $state(storedPanels.right);
+  let leftPref = $state(storedPanels.leftWidth);
+  let rightPref = $state(storedPanels.rightWidth);
+  let leftWidth = $state(storedPanels.leftWidth);
+  let rightWidth = $state(storedPanels.rightWidth);
+  let deskEl = $state<HTMLElement | null>(null);
+  let filled = $state(false);
+
+  function fitSides(priority?: 'left' | 'right') {
+    const desk = deskEl;
+    const width = desk?.clientWidth ?? 0;
+    if (width < 40) return;
+    const lock = get(sideLock);
+    let wantL = leftFold ? 0 : leftPref;
+    let wantR = rightFold ? 0 : rightPref;
+    if (lock?.left) wantL = Math.min(wantL, lock.left);
+    if (lock?.right) wantR = Math.min(wantR, lock.right);
+    const budget = width - STAGE_MIN;
+    if (budget >= wantL + wantR) {
+      leftWidth = wantL;
+      rightWidth = wantR;
+      return;
+    }
+    if (budget <= 0 || wantL + wantR === 0) {
+      leftWidth = 0;
+      rightWidth = 0;
+      return;
+    }
+    if (priority === 'left' && wantL) {
+      const keep = wantR ? Math.min(wantR, SIDE_MIN) : 0;
+      leftWidth = Math.min(wantL, Math.max(0, budget - keep));
+      rightWidth = wantR ? budget - leftWidth : 0;
+      return;
+    }
+    if (priority === 'right' && wantR) {
+      const keep = wantL ? Math.min(wantL, SIDE_MIN) : 0;
+      rightWidth = Math.min(wantR, Math.max(0, budget - keep));
+      leftWidth = wantL ? budget - rightWidth : 0;
+      return;
+    }
+    const open = (wantL > 0 ? 1 : 0) + (wantR > 0 ? 1 : 0);
+    const floor = Math.min(SIDE_MIN, Math.floor(budget / open));
+    const rest = budget - floor * open;
+    const extraL = Math.max(0, wantL - floor);
+    const extraR = Math.max(0, wantR - floor);
+    const extra = extraL + extraR;
+    const addL = !wantL || !extra ? 0 : Math.round(rest * extraL / extra);
+    leftWidth = wantL ? floor + addL : 0;
+    rightWidth = wantR ? budget - leftWidth : 0;
+  }
+
+  $effect(() => {
+    const desk = deskEl;
+    leftFold;
+    rightFold;
+    if (!desk) return;
+    fitSides();
+    const observer = new ResizeObserver(() => fitSides());
+    observer.observe(desk);
+    return () => observer.disconnect();
+  });
+
+  $effect(() => {
+    if (view === 'draw') return;
+    editor?.layout();
+  });
+
+  function savePanels() {
+    if (!browser) return;
+    sessionStorage.setItem('fctactics.svg.panels', JSON.stringify({
+      left: leftFold,
+      right: rightFold,
+      leftWidth: leftPref,
+      rightWidth: rightPref
+    }));
+  }
+
+  function togglePanel(side: 'left' | 'right') {
+    sideLock.set(null);
+    if (side === 'left') leftFold = !leftFold;
+    else rightFold = !rightFold;
+    savePanels();
+  }
+
+  function startGrip(event: PointerEvent, side: 'left' | 'right') {
+    if (event.button !== 0) return;
+    const handle = event.currentTarget;
+    if (!(handle instanceof HTMLElement)) return;
+    const desk = handle.closest('.desk');
+    if (!(desk instanceof HTMLElement)) return;
+    event.preventDefault();
+    sideLock.set(null);
+    const startX = event.clientX;
+    const folded = side === 'left' ? leftFold : rightFold;
+    const startWidth = side === 'left' ? leftPref : rightPref;
+    let moved = false;
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (Math.abs(dx) < 3) return;
+      moved = true;
+      const delta = side === 'left' ? dx : -dx;
+      const otherOpen = side === 'left' ? !rightFold : !leftFold;
+      const room = desk.clientWidth - STAGE_MIN - (otherOpen ? SIDE_MIN : 0);
+      const next = Math.min(Math.max(SIDE_MIN, (folded ? 0 : startWidth) + delta), Math.max(SIDE_MIN, room));
+      if (side === 'left') {
+        leftPref = next;
+        leftFold = false;
+      } else {
+        rightPref = next;
+        rightFold = false;
+      }
+      fitSides(side);
+    };
+    const onUp = () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      if (!moved) {
+        if (side === 'left') leftFold = !leftFold;
+        else rightFold = !rightFold;
+      }
+      savePanels();
+    };
+    try { handle.setPointerCapture(event.pointerId); } catch { /* le pointeur n’est plus actif */ }
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+  }
+
+  let chromeReady = false;
+  $effect(() => {
+    const view = `svg:${file}`;
+    const saved = attachViewChrome(view);
+    chromeReady = false;
+    filled = saved.fill;
+    chromeReady = true;
+    return () => {
+      chromeReady = false;
+      detachViewChrome(view);
+    };
+  });
+
+  $effect(() => {
+    if (!chromeReady) return;
+    const next = filled;
+    if (next && get(pageWide)) setPageWide(false);
+    setViewFill(next);
+  });
+
+  async function toggleFill() {
+    const next = !filled;
+    if (next) setPageWide(false);
+    filled = next;
+    await tick();
+    requestAnimationFrame(() => requestAnimationFrame(() => fitZoom?.()));
+  }
+
 </script>
 
-<div class="flex h-full min-h-0 flex-col gap-3">
-  <div class="flex shrink-0 items-center gap-3">
-    <p class="text-sm text-body">{status}</p>
-    <div class="ms-auto flex items-center gap-2">
-      <Button size="sm" color="alternative" disabled={!loaded || saving || canon(source) === canon(opened)} onclick={revert}>Annuler</Button>
-      <Button size="sm" color="brand" disabled={!dirty || saving} onclick={() => { void save(); }}>Sauver</Button>
-      <Button size="sm" color="alternative" onclick={close}>Fermer</Button>
-    </div>
-  </div>
-  {#if error}<p class="text-sm text-red-700">{error}</p>{/if}
-  <SplitPane view="svg" class="min-h-0 flex-1">
+<div class="flex h-full min-h-0 flex-col">
+  {#if error}<p class="fault">{error}</p>{/if}
+  <EditorFrame
+    class="min-h-0 flex-1"
+    caption={file.split('/').pop() || ''}
+    unsaved={dirty}
+    status={status !== 'Enregistré' ? status : ''}
+    alarm={status.startsWith('Échec')}
+    sourceLabel="XML"
+    schemaLabel="Dessin"
+    yaml={view !== 'draw'}
+    schema={view !== 'raw'}
+    onyaml={() => showPane(view === 'both' ? 'draw' : 'both')}
+    onschema={() => showPane(view === 'both' ? 'raw' : 'both')}
+    onsave={() => { void save(); }}
+    onclose={close}
+    canSave={dirty}
+    {saving}
+    {filled}
+    onfill={toggleFill}
+    split="svg"
+  >
+    {#snippet palette()}
+      <button type="button" class="pane" aria-pressed={!leftFold} aria-label={leftFold ? 'Afficher la palette' : 'Masquer la palette'} title={leftFold ? 'Afficher la palette' : 'Masquer la palette'} onclick={() => togglePanel('left')}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M9 4.5v15" stroke="currentColor" stroke-width="1.6"/>
+          {#if !leftFold}<rect x="4.3" y="5.3" width="4" height="13.4" fill="currentColor" opacity="0.28"/>{/if}
+        </svg>
+      </button>
+    {/snippet}
+    {#snippet properties()}
+      <button type="button" class="pane" aria-pressed={!rightFold} aria-label={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} title={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} onclick={() => togglePanel('right')}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M15 4.5v15" stroke="currentColor" stroke-width="1.6"/>
+          {#if !rightFold}<rect x="15.7" y="5.3" width="4" height="13.4" fill="currentColor" opacity="0.28"/>{/if}
+        </svg>
+      </button>
+    {/snippet}
     {#snippet left()}
-    <div class="panel">
+    <div class="panel editor embedded">
       <RawWait ready={editorReady} {error}>
         <div class="monaco" bind:this={host}></div>
       </RawWait>
     </div>
     {/snippet}
     {#snippet right()}
-    <div class="draw-desk">
-    <SchemaPalette drawOnly ondraw={insert} />
-    <div class="draw-board">
-    <DrawingStage>
+    <div class="desk" bind:this={deskEl}>
+    <div class="columns">
+    {#if !leftFold && leftWidth > 0}
+      <div class="slot" style:width="{leftWidth}px">
+        <SchemaPalette drawOnly ondraw={insert} />
+        <button type="button" class="grip" aria-label="Replier la palette" onpointerdown={(event) => startGrip(event, 'left')}></button>
+      </div>
+    {/if}
+    <DrawingStage class="schema-stage">
       {#snippet tools()}
         <DrawTools
           part="page"
@@ -1143,11 +1366,16 @@
         >{@html preview}</DrawingBoard>
       {/if}
     </DrawingStage>
+    {#if !rightFold && rightWidth > 0}
+    <div class="slot" style:width="{rightWidth}px">
+      <button type="button" class="grip edge-left" aria-label="Replier les propriétés" onpointerdown={(event) => startGrip(event, 'right')}></button>
+      <SchemaInspector title={svgTabs.title} tabs={svgTabs.tabs} onfield={onSvg} onaction={onSvgAction} />
     </div>
-    <SchemaInspector title={svgTabs.title} tabs={svgTabs.tabs} onfield={onSvg} onaction={onSvgAction} />
+    {/if}
+    </div>
     </div>
     {/snippet}
-  </SplitPane>
+  </EditorFrame>
 </div>
 
 {#if shapeMenu}
@@ -1193,27 +1421,76 @@
 />
 
 <style>
-  .draw-desk {
+  .desk {
     display: flex;
+    flex-direction: column;
     min-width: 0;
     min-height: 0;
     height: 100%;
+    overflow: hidden;
+    background: var(--color-neutral-primary);
   }
-  .draw-board {
+  .columns {
+    display: flex;
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
   }
-  .draw-desk :global(.palette) {
-    flex: 0 0 11.5rem;
-    width: 11.5rem;
-    border-right: 1px solid var(--color-default-medium);
+  .slot {
+    position: relative;
+    display: flex;
+    flex: 0 0 auto;
+    min-width: 0;
+    min-height: 0;
   }
-  .draw-desk :global(.inspector) {
-    flex: 0 0 16rem;
-    width: 16rem;
-    border-left: 1px solid var(--color-default-medium);
+  .grip {
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    bottom: 0;
+    right: -3px;
+    width: 6px;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    cursor: col-resize;
   }
+  .grip.edge-left { right: auto; left: -3px; }
+  .grip::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 2px;
+    width: 1px;
+    background: var(--color-default-medium);
+  }
+  .grip:hover,
+  .grip:focus-visible { background: color-mix(in srgb, var(--color-heading) 18%, transparent); }
+  .desk :global(.schema-stage) {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .pane {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.85rem;
+    height: 1.85rem;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    padding: 0;
+    color: var(--color-heading);
+    cursor: pointer;
+  }
+  .pane[aria-pressed="true"] {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--color-brand);
+  }
+  .pane svg { width: 18px; height: 18px; flex: 0 0 auto; }
   .panel {
     display: flex;
     min-height: 0;
@@ -1223,7 +1500,20 @@
     border-radius: var(--radius-base);
     background: var(--color-neutral-primary);
   }
+  .panel.embedded {
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  .panel.embedded.editor { padding: 0 0.65rem 0 0; }
+  .panel.embedded .monaco { border: 0; }
   .monaco { flex: 1 1 auto; min-width: 0; min-height: 0; }
+  .fault {
+    margin: 0.35rem 0 0;
+    font-size: 0.875rem;
+    color: var(--color-red-700, #b91c1c);
+  }
   .params {
     display: flex;
     flex-shrink: 0;

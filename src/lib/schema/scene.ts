@@ -40,7 +40,7 @@ import { SCHEMA_VERSION } from './types';
 import { frameOfSize, hasStretch, stretchSvg, viewBoxOf as parsedBox } from './stretch';
 import { wrapUpright } from './upright';
 
-/** `object.ball.svg` ou `pitch.half-attack.yaml` donne `object.ball`. Un fichier sans point, comme `player.svg` ou `arrow.svg`, est la base d’une famille. Un troisième point, comme `pitch.rect.cross.svg`, reste une variante. */
+/** `object.ball.svg` ou `pitch.half-attack.yaml` donne `object.ball`. Un fichier sans point, comme `player.svg` ou `arrow.svg`, est la base d’une famille. Un troisième point reste une variante, pas un élément. */
 export function dottedId(filename: string): string {
   const base = filename.replace(/\.(svg|ya?ml)$/i, '');
   const parts = base.split('.');
@@ -212,6 +212,8 @@ interface PlaceBag {
   fieldOwner?: boolean;
   /** Fond des objets en cours : le terrain, sinon le schéma, sinon l’interface. */
   mode: PaintMode;
+  /** Le mode demandé pour la scène. Un terrain ne le remplace pas. */
+  holdMode?: boolean;
   /** Vignette : un objet extensible reste court. */
   thumb?: boolean;
   /** Les aplats d’herbe laissent voir les bandes. */
@@ -238,11 +240,14 @@ interface TitleNote {
 
 interface BallFace {
   svg: string;
+  viewBox?: string;
   radius: number;
   radiusY?: number;
   real: number;
   fit?: 'ratio' | 'free';
   min?: number;
+  /** Le dessin garde sa proportion avec les joueurs, sans plancher propre. */
+  proportion?: boolean;
   z?: number;
   guard?: boolean;
 }
@@ -822,6 +827,19 @@ function resolvePercents(markup: string, w: number, h: number): string {
   });
 }
 
+/** Mètres par unité locale du `matrix` qui pose une forme. Sans matrice, l'unité est déjà le mètre. */
+function drawingScale(markup: string): number {
+  const match = markup.match(/\btransform="matrix\(\s*([-\d.eE+]+)[\s,]+([-\d.eE+]+)[\s,]+([-\d.eE+]+)[\s,]+([-\d.eE+]+)/);
+  if (!match) return 1;
+  const a = Number(match[1]);
+  const b = Number(match[2]);
+  const c = Number(match[3]);
+  const d = Number(match[4]);
+  if (![a, b, c, d].every(Number.isFinite)) return 1;
+  const scale = Math.max(Math.hypot(a, b), Math.hypot(c, d));
+  return scale > 0 ? scale : 1;
+}
+
 function fine(value: number): string {
   const n = Math.round(value * 10000) / 10000;
   return String(Object.is(n, -0) ? 0 : n);
@@ -1098,6 +1116,7 @@ function placeBall(elementId: string, args: CallArgs, box: Box, local: Unit, xfo
   const extent = realExtent(asset?.size, parsedBox(asset?.viewBox || ''));
   const declared = Boolean(asset?.size?.realW || asset?.size?.realH);
   const diameter = declared ? extent.w : ballRadius * 2;
+  const proportion = asset?.size?.min === 0;
   const width = meterOf(args.w, fractional(local), box[2]);
   const height = meterOf(args.h, fractional(local), box[3]);
   const rx = Math.max(0.025, width !== undefined ? width / 2 : diameter / 2);
@@ -1108,11 +1127,13 @@ function placeBall(elementId: string, args: CallArgs, box: Box, local: Unit, xfo
     x: placed[0],
     y: placed[1],
     svg: asset?.markup || '',
+    viewBox: asset?.viewBox,
     radius: rx,
     radiusY: ry,
     fit: placedFit(args, def?.doc, asset, readSetting('fit', args, bag, id, 'ball')),
     real: Math.max(rx, ry) * 2,
-    min: resolveMin(bag.host?.sizes, id, asset?.size?.min, readSetting('min-size', args, bag, id, 'ball')),
+    min: proportion ? undefined : resolveMin(bag.host?.sizes, id, asset?.size?.min, readSetting('min-size', args, bag, id, 'ball')),
+    proportion,
     fixed: asset?.fixed,
     z: zOf(args, def?.doc, bag, id, id),
     guard: shownGuard(args, id, bag),
@@ -1125,11 +1146,13 @@ function facedBall(face: BallFace, x: number, y: number, extra?: Partial<PlacedB
     x,
     y,
     svg: extra?.svg || face.svg,
+    viewBox: extra?.viewBox || face.viewBox,
     radius: extra?.radius ?? face.radius,
     radiusY: extra?.radiusY ?? face.radiusY,
     fit: extra?.fit ?? face.fit,
     real: extra?.real ?? face.real,
     min: extra?.min ?? face.min,
+    proportion: extra?.proportion ?? face.proportion,
     fixed: extra?.fixed,
     z: extra?.z ?? face.z,
     guard: extra?.guard ?? face.guard,
@@ -1333,6 +1356,10 @@ function paintFor(entry: LibraryEntry | undefined, asset: SvgAsset | undefined, 
   const values: Record<string, string | undefined> = {};
   for (const param of declaredParams(entry, library)) values[param.key] = param.value;
   for (const [key, value] of Object.entries(asset?.params || {})) values[key] = String(value);
+  for (const [key, value] of Object.entries(params)) {
+    if (key.startsWith('$') || !value) continue;
+    values[key] = value;
+  }
   for (const [key, value] of Object.entries(paramValues(entry, { ...params, '$render.theme': mode }, library))) {
     if (key === 'name') continue;
     values[key] = value;
@@ -1518,14 +1545,17 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
     heightM = capped.h;
   }
   let svg = markup;
+  let viewBox = asset?.viewBox;
   if (asset && sourceBox && widthM && heightM && (rules || givenW !== undefined || givenH !== undefined)) {
     const drawn = stretchSvg({ ...asset, markup }, widthM / extent.ux, heightM / extent.uy);
     svg = rules
       ? `<g data-mold="1" display="none">${markup}</g><g data-ink="1">${drawn.markup}</g>`
       : drawn.markup;
+    viewBox = drawn.viewBox;
   }
   bag.marks.push({
     svg,
+    viewBox,
     x: spot[0],
     y: spot[1],
     element: def?.id || id,
@@ -1909,12 +1939,13 @@ function placeLists(
     const own = editable && basePath !== undefined;
     if (isSvgTag(call.type) && (genre === 'object' || !bag.library.has(id))) {
       const placed = shapeWithEnds(call.type, item[call.type], box, fractional(unit), xform, bag);
-      const drawn = drawSvg(call.type, placed.raw, (x, y) => mapLocal([x, y], box, fractional(unit), xform), own && ownRef ? ownRef : '');
+        const drawn = drawSvg(call.type, placed.raw, (x, y) => mapLocal([x, y], box, fractional(unit), xform), own && ownRef ? ownRef : '');
       if (drawn) {
         const z = depthOf(args['z-index']);
         const guard = shownGuard(args, call.type, bag);
         const link = typeof args.id === 'string' && args.id ? ` data-link="${escAttr(args.id)}"` : '';
-        const markup = raiseText(raiseStrokes(`<g${rankAttrs(z, guard)}${link}>${markEnds(drawn.markup, placed.from, placed.to)}</g>`, 1, bag.view), 1, bag.view);
+        const unit = drawingScale(drawn.markup);
+        const markup = raiseText(raiseStrokes(`<g${rankAttrs(z, guard)}${link}>${markEnds(drawn.markup, placed.from, placed.to)}</g>`, unit, bag.view), unit, bag.view);
         bag.ink.push(markup);
         bag.inkBounds.push(drawn.box);
         pushLayer(bag, { z, ref: own && ownRef ? ownRef : '', space: 'world', markup });
@@ -1979,6 +2010,18 @@ function grassFill(doc: SchemaDoc | undefined, params: Record<string, string>, b
   return painted.match(/\bfill="(#[0-9a-fA-F]{3,8})"/)?.[1] || '';
 }
 
+/** Un style est posé dans la session, sous `pitch.styled`. */
+function styleOn(bag: PlaceBag): boolean {
+  return bag.session.pitch?.styled === '1';
+}
+
+/** Pourtour écrit sur le schéma. Celui d’un fichier de terrain laisse passer le style. */
+function hostAround(bag: PlaceBag): string {
+  const host = bag.host;
+  if (!host || host.insert === 'field') return '';
+  return typeof host.around === 'string' ? host.around.trim() : '';
+}
+
 /** `around` du terrain, y compris celui qu’un demi-terrain retourné ne fait que citer. */
 function fieldAround(doc: SchemaDoc | undefined, library: Map<string, LibraryEntry>, depth = 0): string {
   if (!doc || depth > 6) return '';
@@ -1990,6 +2033,12 @@ function fieldAround(doc: SchemaDoc | undefined, library: Map<string, LibraryEnt
 
 /** Fond du schéma : la couleur autour du terrain, sinon la bande principale, sinon l’herbe. */
 function fieldColor(doc: SchemaDoc | undefined, params: Record<string, string>, bag: PlaceBag): string {
+  const written = hostAround(bag);
+  if (written) return written;
+  if (styleOn(bag)) {
+    const painted = bag.session.pitch?.around || '';
+    if (painted) return painted;
+  }
   const around = fieldAround(doc, bag.library);
   if (around) return around;
   if (stripeCount(params) >= 2) return params.stripe || STRIPE;
@@ -2003,10 +2052,11 @@ function claimField(bag: PlaceBag, doc: SchemaDoc | undefined, border: Box, para
   bag.fieldOwner = true;
   if (!bag.ground) bag.ground = fieldColor(doc, params, bag);
   const mode = readMode(doc);
-  if (mode) bag.mode = mode;
+  if (mode && !bag.holdMode) bag.mode = mode;
   const count = stripeCount(params);
-  if (count >= 2) {
-    paintStripes(bag, border, count, params.stripe || STRIPE, params.shade || SHADE, ref, z, guard);
+  const solid = styleOn(bag) && count <= 1;
+  if (count >= 2 || solid) {
+    paintStripes(bag, border, count >= 2 ? count : 1, params.stripe || STRIPE, params.shade || SHADE, ref, z, guard);
     bag.striped = true;
   }
   return () => {
@@ -2019,7 +2069,7 @@ function placeDocument(doc: SchemaDoc, box: Box, xform: Xform, mode: 'full' | 'c
   if (depth > 8) return;
   const self = entryOf(bag.library, doc);
   const previous = bag.mode;
-  if (depth === 0) {
+  if (depth === 0 && !bag.holdMode) {
     const declared = readMode(doc);
     if (declared) bag.mode = declared;
   }
@@ -2055,28 +2105,31 @@ function flushArrows(bag: PlaceBag) {
   for (const arrow of waiting) placeArrow(arrow.id, arrow.args, arrow.box, arrow.unit, arrow.xform, bag, arrow.ref, arrow.own);
 }
 
-/** Apparence des ballons portés, lue sur l'élément object.ball. */
+/** Apparence des ballons portés, lue sur l'élément object.ball. Les défauts du schéma sont encore là : ils ont été retirés de la pile après la pose. */
 function primeBall(bag: PlaceBag) {
   const def = resolveElement(bag.library, 'object.ball');
-  const params = paramsOf(bag, def, 'ball', {});
+  const params = resolveParams({
+    entry: def,
+    library: bag.library,
+    callType: 'ball',
+    parents: bag.parents,
+    docs: bag.host ? [...bag.docs, callDefaults(bag.host)] : bag.docs,
+    session: bag.session
+  });
   const asset = faceOf(def, params);
   const svg = asset?.markup || '';
   if (svg) bag.ballFace.svg = svg;
+  if (asset?.viewBox) bag.ballFace.viewBox = asset.viewBox;
   const extent = realExtent(asset?.size, parsedBox(asset?.viewBox || ''));
   const declared = Boolean(asset?.size?.realW || asset?.size?.realH);
   const diameter = declared ? extent.w : ballRadius * 2;
+  const proportion = asset?.size?.min === 0;
   bag.ballFace.radius = diameter / 2;
   bag.ballFace.real = diameter;
+  bag.ballFace.proportion = proportion;
   const sizes = bag.host?.sizes;
-  bag.ballFace.min = resolveMin(sizes, def?.id || 'object.ball', asset?.size?.min, undefined);
+  bag.ballFace.min = proportion ? undefined : resolveMin(sizes, def?.id || 'object.ball', asset?.size?.min, undefined);
   bag.ballFace.z = def?.doc?.['z-index'];
-  const explicit = sizes?.ball !== undefined || sizes?.['object.ball'] !== undefined;
-  const span = Math.max(bag.frame[2], bag.frame[3]);
-  if (explicit || !((sizes?.scale ?? 1) > 0) || !(span > 0) || !bag.players.length) return;
-  let playerR = 0;
-  for (const token of bag.players) playerR = Math.max(playerR, shownRadius(token.radius ?? playerTokenRadius, token.real, token.min, span, bag.view, token.svg, token.ux ?? 1));
-  const share = playerR / span;
-  if (share > (bag.ballFace.min ?? 0)) bag.ballFace.min = share;
 }
 
 function emptyBag(library: Map<string, LibraryEntry>, frameLength: number, session: ParamSession = {}): PlaceBag {
@@ -2136,15 +2189,79 @@ function cornerMarks([left, bottom, width, length]: Box, boundary: string, libra
       break;
     }
   }
-  const svg = faceOf(entry, {})?.markup || '';
+  const face = faceOf(entry, {});
+  const svg = face?.markup || '';
   if (!svg) return [];
+  const viewBox = face?.viewBox;
   const right = left + width;
   const top = bottom + length;
   const spots: [number, number][] = [[left, bottom], [right, bottom], [left, top], [right, top]];
-  return spots.map(([x, y]) => ({ svg, x, y }));
+  return spots.map(([x, y]) => ({ svg, viewBox, x, y }));
 }
-function shownRadius(radius: number, real: number | undefined, min: number | undefined, span: number, view?: View, svg = '', unit = 1): number {
-  return radius * glyphFactor(real ?? radius * 2, min, span, view, smallestFont(svg) * unit);
+interface GlyphPlayer {
+  real?: number;
+  min?: number;
+  svg?: string;
+  ux?: number;
+  radius?: number;
+}
+
+/** Plus petit écart entre deux joueurs, en mètres. 0 s'il n'y a pas de paire. */
+function playerCrowd(players: { x: number; y: number }[]): number {
+  let best = 0;
+  for (let i = 0; i < players.length; i++) {
+    for (let j = i + 1; j < players.length; j++) {
+      const gap = Math.hypot(players[i].x - players[j].x, players[i].y - players[j].y);
+      if (gap < 0.001) continue;
+      if (!best || gap < best) best = gap;
+    }
+  }
+  return best;
+}
+
+/**
+ * Agrandissement d'un joueur.
+ * Le numéro suit `label`, ou `text` quand `label` est absent.
+ * Le rond affiché reste sous 90 % du plus petit écart, sans passer sous la part `$size.min`.
+ */
+function playerGlyph(player: GlyphPlayer, span: number, view: View | undefined, crowd: number): number {
+  const unit = player.ux ?? 1;
+  const real = player.real ?? 0;
+  const fontReal = smallestFont(player.svg || '') * unit;
+  let share = 1;
+  if (player.min !== undefined && player.min > 0 && real > 0 && span > 0) {
+    share = Math.max(share, (player.min * span) / real);
+  }
+  const ppm = view?.ppm ?? 0;
+  const token = view?.rules.token;
+  const label = view?.rules.label ?? view?.rules.text;
+  let factor = share;
+  if (ppm > 0 && real > 0 && token && token > 0) factor = Math.max(factor, token / (ppm * real));
+  if (ppm > 0 && fontReal > 0 && label && label > 0) factor = Math.max(factor, label / (ppm * fontReal));
+  const radius = player.radius ?? playerTokenRadius;
+  if (crowd > 0 && radius > 0) {
+    const cap = (0.9 * crowd) / (2 * radius);
+    if (cap > 0) factor = Math.max(share, Math.min(factor, cap));
+  }
+  return factor;
+}
+
+/** Facteur déjà appliqué aux joueurs. Un ballon proportionnel le reprend tel quel. */
+function playerFactor(players: GlyphPlayer[], span: number, view: View | undefined, crowd: number): number {
+  let factor = 1;
+  for (const token of players) factor = Math.max(factor, playerGlyph(token, span, view, crowd));
+  return factor;
+}
+
+/** Le minimum du ballon est celui de l'élément. Le plancher des jetons ne le réagrandit pas. */
+function ballView(view: View | undefined): View | undefined {
+  if (!view?.rules.token) return view;
+  return { ...view, rules: { ...view.rules, token: undefined } };
+}
+
+function ballScale(ball: { real?: number; min?: number; radius?: number; svg: string; proportion?: boolean }, players: GlyphPlayer[], span: number, view: View | undefined, crowd: number): number {
+  if (ball.proportion) return playerFactor(players, span, view, crowd);
+  return glyphFactor(ball.real ?? 0, ball.min, span, ballView(view), smallestFont(ball.svg) * ((ball.radius ?? ballRadius) / 100));
 }
 
 function viewSpan(markup: string): number {
@@ -2266,10 +2383,8 @@ function trackArrow(library: Map<string, LibraryEntry>, arrow: ArrowMark, span: 
 }
 
 /** Rayon du jeton tel qu’il est dessiné, en mètres de scène. */
-function tokenRadius(player: PlacedPlayer, span: number, view?: View): number {
-  const unit = player.ux ?? 1;
-  const factor = glyphFactor(player.real ?? 0, player.min, span, view, smallestFont(player.svg || '') * unit);
-  return (player.radius ?? playerTokenRadius) * factor;
+function tokenRadius(player: PlacedPlayer, span: number, view: View | undefined, crowd: number): number {
+  return (player.radius ?? playerTokenRadius) * playerGlyph(player, span, view, crowd);
 }
 
 /** Longueur de pointe qui dépasse la fin du trait. Le marqueur est celui du dessin de flèche. */
@@ -2308,11 +2423,11 @@ function lastSpot(arrow: ArrowMark): { x: number; y: number } {
  * La cible reste le centre du joueur. Le trait s'arrête au contour,
  * pour que la pointe et la poignée restent visibles.
  */
-function clearToken(arrow: ArrowMark, players: PlacedPlayer[], span: number, library: Map<string, LibraryEntry>, host: SchemaDoc, view?: View): ArrowMark {
+function clearToken(arrow: ArrowMark, players: PlacedPlayer[], span: number, library: Map<string, LibraryEntry>, host: SchemaDoc, view: View | undefined, crowd: number): ArrowMark {
   if (arrow.kind !== 'pass' && arrow.kind !== 'shoot') return arrow;
   const who = players.find(player => Math.hypot(player.x - arrow.x2, player.y - arrow.y2) < 0.08);
   if (!who) return arrow;
-  const gap = tokenRadius(who, span, view) + headPast(arrow, library, span, host, view);
+  const gap = tokenRadius(who, span, view, crowd) + headPast(arrow, library, span, host, view);
   const prev = lastSpot(arrow);
   const dx = arrow.x2 - prev.x;
   const dy = arrow.y2 - prev.y;
@@ -2324,12 +2439,16 @@ function clearToken(arrow: ArrowMark, players: PlacedPlayer[], span: number, lib
   return { ...arrow, x2: prev.x + dx * scale, y2: prev.y + dy * scale };
 }
 
-function actionMarks(actions: ResolvedAction[], paints: Map<string, ActionPaint>, players: PlacedPlayer[], time: number): ArrowMark[] {
+function actionMarks(actions: ResolvedAction[], paints: Map<string, ActionPaint>, players: PlacedPlayer[], time: number, showPast: boolean): ArrowMark[] {
   const seen = new Set<string>();
   return actions.flatMap(action => {
-    const lead = !seen.has(action.playerId);
+    const past = action.end <= time + 1e-6;
+    if (past && !showPast) {
+      seen.add(action.playerId);
+      return [];
+    }
+    const lead = !seen.has(action.playerId) && !past;
     seen.add(action.playerId);
-    if (action.end <= time + 1e-6) return [];
     const paint = paints.get(action.ref) || {};
     const who = players.find(player => player.id === action.playerId);
     const mark: ArrowMark = {
@@ -2372,11 +2491,11 @@ function actionMarks(actions: ResolvedAction[], paints: Map<string, ActionPaint>
 }
 
 /** Ballon porté : décalé du jeton vers la cible de l'action en cours. */
-function sampleBall(item: SampleBall, bag: PlaceBag, actions: ResolvedAction[], time: number, span: number): PlacedBall {
+function sampleBall(item: SampleBall, bag: PlaceBag, actions: ResolvedAction[], time: number, span: number, crowd: number): PlacedBall {
   const free = item.ref ? bag.freeBalls.find(ball => ball.ref === item.ref) : undefined;
   const radius = free?.radius ?? bag.ballFace.radius;
   const face: BallFace = free
-    ? { svg: free.svg, radius, radiusY: free.radiusY, real: free.real ?? radius * 2, fit: free.fit, min: free.min, z: free.z, guard: free.guard }
+    ? { svg: free.svg, viewBox: free.viewBox, radius, radiusY: free.radiusY, real: free.real ?? radius * 2, fit: free.fit, min: free.min, proportion: free.proportion, z: free.z, guard: free.guard }
     : bag.ballFace;
   let x = item.x;
   let y = item.y;
@@ -2392,8 +2511,9 @@ function sampleBall(item: SampleBall, bag: PlaceBag, actions: ResolvedAction[], 
     const next = actions.find(action => action.playerId === carrier && action.end > time)
       || [...actions].reverse().find(action => action.playerId === carrier);
     if (who) {
-      const gap = shownRadius(who.radius ?? playerTokenRadius, who.real, who.min, span, bag.view, who.svg, who.ux ?? 1)
-        + shownRadius(face.radius, face.real, face.min, span, bag.view, face.svg) * 0.4;
+      const playerR = (who.radius ?? playerTokenRadius) * playerGlyph(who, span, bag.view, crowd);
+      const ballR = face.radius * ballScale(face, bag.players, span, bag.view, crowd);
+      const gap = playerR + ballR * 0.4;
       const aim = next?.to || leaving?.to;
       if (aim) {
         const beside = ballBeside(who.x, who.y, aim.x, aim.y, gap);
@@ -2408,11 +2528,13 @@ function sampleBall(item: SampleBall, bag: PlaceBag, actions: ResolvedAction[], 
   return facedBall(bag.ballFace, x, y, {
     ...(free || {}),
     svg: face.svg,
+    viewBox: face.viewBox,
     radius: face.radius,
     radiusY: face.radiusY,
     real: face.real,
     fit: face.fit,
     min: face.min,
+    proportion: face.proportion,
     z: face.z,
     guard: face.guard,
     x,
@@ -2428,13 +2550,15 @@ export function buildScene(
   speed?: Partial<ActionSpeed>,
   mode: PaintMode = 'dark',
   thumb = false,
-  view?: View
+  view?: View,
+  holdMode = false
 ): Scene {
   const clock = typeof time === 'number' && Number.isFinite(time) ? Math.max(0, time) : 0;
   const params: ParamSession = session && typeof session === 'object' ? session : {};
   const frame = frameSize(doc, library);
   const bag = emptyBag(library, frame.length, params);
   bag.mode = mode;
+  bag.holdMode = holdMode;
   bag.thumb = thumb;
   bag.host = doc;
   bag.view = fitView(view, Math.max(frame.width, frame.length));
@@ -2460,11 +2584,11 @@ export function buildScene(
     marks: bag.marks,
     arrows: played.arrows,
     balls: played.balls,
-    steps: played.steps,
     duration: played.duration,
     ground: bag.ground,
     titles: finishTitles(bag, played.arrows, doc, frame.width, frame.length, origin.x, origin.y),
-    view: bag.view
+    view: bag.view,
+    crowd: played.crowd
   };
 }
 
@@ -2515,6 +2639,7 @@ function finishTitles(bag: PlaceBag, arrows: ArrowMark[], doc: SchemaDoc, width:
 
 function settlePlay(bag: PlaceBag, doc: SchemaDoc, library: Map<string, LibraryEntry>, time: number, span: number, speed: ActionSpeed) {
   primeBall(bag);
+  const crowd = playerCrowd(bag.players);
   const play = resolvePlay(
     bag.players.map(player => ({
       id: player.id,
@@ -2524,7 +2649,6 @@ function settlePlay(bag: PlaceBag, doc: SchemaDoc, library: Map<string, LibraryE
       actions: bag.scripts.get(player.id) || []
     })),
     bag.freeBalls.map(ball => ({ x: ball.x, y: ball.y, ref: ball.ref })),
-    (doc.steps || []).map(step => ({ name: step.name || 'Temps', at: num(step.at, 0) })),
     speed
   );
   const sample = play.sampleAt(time);
@@ -2538,13 +2662,13 @@ function settlePlay(bag: PlaceBag, doc: SchemaDoc, library: Map<string, LibraryE
     player.owns = play.holdsAfter(player.id, end);
   }
   const drawn = bag.arrows.map(arrow => trackArrow(library, arrow, span, doc, undefined, bag.mode, bag.view));
-  const rides = actionMarks(play.actions, bag.paints, bag.players, time)
-    .map(arrow => trackArrow(library, clearToken(arrow, bag.players, span, library, doc, bag.view), span, doc, undefined, bag.mode, bag.view));
+  const rides = actionMarks(play.actions, bag.paints, bag.players, time, doc.past === true)
+    .map(arrow => trackArrow(library, clearToken(arrow, bag.players, span, library, doc, bag.view, crowd), span, doc, undefined, bag.mode, bag.view));
   return {
     arrows: [...drawn, ...rides],
-    balls: sample.balls.map(item => sampleBall(item, bag, play.actions, time, span)),
-    steps: play.steps,
-    duration: play.duration
+    balls: sample.balls.map(item => sampleBall(item, bag, play.actions, time, span, crowd)),
+    duration: play.duration,
+    crowd
   };
 }
 
@@ -2753,7 +2877,6 @@ function piecesScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, session
     marks: bag.marks,
     arrows: played.arrows,
     balls: played.balls,
-    steps: played.steps,
     duration: played.duration,
     ground: bag.ground,
     titles: finishTitles(bag, played.arrows, doc, side, side),
@@ -2856,7 +2979,6 @@ function arrowDemo(doc: SchemaDoc, library: Map<string, LibraryEntry>, mode: Pai
       curve: spec?.curve
     }, 9, host, doc, mode, fitted)],
     balls: [],
-    steps: [],
     duration: 0,
     view: fitted
   };
@@ -2898,7 +3020,6 @@ export function elementPicture(doc: SchemaDoc, library: Map<string, LibraryEntry
       marks: [],
       arrows: [],
       balls: [],
-      steps: [],
       duration: 0
     }, picks, false)), titles: [] };
   }
@@ -3113,6 +3234,27 @@ function previewDoc(doc: SchemaDoc, args: Record<string, unknown>): SchemaDoc {
   return { ...doc, trace: { ...doc.trace, ...doc.trajectory, ...(curve ? { curve } : {}), ...(motif ? { motif } : {}), ...(head ? { head } : {}) } };
 }
 
+/** Arguments de vignette, lus comme la session : ils l’emportent sur la déclaration de l’élément. */
+function previewSession(callType: string, args: Record<string, unknown>): ParamSession {
+  const bag: Record<string, string> = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (key === 'x' || key === 'y') continue;
+    if (typeof value === 'string' || typeof value === 'number') bag[key] = String(value);
+  }
+  if (bag.around) bag.styled = '1';
+  if (!Object.keys(bag).length) return {};
+  const head = callType.split('.')[0] || callType;
+  const leaf = callType.split('.').pop() || callType;
+  const session: ParamSession = {};
+  const put = (key: string) => {
+    session[key] = { ...(session[key] || {}), ...bag };
+  };
+  put(callType);
+  put(leaf);
+  put(head);
+  return session;
+}
+
 /** Vignette d’un appel, cadrée sur le dessin. `mode` est celui de l’interface quand rien d’autre ne décide. */
 export function callPreview(callType: string, args: Record<string, unknown>, library: Map<string, LibraryEntry>, mode: PaintMode = 'dark', view?: View): string {
   try {
@@ -3120,7 +3262,7 @@ export function callPreview(callType: string, args: Record<string, unknown>, lib
     const doc = entry && previewDocument(entry, library)
       ? previewDoc(entry.doc, args)
       : { version: SCHEMA_VERSION, items: [{ [callType]: args } as ItemSpec] };
-    const drawn = elementScene(doc, library, 0, 0, false, {}, undefined, mode, true, thumbSceneView(view));
+    const drawn = elementScene(doc, library, 0, 0, false, previewSession(callType, args), undefined, mode, true, thumbSceneView(view));
     return drawn.includes('<svg') ? thumbSvg(drawn, view?.pixels || 0, view?.rules) : '';
   } catch {
     return '';
@@ -3456,9 +3598,10 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
   const height = scene.length + frame.top + frame.bottom;
   const span = Math.max(scene.width, scene.length);
   const u = Math.max(span, 1) / 100;
+  const crowd = scene.crowd ?? playerCrowd(scene.players);
   const playerNodes = scene.players.map(player => {
     const unit = player.ux ?? 1;
-    const factor = glyphFactor(player.real ?? 0, player.min, span, scene.view, smallestFont(player.svg) * unit);
+    const factor = playerGlyph(player, span, scene.view, crowd);
     const ux = unit * factor;
     const uy = (player.uy ?? 1) * factor;
     const shown = (player.radius ?? playerTokenRadius) * factor;
@@ -3514,7 +3657,7 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     markup: arrowKnots(arrow, u)
   })) : [];
   const ballNodes = scene.balls.map(ball => {
-    const factor = glyphFactor(ball.real ?? 0, ball.min, span, scene.view, smallestFont(ball.svg) * ((ball.radius ?? ballRadius) / 100));
+    const factor = ballScale(ball, scene.players, span, scene.view, crowd);
     const shown = (ball.radius ?? ballRadius) * factor;
     const shownY = (ball.radiusY ?? ball.radius ?? ballRadius) * factor;
     const body = ballMarkup(ball.x, ball.y, picks && !ball.fixed, raiseStrokes(ball.svg, shown / 100, scene.view), shown, shownY, ball.fit)

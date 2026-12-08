@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
 import { ACTION_SPEED } from './play';
-import { DEFAULT_VISIBILITY, formatSettings, readSettings } from './viewStyles';
+import { DEFAULT_PITCH, DEFAULT_PITCHES, DEFAULT_PROPERTIES, DEFAULT_VISIBILITY, formatSettings, readSettings } from './viewStyles';
 
 const visibility = {
   schema: { ...DEFAULT_VISIBILITY.schema },
@@ -10,13 +10,14 @@ const visibility = {
 };
 
 const speed = { ...ACTION_SPEED };
+const look = { pitch: DEFAULT_PITCH, pitches: DEFAULT_PITCHES };
 
 assert.equal(readSettings(null), null);
 assert.equal(readSettings({ params: {}, extra: true }), null);
 assert.equal(readSettings({ toolbar: [{ name: '', items: [] }] }), null);
 assert.equal(readSettings({ toolbar: [{ name: 'A', items: [{ 'mauvais id': {} }] }] }), null);
-assert.deepEqual(readSettings({}), { params: {}, toolbar: [], styles: [], speed, visibility });
-assert.deepEqual(readSettings({ hidden: ['ok', 1] }), { params: {}, toolbar: [], styles: [], speed, visibility });
+assert.deepEqual(readSettings({}), { params: {}, toolbar: [], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES });
+assert.deepEqual(readSettings({ hidden: ['ok', 1] }), { params: {}, toolbar: [], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES });
 assert.deepEqual(readSettings({
   params: { player: { shape: 'arms' } },
   hidden: ['player.orange'],
@@ -29,7 +30,9 @@ assert.deepEqual(readSettings({
   }],
   styles: [],
   speed,
-  visibility
+  visibility,
+  ...look,
+  properties: DEFAULT_PROPERTIES
 });
 
 const settings = readSettings({
@@ -41,30 +44,30 @@ const settings = readSettings({
 });
 assert.ok(settings);
 const text = formatSettings(settings);
-assert.match(text, /- player: \{ team: blue, name: Gardien \}/);
-assert.match(text, /- player: \{ team: red \}/);
-assert.match(text, /- object\.cone\n/);
+assert.match(text, /\{ player: \{ team: blue, name: Gardien \} \}/);
+assert.match(text, /\{ player: \{ team: red \} \}/);
+assert.match(text, /items: \[ object\.cone \]/);
 assert.deepEqual(readSettings(parse(text)), settings);
 
 const prefixed = readSettings({ toolbar: [{ name: 'Flèches', prefix: 'arrow' }] });
-assert.deepEqual(prefixed, { params: {}, toolbar: [{ name: 'Flèches', prefix: 'arrow', items: [] }], styles: [], speed, visibility });
+assert.deepEqual(prefixed, { params: {}, toolbar: [{ name: 'Flèches', prefix: 'arrow', items: [] }], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES });
 assert.equal(readSettings({ toolbar: [{ name: 'Flèches', prefix: 'arrow bad' }] }), null);
 const prefixedText = formatSettings(prefixed!);
-assert.match(prefixedText, /prefix: arrow\n/);
+assert.match(prefixedText, /prefix: arrow \}/);
 assert.equal(prefixedText.includes('items:'), false);
 assert.deepEqual(readSettings(parse(prefixedText)), prefixed);
 
 const varied = readSettings({ toolbar: [{ name: 'Joueurs', prefix: 'player', vary: 'team' }] });
-assert.deepEqual(varied, { params: {}, toolbar: [{ name: 'Joueurs', prefix: 'player', vary: ['team'], items: [] }], styles: [], speed, visibility });
+assert.deepEqual(varied, { params: {}, toolbar: [{ name: 'Joueurs', prefix: 'player', vary: ['team'], items: [] }], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES });
 const many = readSettings({ toolbar: [{ name: 'Joueurs', vary: ['team', 'shape'] }] });
 assert.deepEqual(many?.toolbar[0].vary, ['team', 'shape']);
 assert.equal(readSettings({ toolbar: [{ name: 'Joueurs', vary: 'team bad' }] }), null);
 assert.equal(readSettings({ toolbar: [{ name: 'Joueurs', vary: ['team', 'team'] }] }), null);
 const variedText = formatSettings(varied!);
-assert.match(variedText, /vary: team\n/);
+assert.match(variedText, /vary: team \}/);
 assert.deepEqual(readSettings(parse(variedText)), varied);
 const manyText = formatSettings(many!);
-assert.match(manyText, /vary: \[ team, shape \]\n/);
+assert.match(manyText, /vary: \[ team, shape \]/);
 assert.deepEqual(readSettings(parse(manyText)), many);
 
 assert.equal(readSettings({ styles: [{ name: 'A', fill: 'red', fillOpacity: 1, stroke: '#111111', strokeWidth: 1, dash: 'plein' }] }), null);
@@ -102,5 +105,10 @@ assert.equal(thin?.visibility.thumb.line, 2);
 assert.equal(thin?.visibility.thumb.token, undefined);
 assert.equal(thin?.visibility.schema.text, 11);
 assert.deepEqual(readSettings(parse(formatSettings(thin!)))?.visibility.thumb, { line: 2 });
+
+assert.equal(readSettings({ pitch: 'tacti.app' })?.pitch, 'tacti.app');
+assert.equal(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stripe: '#223344', shade: '#334455', lines: 0, ink: '#ffffff' }] })?.pitches[0].lines, 0);
+assert.equal(readSettings({ pitches: [{ name: 'bad', around: 'green', stripe: '#223344', shade: '#334455', lines: 1, ink: '#ffffff' }] }), null);
+assert.match(formatSettings(readSettings({})!), /pitch: tactical-board/);
 
 console.log('view settings ok');

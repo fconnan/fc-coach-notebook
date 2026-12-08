@@ -1,7 +1,7 @@
 import type { InspectorField, InspectorGroup, InspectorOption } from '$lib/components/layout/inspector';
 import type { ActionSpeed } from './play';
 import type { ParamSession } from './parameters';
-import type { VisibilityFloor, VisibilitySettings } from './viewStyles';
+import type { PitchStyle, VisibilityFloor, VisibilitySettings } from './viewStyles';
 
 /** Un paramètre d'élément proposé dans les propriétés. */
 export interface DefaultSlot {
@@ -30,6 +30,19 @@ export interface SettingsValues {
     visibility: VisibilitySettings;
     params: ParamSession;
   } | null;
+  /** Styles de terrain. Absent : le groupe n'est pas montré. */
+  pitch?: {
+    styles: PitchStyle[];
+    /** Nom écrit ici. Vide sur un schéma : le style de l'application. */
+    current: string;
+    /** L'application édite les couleurs. Un schéma choisit seulement. */
+    edit: boolean;
+    /** Nom du style de l'application, cité par Défaut. */
+    fallback: string;
+    options: InspectorOption[];
+    /** Vignette de Défaut, le style de l'application. */
+    blank?: string;
+  };
 }
 
 const PACE = [
@@ -48,7 +61,8 @@ const SURFACES = [
 const FLOORS = [
   { key: 'line', label: 'Trait' },
   { key: 'text', label: 'Texte' },
-  { key: 'token', label: 'Jeton' }
+  { key: 'token', label: 'Jeton' },
+  { key: 'label', label: 'Numéro' }
 ] as const;
 
 function numberField(id: string, label: string, own: number | undefined, base: number | undefined, inherit: boolean): InspectorField {
@@ -93,6 +107,38 @@ function defaultField(slot: DefaultSlot, inherited: SettingsValues['inherited'])
   };
 }
 
+function pitchGroup(board: NonNullable<SettingsValues['pitch']>): InspectorGroup {
+  const selected = board.styles.find(item => item.name === board.current) || (board.edit ? board.styles[0] : undefined);
+  const options = board.edit
+    ? board.options
+    : [{ value: '', label: board.fallback ? `Défaut (${board.fallback})` : 'Défaut', ...(board.blank ? { preview: board.blank } : {}) }, ...board.options];
+  const fields: InspectorField[] = [{
+    id: 'look:pitch',
+    label: 'Style',
+    kind: options.some(item => item.preview) ? 'tiles' : 'choice',
+    value: board.edit ? (selected?.name || board.current) : board.current,
+    options
+  }];
+  if (board.edit && selected) {
+    fields.push(
+      { id: 'look:around', label: 'Pourtour', kind: 'color', value: selected.around },
+      { id: 'look:stripe', label: 'Bande', kind: 'color', value: selected.stripe },
+      { id: 'look:shade', label: 'Bande alternée', kind: 'color', value: selected.shade },
+      { id: 'look:lines', label: 'Nombre', kind: 'number', value: String(selected.lines), min: 0, step: 1 },
+      { id: 'look:ink', label: 'Lignes', kind: 'color', value: selected.ink }
+    );
+  }
+  return {
+    id: 'pitches',
+    title: 'Terrains',
+    fields,
+    actions: board.edit ? [
+      { id: 'look:add', label: 'Ajouter' },
+      { id: 'look:remove', label: 'Supprimer', disabled: !board.styles.length }
+    ] : undefined
+  };
+}
+
 /** Groupes partagés par la page Réglages et le fond d'un schéma. */
 export function settingsGroups(values: SettingsValues): { params: InspectorGroup[]; speed: InspectorGroup[]; visibility: InspectorGroup[] } {
   const byElement = new Map<string, InspectorGroup>();
@@ -102,8 +148,10 @@ export function settingsGroups(values: SettingsValues): { params: InspectorGroup
     byElement.set(slot.element, group);
   }
   const inherit = values.inherited !== null;
+  const params = [...byElement.values()];
+  if (values.pitch) params.unshift(pitchGroup(values.pitch));
   return {
-    params: [...byElement.values()],
+    params,
     speed: [{
       id: 'speed',
       title: 'En m/s',

@@ -1,23 +1,26 @@
 <script lang="ts">
   import { browser } from '$app/environment';
   import { onMount, untrack } from 'svelte';
-  import { get } from 'svelte/store';
   import { parse } from 'yaml';
   import { declaredParams } from '$lib/schema/parameters';
   import { callPreview, libraryFor } from '$lib/schema/scene';
   import { settingsGroups } from '$lib/schema/settingsInspector';
   import type { ShapeStyle } from '$lib/schema/shapeStyle';
   import {
+    DEFAULT_PITCHES,
     elementCatalog,
     formatSettings,
     paramCatalog,
+    pitchArgs,
+    PREVIEW_PIXELS,
     readSettings,
     replaceSettings,
     settingsPage,
     type AppSettings,
+    type PitchStyle,
     type ToolbarCategory
   } from '$lib/schema/viewStyles';
-  import { schemaFill, setPageWide, uiDark } from '$lib/schema/chrome';
+  import { attachViewChrome, detachViewChrome, setViewFill, uiDark } from '$lib/schema/chrome';
   import EditorFrame from './EditorFrame.svelte';
   import { registerEditorGate, confirmLeaveEditors, type EditorGate } from '$lib/workspace/editorLeave';
   import SchemaInspector from './SchemaInspector.svelte';
@@ -44,7 +47,6 @@
 
   let view = $state<SettingsView>(storedView());
   let filled = $state(false);
-  let priorFill = false;
   let host = $state<HTMLDivElement | null>(null);
   let yamlEditor: { getValue(): string; setValue(value: string): void; layout(): void; dispose(): void; getModel(): { dispose(): void } | null } | null = null;
 
@@ -55,9 +57,14 @@
 
   function toggleFill() {
     filled = !filled;
-    if (filled) setPageWide(false);
-    schemaFill.set(filled);
+    setViewFill(filled);
   }
+
+  $effect(() => {
+    const saved = attachViewChrome('settings');
+    filled = saved.fill;
+    return () => detachViewChrome('settings');
+  });
 
   function canon(text: string): string {
     return text.replace(/\r\n/g, '\n').replace(/\n+$/, '');
@@ -78,20 +85,21 @@
     }
     fault = '';
     model = parsed;
+    replaceSettings(parsed);
   }
 
   function patch(next: AppSettings) {
     model = next;
     fault = '';
     yaml = formatSettings(next);
+    replaceSettings(next);
   }
 
   const slots = $derived.by(() => {
     if (!model) return [];
     const map = libraryFor('', $elementCatalog);
     const mode = $uiDark ? 'dark' : 'light';
-    const thumb = { ppm: 0, pixels: 36, rules: model.visibility.thumb };
-    return $paramCatalog.map(choice => {
+    return $paramCatalog.filter(choice => choice.key !== 'team').map(choice => {
       const entry = $elementCatalog.find(item => item.id === choice.element);
       const declared = entry ? (declaredParams(entry, $elementCatalog).find(item => item.key === choice.key)?.value || '') : '';
       return {
@@ -103,10 +111,28 @@
         options: choice.names.map(name => ({
           value: name,
           label: name,
-          preview: callPreview(choice.element, { x: 0, y: 0, [choice.key]: name }, map, mode, thumb)
+          preview: callPreview(choice.element, { x: 0, y: 0, [choice.key]: name }, map, mode, { ppm: 0, pixels: PREVIEW_PIXELS, rules: model.visibility.thumb })
         }))
       };
     });
+  });
+
+  const pitchBoard = $derived.by(() => {
+    if (!model) return undefined;
+    const map = libraryFor('', $elementCatalog);
+    const mode = $uiDark ? 'dark' : 'light';
+    const view = { ppm: 0, pixels: PREVIEW_PIXELS, rules: model.visibility.thumb };
+    return {
+      styles: model.pitches,
+      current: model.pitch,
+      edit: true,
+      fallback: model.pitch,
+      options: model.pitches.map(style => ({
+        value: style.name,
+        label: style.name,
+        preview: callPreview('pitch.rect', pitchArgs(style), map, mode, view)
+      }))
+    };
   });
 
   const tabs = $derived.by(() => {
@@ -115,7 +141,8 @@
       defaults: slots,
       speed: model.speed,
       visibility: model.visibility,
-      inherited: null
+      inherited: null,
+      pitch: pitchBoard
     });
     const list = [
       { id: 'params' as const, label: 'Paramètres', groups: shared.params },
@@ -127,8 +154,59 @@
     return list.filter(tab => tab.id === 'toolbar' || tab.groups.some(group => group.fields.length > 0 || group.pane));
   });
 
+  function freshName(styles: PitchStyle[], name: string): string {
+    const used = new Set(styles.map(item => item.name));
+    let n = 2;
+    let next = `${name}-${n}`;
+    while (used.has(next)) {
+      n += 1;
+      next = `${name}-${n}`;
+    }
+    return next;
+  }
+
+  function onlook(id: string, value: string) {
+    if (!model) return;
+    if (id === 'look:pitch') {
+      patch({ ...model, pitch: value });
+      return;
+    }
+    const key = id.slice(5);
+    if (key !== 'around' && key !== 'stripe' && key !== 'shade' && key !== 'ink' && key !== 'lines') return;
+    if (key !== 'lines' && !value) return;
+    const pitches = model.pitches.map(style => {
+      if (style.name !== model.pitch) return style;
+      if (key === 'lines') {
+        const lines = Math.round(Number(value));
+        if (!Number.isFinite(lines) || lines < 0) return style;
+        return { ...style, lines };
+      }
+      return { ...style, [key]: value };
+    });
+    patch({ ...model, pitches });
+  }
+
+  function onaction(id: string) {
+    if (!model) return;
+    if (id === 'look:add') {
+      const current = model.pitches.find(style => style.name === model.pitch) || model.pitches[0] || DEFAULT_PITCHES[0];
+      const name = freshName(model.pitches, current.name);
+      patch({ ...model, pitch: name, pitches: [...model.pitches, { ...current, name }] });
+      return;
+    }
+    if (id === 'look:remove') {
+      const pitches = model.pitches.filter(style => style.name !== model.pitch);
+      const pitch = pitches[0]?.name || '';
+      patch({ ...model, pitch, pitches });
+    }
+  }
+
   function onfield(id: string, value: string) {
     if (!model) return;
+    if (id.startsWith('look:')) {
+      onlook(id, value);
+      return;
+    }
     if (id.startsWith('default:')) {
       const rest = id.slice(8);
       const cut = rest.lastIndexOf(':');
@@ -154,7 +232,7 @@
       const parts = id.split(':');
       const surface = parts[1];
       const key = parts[2];
-      if ((surface !== 'schema' && surface !== 'thumb' && surface !== 'print') || (key !== 'line' && key !== 'text' && key !== 'token')) return;
+      if ((surface !== 'schema' && surface !== 'thumb' && surface !== 'print') || (key !== 'line' && key !== 'text' && key !== 'token' && key !== 'label')) return;
       const number = Number(value);
       if (!Number.isFinite(number) || number <= 0) return;
       const floor = { ...model.visibility[surface], [key]: number };
@@ -217,8 +295,6 @@
   const gate: EditorGate = { dirty: () => dirty, save, discard };
 
   onMount(() => {
-    priorFill = get(schemaFill);
-    filled = priorFill;
     const stop = registerEditorGate(gate);
     let cancel = false;
     void (async () => {
@@ -237,7 +313,6 @@
       }
     })();
     return () => {
-      schemaFill.set(priorFill);
       cancel = true;
       stop();
     };
@@ -306,6 +381,7 @@
           {tabs}
           focus="settings"
           onfield={(id, value) => onfield(id, value)}
+          onaction={onaction}
           onstyles={onstyles}
         >
           {#snippet toolbar()}

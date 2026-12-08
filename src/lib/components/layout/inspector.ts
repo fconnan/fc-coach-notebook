@@ -1,6 +1,7 @@
 import type { ShapeStyle } from '$lib/schema/shapeStyle';
 
-export type InspectorTabId = 'params' | 'engine' | 'layout' | 'style' | 'speed' | 'visibility' | 'styles' | 'toolbar';
+/** Identifiant d'onglet. Le fond d'un schéma reprend le nom écrit dans les réglages. */
+export type InspectorTabId = string;
 
 export interface InspectorOption {
   value: string;
@@ -21,6 +22,8 @@ export interface InspectorField {
   live?: boolean;
   /** Occupe toute la largeur du panneau. */
   wide?: boolean;
+  /** Une liste fermée n'offre pas de valeur vide. */
+  clear?: boolean;
   /** Valeur montrée en gris quand le champ est vide : le réglage hérité. */
   placeholder?: string;
   /** Le champ affiche l’héritage, pas une valeur écrite ici. */

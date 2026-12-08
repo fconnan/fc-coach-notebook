@@ -2,20 +2,16 @@
   import { PauseOutline, PlayOutline, RefreshOutline } from 'flowbite-svelte-icons';
 
   let {
-    steps,
     time,
     duration,
     playing,
-    onstep,
     onseek,
     onreset,
     ontoggle
   }: {
-    steps: { name: string; at: number }[];
     time: number;
     duration: number;
     playing: boolean;
-    onstep: (index: number) => void;
     onseek: (time: number) => void;
     onreset: () => void;
     ontoggle: () => void;
@@ -23,13 +19,6 @@
 
   const canPlay = $derived(duration > 0);
   const clock = $derived(`${time.toFixed(1)} s`);
-  const stepIndex = $derived.by(() => {
-    let index = -1;
-    steps.forEach((item, i) => {
-      if (item.at <= time + 1e-6) index = i;
-    });
-    return index;
-  });
 
   function fieldValue(event: Event): string {
     const target = event.currentTarget;
@@ -45,16 +34,9 @@
       <PlayOutline class="bar-icon" /> Lire
     {/if}
   </button>
-  <button type="button" class="bar-btn" disabled={!canPlay && !steps.length} onclick={onreset}>
+  <button type="button" class="bar-btn" disabled={!canPlay} onclick={onreset}>
     <RefreshOutline class="bar-icon" /> Début
   </button>
-  {#if steps.length}
-    <select class="bar-select" aria-label="Temps" value={String(stepIndex)} onchange={(event) => onstep(Number(fieldValue(event)))}>
-      {#each steps as item, index (item.name + index)}
-        <option value={String(index)}>{item.name}</option>
-      {/each}
-    </select>
-  {/if}
   <input
     class="bar-range"
     type="range"
@@ -79,7 +61,6 @@
     border-top: 1px solid var(--color-default-medium);
     padding: 0.4rem 0.55rem;
   }
-  .bar-select,
   .bar-btn {
     display: inline-flex;
     align-items: center;
@@ -105,7 +86,6 @@
     box-shadow: none;
     cursor: default;
   }
-  .bar-select:hover,
   .bar-btn:hover:not(:disabled) {
     border-color: #166534;
     box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12);

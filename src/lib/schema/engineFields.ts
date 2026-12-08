@@ -62,6 +62,7 @@ const META: Record<string, { label: string; kind: EngineKind; options?: string[]
   'action.role': { label: 'Rôle', kind: 'choice', options: ['player', 'ball', 'player_run', 'player_move', 'ball_move'] },
   'action.trace': { label: 'Tracé', kind: 'object' },
   'action.speed': { label: 'Vitesse', kind: 'object' },
+  'action.past': { label: 'Garder les flèches passées', kind: 'bool' },
   'visibility.schema': { label: 'Schéma', kind: 'object' },
   'visibility.thumb': { label: 'Vignette', kind: 'object' },
   'visibility.print': { label: 'Impression', kind: 'object' },

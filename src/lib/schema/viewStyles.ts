@@ -1,9 +1,9 @@
 import { Document, YAMLMap, YAMLSeq, Scalar } from 'yaml';
 import { derived, writable } from 'svelte/store';
 import { ACTION_SPEED, type ActionSpeed } from './play';
-import type { ParamChoice, ParamSession } from './parameters';
+import { callDefaults, type ParamChoice, type ParamSession } from './parameters';
 import type { LineDash, ShapeStyle } from './shapeStyle';
-import type { LibraryEntry } from './types';
+import type { LibraryEntry, SchemaDoc } from './types';
 
 const KEY = 'fccn-settings';
 const LEGACY = 'fccn-view-params';
@@ -28,6 +28,8 @@ export interface VisibilityFloor {
   line?: number;
   text?: number;
   token?: number;
+  /** Taille minimale du numéro d'un joueur, en pixels. Absent : `text` s'applique. */
+  label?: number;
 }
 
 /** Minimums par surface. L'impression les lit à 96 pixels par pouce. */
@@ -40,28 +42,105 @@ export interface VisibilitySettings {
 export const DEFAULT_VISIBILITY: VisibilitySettings = {
   schema: { line: 1.5, text: 11, token: 18 },
   thumb: { line: 1, token: 4 },
-  print: { line: 1.5, text: 10, token: 16 }
+  print: { line: 1.5, text: 10, token: 16, label: 7 }
 };
+
+/** Couleurs d'un terrain. `lines` à 0 ou 1 donne un sol uni, de la couleur de `stripe`. */
+export interface PitchStyle {
+  name: string;
+  around: string;
+  stripe: string;
+  shade: string;
+  lines: number;
+  ink: string;
+}
+
+export const DEFAULT_PITCH = 'tactical-board';
+
+export const DEFAULT_PITCHES: PitchStyle[] = [
+  { name: 'tactical-board', around: '#6d7e50', stripe: '#72a653', shade: '#5e9d44', lines: 12, ink: '#ffffff' },
+  { name: 'tacti.app', around: '#d5ecc4', stripe: '#9ed67a', shade: '#86c765', lines: 10, ink: '#ffffff' },
+  { name: 'touchtight', around: '#0e3a22', stripe: '#1c7a40', shade: '#145c30', lines: 12, ink: '#ffffff' },
+  { name: 'bmf', around: '#157a32', stripe: '#3caf4a', shade: '#1e8c36', lines: 16, ink: '#ffffff' },
+  { name: 'chatgpt', around: '#d9f3e6', stripe: '#c4ead5', shade: '#b3e1c6', lines: 10, ink: '#243128' }
+];
+
+/** Côté de la vignette, en pixels, avant réduction dans la pastille. */
+export const PREVIEW_PIXELS = 180;
+
+export function pitchArgs(style: PitchStyle): Record<string, string | number> {
+  return {
+    x: 0,
+    y: 0,
+    lines: style.lines,
+    stripe: style.stripe,
+    shade: style.shade,
+    ink: style.ink,
+    around: style.around,
+    styled: 1
+  };
+}
+
+/** Un bloc du panneau de propriétés. `title` remplace le libellé du bloc. */
+export interface PropertyBlock {
+  id: string;
+  title?: string;
+}
+
+/** Un onglet du panneau de propriétés d'un schéma, et les blocs qu'il contient. */
+export interface PropertyTab {
+  name: string;
+  blocks: PropertyBlock[];
+}
+
+/** Disposition du fond d'un schéma quand le fichier n'en écrit pas. */
+export const DEFAULT_PROPERTIES: PropertyTab[] = [
+  { name: 'Paramètres', blocks: [{ id: 'actions' }, { id: 'author' }, { id: 'view' }] },
+  { name: 'Défauts', blocks: [{ id: 'pitch' }, { id: 'player', title: 'Joueur' }, { id: 'object.ball', title: 'Ballon' }] },
+  { name: 'Vitesses', blocks: [{ id: 'speed' }] },
+  { name: 'Lisibilité', blocks: [{ id: 'visibility.schema' }, { id: 'visibility.thumb' }, { id: 'visibility.print' }] },
+  { name: 'Moteur', blocks: ['insert', 'size', 'drawing', 'field', 'layout', 'layer', 'render', 'action', 'display'].map(id => ({ id })) },
+  { name: 'Disposition', blocks: [{ id: 'place' }] }
+];
+
+function copyProperties(list: PropertyTab[]): PropertyTab[] {
+  return list.map(tab => ({
+    name: tab.name,
+    blocks: tab.blocks.map(block => block.title ? { id: block.id, title: block.title } : { id: block.id })
+  }));
+}
 
 export interface AppSettings {
   params: ParamSession;
   toolbar: ToolbarCategory[];
   styles: ShapeStyle[];
+  /** Nom du style de terrain retenu pour l'application. */
+  pitch: string;
+  pitches: PitchStyle[];
   /** Vitesses des gestes, en m/s. */
   speed: ActionSpeed;
   visibility: VisibilitySettings;
+  /** Onglets et blocs des propriétés d'un schéma. */
+  properties: PropertyTab[];
+}
+
+function copyPitches(list: PitchStyle[]): PitchStyle[] {
+  return list.map(item => ({ ...item }));
 }
 
 const EMPTY: AppSettings = {
   params: {},
   toolbar: [],
   styles: [],
+  pitch: DEFAULT_PITCH,
+  pitches: copyPitches(DEFAULT_PITCHES),
   speed: { ...ACTION_SPEED },
   visibility: {
     schema: { ...DEFAULT_VISIBILITY.schema },
     thumb: { ...DEFAULT_VISIBILITY.thumb },
     print: { ...DEFAULT_VISIBILITY.print }
-  }
+  },
+  properties: copyProperties(DEFAULT_PROPERTIES)
 };
 
 const SPEED_KEYS = ['run', 'dribble', 'pass', 'shoot'] as const;
@@ -83,7 +162,7 @@ function readSpeed(value: unknown): ActionSpeed | null {
   return speed;
 }
 
-const FLOOR_KEYS = ['line', 'text', 'token'] as const;
+const FLOOR_KEYS = ['line', 'text', 'token', 'label'] as const;
 const SURFACES = ['schema', 'thumb', 'print'] as const;
 
 /** Minimums d'une surface : la valeur du document remplace celle de l'application. */
@@ -92,6 +171,7 @@ export function seenFloor(base: VisibilityFloor, over?: VisibilityFloor | null):
   if (over?.line) floor.line = over.line;
   if (over?.text) floor.text = over.text;
   if (over?.token) floor.token = over.token;
+  if (over?.label) floor.label = over.label;
   return floor;
 }
 
@@ -99,7 +179,8 @@ function copyFloor(floor: VisibilityFloor): VisibilityFloor {
   return {
     ...(floor.line ? { line: floor.line } : {}),
     ...(floor.text ? { text: floor.text } : {}),
-    ...(floor.token ? { token: floor.token } : {})
+    ...(floor.token ? { token: floor.token } : {}),
+    ...(floor.label ? { label: floor.label } : {})
   };
 }
 
@@ -141,6 +222,7 @@ function writeFloor(floor: VisibilityFloor): YAMLMap {
   if (floor.line) node.set('line', floor.line);
   if (floor.text) node.set('text', floor.text);
   if (floor.token) node.set('token', floor.token);
+  if (floor.label) node.set('label', floor.label);
   node.flow = true;
   return node;
 }
@@ -259,11 +341,95 @@ function readStyles(value: unknown): ShapeStyle[] | null {
   return styles;
 }
 
+const PITCH_KEYS = new Set(['name', 'around', 'stripe', 'shade', 'lines', 'ink']);
+
+function readPitches(value: unknown): PitchStyle[] | null {
+  if (value === undefined) return copyPitches(DEFAULT_PITCHES);
+  if (!Array.isArray(value)) return null;
+  const styles: PitchStyle[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const raw = item as Record<string, unknown>;
+    if (Object.keys(raw).some(key => !PITCH_KEYS.has(key))) return null;
+    if (typeof raw.name !== 'string' || !ID.test(raw.name) || seen.has(raw.name)) return null;
+    const around = readColor(raw.around);
+    const stripe = readColor(raw.stripe);
+    const shade = readColor(raw.shade);
+    const ink = readColor(raw.ink);
+    if (!around || !stripe || !shade || !ink) return null;
+    if (typeof raw.lines !== 'number' || !Number.isInteger(raw.lines) || raw.lines < 0) return null;
+    seen.add(raw.name);
+    styles.push({ name: raw.name, around, stripe, shade, ink, lines: raw.lines });
+  }
+  return styles;
+}
+
+function readBlock(value: unknown): PropertyBlock | null {
+  if (typeof value === 'string') return ID.test(value) ? { id: value } : null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const keys = Object.keys(value);
+  if (keys.length !== 1 || !ID.test(keys[0])) return null;
+  const title = (value as Record<string, unknown>)[keys[0]];
+  if (typeof title !== 'string' || !title.trim()) return null;
+  return { id: keys[0], title: title.trim() };
+}
+
+function readProperties(value: unknown): PropertyTab[] | null {
+  if (value === undefined) return copyProperties(DEFAULT_PROPERTIES);
+  if (!Array.isArray(value)) return null;
+  const tabs: PropertyTab[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const raw = item as Record<string, unknown>;
+    if (Object.keys(raw).some(key => key !== 'name' && key !== 'blocks')) return null;
+    if (typeof raw.name !== 'string' || !raw.name.trim() || !Array.isArray(raw.blocks)) return null;
+    const blocks: PropertyBlock[] = [];
+    for (const block of raw.blocks) {
+      const read = readBlock(block);
+      if (!read) return null;
+      blocks.push(read);
+    }
+    tabs.push({ name: raw.name.trim(), blocks });
+  }
+  return tabs;
+}
+
+function writeProperties(tabs: PropertyTab[]): YAMLSeq {
+  const list = new YAMLSeq();
+  for (const tab of tabs) {
+    const node = new YAMLMap();
+    node.flow = true;
+    node.set('name', tab.name);
+    const blocks = new YAMLSeq();
+    blocks.flow = true;
+    for (const block of tab.blocks) {
+      if (!block.title) {
+        blocks.add(block.id);
+        continue;
+      }
+      const named = new YAMLMap();
+      named.flow = true;
+      named.set(block.id, block.title);
+      blocks.add(named);
+    }
+    node.set('blocks', blocks);
+    list.add(node);
+  }
+  return list;
+}
+
+function readPitchName(value: unknown, styles: PitchStyle[]): string | null {
+  if (value === undefined) return styles.some(item => item.name === DEFAULT_PITCH) ? DEFAULT_PITCH : (styles[0]?.name || '');
+  if (typeof value !== 'string' || (value !== '' && !ID.test(value))) return null;
+  return value;
+}
+
 /** Document de réglages. `null` si la forme n'est pas la sienne. Un ancien `hidden` est ignoré. */
 export function readSettings(value: unknown): AppSettings | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'visibility')) return null;
+  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'visibility' && key !== 'pitch' && key !== 'pitches' && key !== 'properties')) return null;
   const params: ParamSession = {};
   if (raw.params !== undefined) {
     if (!raw.params || typeof raw.params !== 'object' || Array.isArray(raw.params)) return null;
@@ -286,7 +452,31 @@ export function readSettings(value: unknown): AppSettings | null {
   if (!speed) return null;
   const visibility = readVisibility(raw.visibility);
   if (!visibility) return null;
-  return { params, toolbar, styles, speed, visibility };
+  const pitches = readPitches(raw.pitches);
+  if (!pitches) return null;
+  const pitch = readPitchName(raw.pitch, pitches);
+  if (pitch === null) return null;
+  const properties = readProperties(raw.properties);
+  if (properties === null) return null;
+  return { params, toolbar, styles, pitch, pitches, speed, visibility, properties };
+}
+
+/** Session d'affichage : les paramètres, puis le style de terrain. Une valeur déjà écrite l'emporte. */
+export function styledSession(settings: AppSettings, doc?: SchemaDoc | null): ParamSession {
+  const session: ParamSession = {};
+  for (const [element, bag] of Object.entries(settings.params)) session[element] = { ...bag };
+  const chosen = callDefaults(doc).look?.pitch || settings.pitch;
+  const style = settings.pitches.find(item => item.name === chosen);
+  if (!style) return session;
+  const pitch = { ...(session.pitch || {}) };
+  if (!pitch.lines) pitch.lines = String(style.lines);
+  if (!pitch.stripe) pitch.stripe = style.stripe;
+  if (!pitch.shade) pitch.shade = style.shade;
+  if (!pitch.ink) pitch.ink = style.ink;
+  if (!pitch.around) pitch.around = style.around;
+  pitch.styled = '1';
+  session.pitch = pitch;
+  return session;
 }
 
 /** YAML du fichier de réglages. Un item sans argument tient sur `- object.cone`. */
@@ -305,9 +495,24 @@ export function formatSettings(settings: AppSettings): string {
   visibility.set('thumb', writeFloor(settings.visibility.thumb));
   visibility.set('print', writeFloor(settings.visibility.print));
   root.set('visibility', visibility);
+  root.set('pitch', settings.pitch);
+  const pitches = new YAMLSeq();
+  for (const style of settings.pitches) {
+    const node = new YAMLMap();
+    node.set('name', style.name);
+    node.set('around', style.around);
+    node.set('stripe', style.stripe);
+    node.set('shade', style.shade);
+    node.set('lines', style.lines);
+    node.set('ink', style.ink);
+    node.flow = true;
+    pitches.add(node);
+  }
+  root.set('pitches', pitches);
   const toolbar = new YAMLSeq();
   for (const category of settings.toolbar) {
     const cat = new YAMLMap();
+    cat.flow = true;
     cat.set('name', category.name);
     if (category.prefix) cat.set('prefix', category.prefix);
     if (category.vary?.length === 1) cat.set('vary', category.vary[0]);
@@ -322,6 +527,7 @@ export function formatSettings(settings: AppSettings): string {
       continue;
     }
     const items = new YAMLSeq();
+    items.flow = true;
     for (const item of category.items) {
       const key = Object.keys(item)[0];
       const body = item[key] || {};
@@ -334,6 +540,7 @@ export function formatSettings(settings: AppSettings): string {
       const values = new YAMLMap();
       values.flow = true;
       for (const arg of args) values.set(arg, body[arg]);
+      call.flow = true;
       call.set(key, values);
       items.add(call);
     }
@@ -350,10 +557,14 @@ export function formatSettings(settings: AppSettings): string {
       node.set('stroke', style.stroke);
       node.set('strokeWidth', style.strokeWidth);
       node.set('dash', style.dash);
+      node.flow = true;
       styles.add(node);
     }
     root.set('styles', styles);
   }
+  const properties = writeProperties(settings.properties ?? DEFAULT_PROPERTIES);
+  if (!properties.items.length) properties.flow = true;
+  root.set('properties', properties);
   doc.contents = root;
   let next = doc.toString({ lineWidth: 0 });
   if (!next.endsWith('\n')) next += '\n';
@@ -386,6 +597,8 @@ function copySettings(value: AppSettings): AppSettings {
       print: copyFloor(value.visibility?.print || DEFAULT_VISIBILITY.print)
     },
     styles: (value.styles || []).map(style => ({ ...style })),
+    pitch: value.pitch || '',
+    pitches: copyPitches(value.pitches || []),
     toolbar: value.toolbar.map(category => ({
       name: category.name,
       ...(category.prefix ? { prefix: category.prefix } : {}),
@@ -394,7 +607,8 @@ function copySettings(value: AppSettings): AppSettings {
         const key = Object.keys(item)[0];
         return { [key]: { ...item[key] } };
       })
-    }))
+    })),
+    properties: copyProperties(value.properties ?? DEFAULT_PROPERTIES)
   };
 }
 
@@ -408,7 +622,7 @@ function loadSettings(): AppSettings {
       const legacy = readLegacy(JSON.parse(sessionStorage.getItem(LEGACY) || 'null'));
       if (Object.keys(legacy).length) {
         sessionStorage.removeItem(LEGACY);
-        return copySettings({ params: legacy, toolbar: [], styles: [], speed: { ...ACTION_SPEED }, visibility: EMPTY.visibility });
+        return copySettings({ params: legacy, toolbar: [], styles: [], pitch: EMPTY.pitch, pitches: copyPitches(EMPTY.pitches), speed: { ...ACTION_SPEED }, visibility: EMPTY.visibility, properties: copyProperties(DEFAULT_PROPERTIES) });
       }
     }
     return current;

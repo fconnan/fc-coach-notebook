@@ -139,6 +139,12 @@ export interface DrillFields {
   area?: string;
   headcount?: string;
   equipment?: string;
+  /** Case Déplacement : une valeur non vide la coche. */
+  moving?: string;
+  /** Case Conduite. */
+  dribbling?: string;
+  /** Case Tir ou passe. */
+  finishing?: string;
 }
 
 export const STYLE_FIELDS = [

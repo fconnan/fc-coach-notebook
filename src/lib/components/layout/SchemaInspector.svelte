@@ -101,42 +101,63 @@
   .bar {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 0.05rem;
-    padding: 0.3rem 0.5rem 0.1rem;
+    align-items: stretch;
+    gap: 0.55rem;
+    padding: 0.7rem 0.7rem 0;
+    border-bottom: 1px solid var(--color-default);
+    background: var(--color-neutral-primary);
   }
   .title {
     margin: 0;
-    font-size: 0.85rem;
+    font-size: 0.95rem;
     font-weight: 650;
   }
   .tabs {
     display: flex;
     width: 100%;
     flex-wrap: wrap;
-    gap: 0.05rem;
+    align-items: flex-end;
+    gap: 0.2rem 0.15rem;
+    margin-bottom: -1px;
   }
   .tabs button,
   .only {
-    border: 0;
+    margin: 0;
+    border: 1px solid transparent;
+    border-radius: 7px 7px 0 0;
     background: transparent;
     color: var(--color-body);
-    padding: 0.12rem 0.3rem;
+    padding: 0.4rem 0.72rem 0.46rem;
     font: inherit;
-    font-size: 0.78rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.2;
   }
-  .tabs button.on {
+  .tabs button {
+    margin-bottom: -1px;
+  }
+  .tabs button:hover {
+    background: color-mix(in srgb, var(--color-heading) 6%, transparent);
     color: var(--color-heading);
-    box-shadow: inset 0 -2px 0 var(--color-brand);
+  }
+  .tabs button.on,
+  .only {
+    border-color: var(--color-default);
+    border-bottom-color: var(--color-neutral-secondary-soft);
+    background: var(--color-neutral-secondary-soft);
+    color: var(--color-heading);
+    box-shadow: inset 0 2px 0 var(--color-brand);
   }
   .only {
-    margin: 0;
+    width: fit-content;
+    margin-bottom: -1px;
   }
   .body {
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
-    padding: 0 0.5rem 0.45rem;
+    padding: 0.2rem 0.7rem 0.85rem;
+    background: var(--color-neutral-secondary-soft);
   }
   .empty {
     color: var(--color-body);

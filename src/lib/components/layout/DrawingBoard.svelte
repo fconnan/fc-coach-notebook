@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack, type Snippet } from 'svelte';
+  import { uiDark } from '$lib/schema/chrome';
   import {
     coverScale,
     fitCamera,
@@ -273,6 +274,9 @@
     const ctxX = rulerContext(horizontal, width, bandX);
     const ctxY = rulerContext(vertical, bandY, height);
     if (!ctxX || !ctxY || !(width > 0) || !(height > 0)) return;
+    const ink = document.documentElement.classList.contains('dark')
+      ? { paper: '#1f2937', mark: '#e5e7eb', tick: '#9ca3af', edge: '#374151', cursor: '#60a5fa' }
+      : { paper: '#f3f4f6', mark: '#4b5563', tick: '#9ca3af', edge: '#d1d5db', cursor: '#1d4ed8' };
     const box = liveBox(root);
     const pose = poseOf();
     const scale = coverScale(width, height, pose);
@@ -284,18 +288,18 @@
     const right = placed(width, 0);
     const top = placed(0, 0);
     const bottom = placed(0, height);
-    ctxX.fillStyle = '#f3f4f6';
+    ctxX.fillStyle = ink.paper;
     ctxX.fillRect(0, 0, width, bandX);
-    ctxY.fillStyle = '#f3f4f6';
+    ctxY.fillStyle = ink.paper;
     ctxY.fillRect(0, 0, bandY, height);
-    ctxX.strokeStyle = '#9ca3af';
-    ctxX.fillStyle = '#4b5563';
+    ctxX.strokeStyle = ink.tick;
+    ctxX.fillStyle = ink.mark;
     ctxX.font = '10px sans-serif';
     ctxX.textAlign = 'center';
     ctxX.textBaseline = 'top';
     ctxX.lineWidth = 1;
-    ctxY.strokeStyle = '#9ca3af';
-    ctxY.fillStyle = '#4b5563';
+    ctxY.strokeStyle = ink.tick;
+    ctxY.fillStyle = ink.mark;
     ctxY.font = '10px sans-serif';
     ctxY.textAlign = 'right';
     ctxY.textBaseline = 'middle';
@@ -378,23 +382,23 @@
       }
     }
     if (cursor) {
-      ctxX.strokeStyle = '#1d4ed8';
+      ctxX.strokeStyle = ink.cursor;
       ctxX.beginPath();
       ctxX.moveTo(cursor.x + 0.5, 0);
       ctxX.lineTo(cursor.x + 0.5, bandX);
       ctxX.stroke();
-      ctxY.strokeStyle = '#1d4ed8';
+      ctxY.strokeStyle = ink.cursor;
       ctxY.beginPath();
       ctxY.moveTo(0, cursor.y + 0.5);
       ctxY.lineTo(bandY, cursor.y + 0.5);
       ctxY.stroke();
     }
-    ctxX.strokeStyle = '#d1d5db';
+    ctxX.strokeStyle = ink.edge;
     ctxX.beginPath();
     ctxX.moveTo(0, bandX - 0.5);
     ctxX.lineTo(width, bandX - 0.5);
     ctxX.stroke();
-    ctxY.strokeStyle = '#d1d5db';
+    ctxY.strokeStyle = ink.edge;
     ctxY.beginPath();
     ctxY.moveTo(bandY - 0.5, 0);
     ctxY.lineTo(bandY - 0.5, height);
@@ -681,6 +685,11 @@
   });
 
   $effect(() => {
+    $uiDark;
+    paintRulers();
+  });
+
+  $effect(() => {
     const host = lens;
     if (!host) return;
     const observer = new ResizeObserver(() => {
@@ -760,6 +769,12 @@
     font-size: 0.65rem;
     border-right: 1px solid #d1d5db;
     border-bottom: 1px solid #d1d5db;
+  }
+  :global(html.dark) .ruler-corner {
+    background: #1f2937;
+    color: #e5e7eb;
+    border-right-color: #374151;
+    border-bottom-color: #374151;
   }
   .ruler-x { grid-column: 2; grid-row: 1; width: 100%; height: 100%; }
   .ruler-y { grid-column: 1; grid-row: 2; width: 100%; height: 100%; }

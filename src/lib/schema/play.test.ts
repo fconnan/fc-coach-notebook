@@ -21,7 +21,7 @@ const feet = resolvePlay([
     ]
   }),
   player({ id: 'blue:10', x: 10, y: 14, actions: [] })
-], [], []);
+], []);
 const dribble = feet.actions.find(item => item.ref === 'd');
 const pass = feet.actions.find(item => item.ref === 'p');
 assert.ok(dribble && pass);
@@ -40,7 +40,7 @@ const onward = resolvePlay([
     ]
   }),
   player({ id: 'blue:10', x: 20, y: 0, actions: [] })
-], [], []);
+], []);
 const kicked = onward.actions.find(item => item.ref === 'p');
 const continued = onward.actions.find(item => item.ref === 'r');
 assert.ok(kicked && continued);
@@ -68,7 +68,7 @@ const depth = resolvePlay([
       act({ kind: 'shoot', to: { x: 14, y: 20 }, ref: 's', id: 'tir' })
     ]
   })
-], [], []);
+], []);
 const run = depth.actions.find(item => item.ref === 'r');
 const shot = depth.actions.find(item => item.ref === 's');
 const through = depth.actions.find(item => item.ref === 'p');
@@ -98,7 +98,7 @@ const waited = resolvePlay([
       act({ kind: 'shoot', to: { x: 7, y: 7 }, ref: 's' })
     ]
   })
-], [], []);
+], []);
 const latePass = waited.actions.find(item => item.ref === 'p');
 const lateShot = waited.actions.find(item => item.ref === 's');
 const earlyRun = waited.actions.find(item => item.ref === 'r');
@@ -127,7 +127,7 @@ const twice = resolvePlay([
       act({ kind: 'shoot', to: { x: 28, y: 10 }, ref: 's2' })
     ]
   })
-], [], []);
+], []);
 const first = twice.actions.find(item => item.ref === 'a');
 const second = twice.actions.find(item => item.ref === 'b');
 assert.ok(first && second);
@@ -151,7 +151,7 @@ const cut = resolvePlay([
       act({ kind: 'dribble', to: { x: 14, y: 0 }, ref: 'd' })
     ]
   })
-], [], []);
+], []);
 const steal = cut.actions.find(item => item.ref === 'p');
 const stolen = cut.actions.find(item => item.ref === 'd');
 assert.ok(steal && stolen);
@@ -165,7 +165,7 @@ const lost = resolvePlay([
     ball: true,
     actions: [act({ kind: 'pass', to: { x: 20, y: 0 }, ref: 'p' })]
   })
-], [], []);
+], []);
 const loose = lost.actions.find(item => item.ref === 'p');
 assert.ok(loose);
 assert.equal(lost.possessionAt('blue:3', loose.end), false);
@@ -179,7 +179,7 @@ const goal = resolvePlay([
     ball: true,
     actions: [act({ kind: 'shoot', to: { x: 0, y: 20 }, ref: 's' })]
   })
-], [], []);
+], []);
 const finish = goal.actions[0];
 assert.equal(goal.sampleAt(finish.end).balls[0].carrier, null);
 assert.ok(Math.abs(goal.sampleAt(finish.end).balls[0].y - 20) < 1e-6);
@@ -187,7 +187,7 @@ assert.ok(Math.abs(goal.sampleAt(finish.end).balls[0].y - 20) < 1e-6);
 const both = resolvePlay([
   player({ id: 'blue:8', ball: true, x: 0, y: 0, actions: [] }),
   player({ id: 'blue:6', ball: true, x: 30, y: 0, actions: [] })
-], [], []);
+], []);
 assert.equal(both.sampleAt(0).balls.length, 2);
 assert.equal(both.possessionAt('blue:8', 0), true);
 assert.equal(both.possessionAt('blue:6', 0), true);
@@ -202,7 +202,7 @@ const pickup = resolvePlay([
       act({ kind: 'dribble', to: { x: 16, y: 0 }, ref: 'd' })
     ]
   })
-], [{ x: 10, y: 0, ref: 'ball' }], []);
+], [{ x: 10, y: 0, ref: 'ball' }]);
 const collect = pickup.actions.find(item => item.ref === 'd');
 const approach = pickup.actions.find(item => item.ref === 'r');
 assert.ok(collect && approach);
@@ -213,7 +213,7 @@ assert.equal(pickup.sampleAt(approach.end).balls[0].ref, 'ball');
 const missed = resolvePlay([
   player({ id: 'blue:2', actions: [act({ kind: 'dribble', to: { x: 4, y: 0 }, ref: 'd' })] }),
   player({ id: 'blue:3', ball: true, actions: [act({ kind: 'run', to: { x: 4, y: 0 }, ref: 'r' })] })
-], [], []);
+], []);
 assert.match(missed.actions.find(item => item.ref === 'd')?.invalid || '', /ballon/);
 assert.match(missed.actions.find(item => item.ref === 'r')?.invalid || '', /ballon/);
 
@@ -231,7 +231,7 @@ const loop = resolvePlay([
     y: 10,
     actions: [act({ kind: 'run', to: { x: 10, y: 10 }, ref: 'r', with: 'p9' })]
   })
-], [], []);
+], []);
 assert.ok(loop.errors.some(line => line.includes('boucle')));
 
 const side = resolvePlay([
@@ -245,7 +245,7 @@ const side = resolvePlay([
     y: 5,
     actions: [act({ kind: 'run', to: { x: 0, y: 12 }, ref: 'b', with: 'a' })]
   })
-], [], []);
+], []);
 const left = side.actions.find(item => item.ref === 'a');
 const right = side.actions.find(item => item.ref === 'b');
 assert.ok(left && right);
@@ -260,16 +260,11 @@ const after = resolvePlay([
     id: 'blue:9',
     actions: [act({ kind: 'run', to: { x: 0, y: 7 }, ref: 'b', after: 'a' })]
   })
-], [], []);
+], []);
 const head = after.actions.find(item => item.ref === 'a');
 const tail = after.actions.find(item => item.ref === 'b');
 assert.ok(head && tail);
 assert.ok(Math.abs(tail.start - head.end) < 1e-6, 'after');
-
-const named = resolvePlay([], [], [{ name: 'Tir', at: 4 }, { name: 'Départ', at: 0 }]);
-assert.equal(named.steps[0].name, 'Départ');
-assert.equal(named.steps[1].at, 4);
-assert.ok(named.duration >= 4);
 
 const paced = resolvePlay([
   player({
@@ -277,7 +272,7 @@ const paced = resolvePlay([
     ball: true,
     actions: [act({ kind: 'dribble', to: { x: 10, y: 0 }, ref: 'd' })]
   })
-], [], [], { ...ACTION_SPEED, dribble: 2 });
+], [], { ...ACTION_SPEED, dribble: 2 });
 assert.ok(Math.abs(paced.actions[0].end - 5) < 1e-6, `conduite à 2 m/s ${paced.actions[0].end}`);
 
 const ownPace = resolvePlay([
@@ -286,7 +281,7 @@ const ownPace = resolvePlay([
     ball: true,
     actions: [act({ kind: 'dribble', to: { x: 10, y: 0 }, speed: 4, ref: 'd' })]
   })
-], [], [], { ...ACTION_SPEED, dribble: 2 });
+], [], { ...ACTION_SPEED, dribble: 2 });
 assert.ok(Math.abs(ownPace.actions[0].end - 2.5) < 1e-6, `vitesse de l'action ${ownPace.actions[0].end}`);
 
 const held = resolvePlay([
@@ -295,7 +290,7 @@ const held = resolvePlay([
     ball: true,
     actions: [act({ kind: 'shoot', to: { x: 20, y: 0 }, duration: 1, speed: 100, ref: 's' })]
   })
-], [], [], { ...ACTION_SPEED, shoot: 1 });
+], [], { ...ACTION_SPEED, shoot: 1 });
 assert.ok(Math.abs(held.actions[0].end - 1) < 1e-6, `la durée l'emporte ${held.actions[0].end}`);
 
 const receiver = player({
@@ -311,7 +306,7 @@ const passer = player({ id: 'blue:6', ball: true, x: 0, y: 0, actions: [] });
 const atStart = resolvePlay([
   { ...passer, actions: [act({ kind: 'pass', to: { team: 'blue', name: '11', at: 'start' }, ref: 'p' })] },
   receiver
-], [], []);
+], []);
 const early = atStart.actions.find(item => item.ref === 'p');
 const opening = atStart.actions.find(item => item.ref === 'r');
 assert.ok(early && opening);
@@ -321,7 +316,7 @@ assert.ok(early.end < opening.end, 'la passe ne suit pas la course');
 const atRun = resolvePlay([
   { ...passer, actions: [act({ kind: 'pass', to: { team: 'blue', name: '11', at: 'course' }, ref: 'p' })] },
   receiver
-], [], []);
+], []);
 const lateMeet = atRun.actions.find(item => item.ref === 'p');
 const meetRun = atRun.actions.find(item => item.ref === 'r');
 assert.ok(lateMeet && meetRun);
@@ -344,7 +339,7 @@ const heldRunPlay = resolvePlay([
     y: 0,
     actions: [act({ kind: 'run', to: { x: 10, y: 4 }, id: 'course', meet: 'hold', ref: 'r' })]
   })
-], [], []);
+], []);
 const heldCourse = heldRunPlay.actions.find(item => item.ref === 'r');
 const heldBall = heldRunPlay.actions.find(item => item.ref === 'p');
 const heldLead = heldRunPlay.actions.find(item => item.ref === 'd');
@@ -356,7 +351,7 @@ assert.ok(Math.abs((heldCourse.end - heldCourse.start) - 4 / ACTION_SPEED.run) <
 const missing = resolvePlay([
   { ...passer, actions: [act({ kind: 'pass', to: { team: 'blue', name: '11', at: 'absent' }, ref: 'p' })] },
   receiver
-], [], []);
+], []);
 assert.match(missing.actions.find(item => item.ref === 'p')?.invalid || '', /moment/);
 
 const heldMeet = resolvePlay([
@@ -373,7 +368,7 @@ const heldMeet = resolvePlay([
     y: 14,
     actions: [act({ kind: 'run', to: { x: 0, y: 28 }, link: 'n40', wait: 0.5, ref: 'r' })]
   })
-], [], []);
+], []);
 const heldPass = heldMeet.actions.find(item => item.ref === 'p');
 const heldRun = heldMeet.actions.find(item => item.ref === 'r');
 assert.ok(heldPass && heldRun);
@@ -395,7 +390,7 @@ const floated = resolvePlay([
     y: 14,
     actions: [act({ kind: 'run', to: { x: 0, y: 28 }, link: 'n40', wait: 0.5, ref: 'r' })]
   })
-], [], []);
+], []);
 const floatPass = floated.actions.find(item => item.ref === 'p');
 const floatRun = floated.actions.find(item => item.ref === 'r');
 assert.ok(floatPass && floatRun);
@@ -417,7 +412,7 @@ const chase = resolvePlay([
     y: 0,
     actions: [act({ kind: 'run', to: { x: 28, y: 0 }, id: 'n110', ref: 'r' })]
   })
-], [], []);
+], []);
 const chasePass = chase.actions.find(item => item.ref === 'p');
 const chaseRun = chase.actions.find(item => item.ref === 'r');
 assert.ok(chasePass && chaseRun);
@@ -427,7 +422,7 @@ assert.ok(Math.abs((chaseRun.end - chaseRun.start) - 8 / ACTION_SPEED.run) < 1e-
 
 const freePass = resolvePlay([
   player({ id: 'blue:8', ball: true, actions: [act({ kind: 'pass', to: { x: 14, y: 0 }, ref: 'p' })] })
-], [], []);
+], []);
 assert.ok(freePass.actions[0].start < 1e-6, 'une passe sans rencontre part tout de suite');
 
 const meet = [
@@ -446,7 +441,7 @@ const meet = [
 ];
 const hosts = receptionHosts(meet);
 assert.deepEqual(hosts, [{ ref: 'run', end: 'end', pass: 'pass' }]);
-const played = resolvePlay(meet, [], []);
+const played = resolvePlay(meet, []);
 assert.equal(played.actions.find(item => item.ref === 'run')?.received, 'end');
 
 console.log('play ok');

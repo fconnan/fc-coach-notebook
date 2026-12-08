@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { groundColor, previewBox } from '$lib/schema/scene';
   import type { InspectorField } from './inspector';
 
   let {
@@ -10,6 +12,41 @@
   } = $props();
 
   const wide = $derived(field.wide || field.kind === 'tiles' || (field.kind === 'number' && field.live));
+
+  let card = $state<{ label: string; html: string; left: number; top: number; width: number; height: number } | null>(null);
+
+  function showCard(event: MouseEvent, label: string, html: string) {
+    const node = event.currentTarget;
+    if (!(node instanceof HTMLElement) || !html) return;
+    const box = node.getBoundingClientRect();
+    const fit = previewBox(html);
+    const margin = 8;
+    const labelHeight = 34;
+    let width = fit.width * 16;
+    let height = fit.height * 16;
+    const roomW = window.innerWidth - margin * 2;
+    const roomH = window.innerHeight - margin * 2 - labelHeight;
+    const scale = Math.min(1, roomW / width, roomH / height);
+    width *= scale;
+    height *= scale;
+    let left = box.right + margin;
+    if (left + width > window.innerWidth - margin) left = Math.max(margin, box.left - width - margin);
+    let top = box.top;
+    if (top + height + labelHeight > window.innerHeight - margin) {
+      top = Math.max(margin, window.innerHeight - height - labelHeight - margin);
+    }
+    card = { label, html, left, top, width, height };
+  }
+
+  function hideCard() {
+    card = null;
+  }
+
+  onMount(() => {
+    const hide = () => { card = null; };
+    window.addEventListener('scroll', hide, true);
+    return () => window.removeEventListener('scroll', hide, true);
+  });
 
   function commit(event: Event) {
     const node = event.currentTarget;
@@ -38,7 +75,7 @@
     <span class="name">{field.label}</span>
     {#if field.kind === 'choice'}
       <select class:inherited={field.inherited} value={field.value} onchange={commit} aria-label={field.label}>
-        <option value="">—</option>
+        {#if field.clear !== false}<option value="">—</option>{/if}
         {#each field.options || [] as option (option.value)}
           <option value={option.value}>{option.label}</option>
         {/each}
@@ -46,7 +83,15 @@
     {:else if field.kind === 'tiles'}
       <span class="grid">
         {#each field.options || [] as option (option.value)}
-          <button type="button" class:on={option.value === field.value} aria-pressed={option.value === field.value} title={option.label || 'Défaut'} onclick={() => onfield(field.id, option.value, false)}>
+          <button
+            type="button"
+            class:on={option.value === field.value}
+            aria-pressed={option.value === field.value}
+            title={option.label || 'Défaut'}
+            onmouseenter={(event) => showCard(event, option.label || 'Défaut', option.preview || '')}
+            onmouseleave={hideCard}
+            onclick={() => onfield(field.id, option.value, false)}
+          >
             {#if option.preview}<span class="mini">{@html option.preview}</span>{/if}
             <span class="caption">{option.label || 'Défaut'}</span>
           </button>
@@ -82,6 +127,12 @@
     {/if}
   {/if}
 </label>
+{#if card}
+  <div class="card" style:left="{card.left}px" style:top="{card.top}px" style:width="{card.width}px">
+    <div class="card-preview" style:height="{card.height}px" style:background={groundColor(card.html) || undefined}>{@html card.html}</div>
+    <div class="card-label">{card.label}</div>
+  </div>
+{/if}
 
 <style>
   .field {
@@ -163,9 +214,12 @@
     font-size: 0.68rem;
     line-height: 1.3rem;
   }
-  .color button.on,
+  .color button.on {
+    border-color: var(--color-brand);
+  }
   .grid button.on {
     border-color: var(--color-brand);
+    border-width: 3px;
   }
   .tiles {
     flex-direction: column;
@@ -211,5 +265,38 @@
   .mini :global(svg) {
     width: 100%;
     height: 100%;
+  }
+  .card {
+    position: fixed;
+    z-index: 40;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.45rem;
+    background: #f4f5f7;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+    pointer-events: none;
+  }
+  .card-preview {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: 0.4rem;
+  }
+  .card-preview :global(svg) { width: 100%; height: 100%; }
+  .card-label {
+    border-top: 1px solid #e5e7eb;
+    background: #fff;
+    padding: 0.4rem 0.5rem;
+    color: var(--color-heading);
+    font-size: 0.75rem;
+    text-align: center;
+  }
+  :global(html.dark) .card {
+    border-color: #374151;
+    background: #1f2937;
+  }
+  :global(html.dark) .card-label {
+    border-top-color: #374151;
+    background: #111827;
   }
 </style>

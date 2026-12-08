@@ -81,11 +81,23 @@ function round3(value: number): number {
 /** Relève les `stroke-width` d'un fragment. `metersPerUnit` est l'échelle locale, en mètres. */
 export function raiseStrokes(markup: string, metersPerUnit: number, view?: View): string {
   if (!view?.rules.line || !(view.ppm > 0) || !(metersPerUnit > 0)) return markup;
-  return markup.replace(/stroke-width="([0-9.]+)"/gi, (all, raw: string) => {
-    const width = Number(raw);
-    if (!(width > 0)) return all;
+  return markup.replace(/<([A-Za-z][\w:.-]*)(\s[^<>]*?)>/g, (full, tag: string, attrs: string) => {
+    const found = attrs.match(/stroke-width="([0-9.]+)"/i);
+    if (!found) return full;
+    const width = Number(found[1]);
+    if (!(width > 0)) return full;
     const next = strokeFloor(width, metersPerUnit, view);
-    return next === width ? all : `stroke-width="${round3(next)}"`;
+    if (next === width) return full;
+    const factor = next / width;
+    let updated = attrs.replace(/stroke-width="[0-9.]+"/i, `stroke-width="${round3(next)}"`);
+    updated = updated.replace(/stroke-dasharray="([^"]+)"/i, (_all, dash: string) => {
+      const parts = dash.trim().split(/[\s,]+/).map(part => {
+        const n = Number(part);
+        return Number.isFinite(n) ? String(round3(n * factor)) : part;
+      });
+      return `stroke-dasharray="${parts.join(' ')}"`;
+    });
+    return `<${tag}${updated}>`;
   });
 }
 

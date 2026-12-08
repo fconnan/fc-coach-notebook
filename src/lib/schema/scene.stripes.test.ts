@@ -87,4 +87,37 @@ assert.doesNotMatch(once, /fill="#111111"/);
 const alone = elementScene(half.doc, new Map([[half.id, half]]));
 assert.match(alone, /data-stripe="1"/);
 
+const tinted = callPreview('pitch.half', { lines: 2, stripe: '#abcdef', shade: '#123456' }, new Map([[half.id, half]]));
+assert.match(tinted, /#abcdef/);
+assert.match(tinted, /#123456/);
+
+const coat = pitch('pitch.plain', {
+  ...plain.doc,
+  parameters: [{ lines: 0 }, { stripe: '#111111' }, { shade: '#222222' }]
+}, grass);
+const styled = elementScene(
+  { id: 'sample', type: 'sample', items: ['pitch.plain'] } as SchemaDoc,
+  new Map([[coat.id, coat]]),
+  0, 0, false,
+  { pitch: { styled: '1', around: '#d5ecc4', stripe: '#9ed67a', shade: '#86c765', lines: '0', ink: '#ffffff' } }
+);
+assert.match(styled, /data-ground="#d5ecc4"/);
+assert.match(styled, /fill="#9ed67a"/);
+
+const kept = elementScene(
+  { id: 'sample', type: 'sample', around: '#112233', items: ['pitch.plain'] } as SchemaDoc,
+  new Map([[coat.id, coat]]),
+  0, 0, false,
+  { pitch: { styled: '1', around: '#d5ecc4', stripe: '#9ed67a', shade: '#86c765', lines: '4', ink: '#ffffff' } }
+);
+assert.match(kept, /data-ground="#112233"/);
+
+const board = elementScene(
+  { ...coat.doc, around: '#6d7e50' },
+  new Map([[coat.id, { ...coat, doc: { ...coat.doc, around: '#6d7e50' } }]]),
+  0, 0, false,
+  { pitch: { styled: '1', around: '#d5ecc4', stripe: '#9ed67a', shade: '#86c765', lines: '0', ink: '#ffffff' } }
+);
+assert.match(board, /data-ground="#d5ecc4"/);
+
 console.log('stripes ok');

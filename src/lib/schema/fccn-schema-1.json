@@ -134,11 +134,6 @@
       "type": "array",
       "description": "Joueurs, ballon, matériel, tracés et terrain. Une zone, une formation ou une forme s'écrit zone, formation ou shape, avec un seul appel.",
       "items": { "$ref": "#/definitions/objectItem" }
-    },
-    "steps": {
-      "type": "array",
-      "description": "Temps de jeu. Chapitres nommés de la timeline, pour naviguer et imprimer. Ils ne règlent pas le minutage.",
-      "items": { "$ref": "#/definitions/step" }
     }
   },
   "definitions": {
@@ -374,16 +369,6 @@
         }
       },
       "additionalProperties": { "$ref": "#/definitions/call" }
-    },
-    "step": {
-      "type": "object",
-      "description": "Temps de jeu.",
-      "additionalProperties": false,
-      "required": ["name", "at"],
-      "properties": {
-        "name": { "type": "string", "description": "Nom affiché." },
-        "at": { "type": "number", "description": "Instant, en secondes, depuis le début." }
-      }
     },
     "playerRef": {
       "type": "object",

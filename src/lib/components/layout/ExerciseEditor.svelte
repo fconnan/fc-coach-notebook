@@ -14,7 +14,7 @@
   import SchemaEditor from './SchemaEditor.svelte';
   import { schemaFill } from '$lib/schema/chrome';
 
-  let { at, exerciseId = '' }: { at: string; exerciseId?: string } = $props();
+  let { at, exerciseId = '', onclose }: { at: string; exerciseId?: string; onclose?: () => void } = $props();
 
   let markdown = $state('');
   let yaml = $state('');
@@ -190,7 +190,8 @@
 
   async function closeEditor() {
     if (!(await confirmLeaveEditors())) return;
-    showSeance();
+    if (onclose) onclose();
+    else showSeance();
   }
 
   onMount(() => {
@@ -268,7 +269,7 @@
     </SplitPane>
   </div>
   <div class={part === 'schema' ? 'min-h-0 flex-1' : 'hidden'}>
-    <SchemaEditor source={yaml} {library} {loaded} {at} {exerciseId} caption={at.split('/').pop() || ''} unsaved={dirty} onchange={onYaml} />
+    <SchemaEditor source={yaml} {library} {loaded} {at} {exerciseId} chrome={`exercise:${at || exerciseId}`} caption={at.split('/').pop() || ''} unsaved={dirty} onchange={onYaml} />
   </div>
 </div>
 

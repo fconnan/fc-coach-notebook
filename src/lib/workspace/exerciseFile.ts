@@ -36,7 +36,10 @@ const FIELDS = [
   ['Durée', 'duration'],
   ['Aire', 'area'],
   ['Effectif', 'headcount'],
-  ['Matériels', 'equipment']
+  ['Matériels', 'equipment'],
+  ['Déplacement', 'moving'],
+  ['Conduite', 'dribbling'],
+  ['Tir ou passe', 'finishing']
 ] as const;
 
 export interface ExerciseText {
@@ -48,12 +51,15 @@ export interface ExerciseText {
     area: string;
     headcount: string;
     equipment: string;
+    moving: string;
+    dribbling: string;
+    finishing: string;
   };
   markdownContent: string;
 }
 
 function emptyDrill(): ExerciseText['drill'] {
-  return { kind: '', method: '', duration: '', area: '', headcount: '', equipment: '' };
+  return { kind: '', method: '', duration: '', area: '', headcount: '', equipment: '', moving: '', dribbling: '', finishing: '' };
 }
 
 export function exerciseDocument(text: ExerciseText): string {

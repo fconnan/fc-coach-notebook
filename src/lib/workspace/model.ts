@@ -43,7 +43,7 @@ export const SECTION_TITLES = [
   'Variables',
   'Comportements collectifs',
   'Comportements individuels',
-  'Critères'
+  'Critères de réussite'
 ];
 
 export const KNOWN = [
@@ -53,7 +53,7 @@ export const KNOWN = [
   { title: 'Variables', key: 'variables' },
   { title: 'Comportements collectifs', key: 'collectifs' },
   { title: 'Comportements individuels', key: 'individuels' },
-  { title: 'Critères', key: 'criteres' }
+  { title: 'Critères de réussite', key: 'criteres' }
 ] as const;
 
 export type SectionKey = (typeof KNOWN)[number]['key'];

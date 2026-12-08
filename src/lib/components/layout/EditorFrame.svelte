@@ -12,6 +12,7 @@
     alarm = false,
     yaml = true,
     schema = true,
+    sourceLabel = 'YAML',
     schemaLabel = 'Schéma',
     onyaml,
     onschema,
@@ -35,6 +36,7 @@
     alarm?: boolean;
     yaml?: boolean;
     schema?: boolean;
+    sourceLabel?: string;
     schemaLabel?: string;
     onyaml?: () => void;
     onschema?: () => void;
@@ -70,24 +72,15 @@
     onschema?.();
   }
 
-  function pressNormal() {
-    if (!filled && !get(pageWide)) return;
-    void redistribute(() => {
-      if (filled) onfill?.();
-      setPageWide(false);
-    });
-  }
-
   function pressWide() {
-    if (!filled && get(pageWide)) return;
+    const back = !filled && get(pageWide);
     void redistribute(() => {
       if (filled) onfill?.();
-      setPageWide(true);
+      setPageWide(!back);
     });
   }
 
   function pressFill() {
-    if (filled) return;
     void redistribute(() => onfill?.());
   }
 
@@ -134,8 +127,8 @@
       type="button"
       class="pane view"
       aria-pressed={yaml}
-      aria-label={yaml ? (schema ? 'Masquer le YAML' : 'YAML') : 'Afficher le YAML'}
-      title={yaml ? (schema ? 'Masquer le YAML' : 'YAML') : 'Afficher le YAML'}
+      aria-label={yaml ? (schema ? `Masquer le ${sourceLabel}` : sourceLabel) : `Afficher le ${sourceLabel}`}
+      title={yaml ? (schema ? `Masquer le ${sourceLabel}` : sourceLabel) : `Afficher le ${sourceLabel}`}
       onclick={pressYaml}
     >
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
@@ -168,11 +161,7 @@
     <div class="tools">
       {#if schema && palette}{@render palette()}{/if}
       {#if schema && properties}{@render properties()}{/if}
-      <button type="button" class="pane" aria-pressed={!filled && !$pageWide} aria-label="Normal" title="Normal" onclick={pressNormal}>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <path d="M3.5 12h4M10.2 12l-2.7-2.6M10.2 12l-2.7 2.6M20.5 12h-4M13.8 12l2.7-2.6M13.8 12l2.7 2.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </button>
+      <span class="sep"></span>
       <button type="button" class="pane" aria-pressed={!filled && $pageWide} aria-label="Élargi" title="Élargi" onclick={pressWide}>
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
           <path d="M9 12H3M3 12l3-3M3 12l3 3M15 12h6M21 12l-3-3M21 12l-3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
@@ -186,7 +175,7 @@
       <span class="sep"></span>
       {#if schema && print}{@render print()}{/if}
       {#if onsave}
-        <button type="button" class="pane" aria-label="Sauver" title="Sauver" disabled={!canSave || saving} onclick={() => onsave?.()}>
+        <button type="button" class="pane save" aria-label="Sauver" title="Sauver" disabled={!canSave || saving} onclick={() => onsave?.()}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <path d="M5 4.5h11.2L19.5 8v11.5H5v-15Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
             <path d="M8 4.5V9h7V4.5M8 19.5v-5h8v5" fill="none" stroke="currentColor" stroke-width="1.6"/>
@@ -274,6 +263,13 @@
   .pane:disabled {
     opacity: 0.35;
     cursor: default;
+  }
+  .pane.save:not(:disabled) {
+    background: var(--color-brand);
+    color: white;
+  }
+  .pane.save:not(:disabled):hover {
+    background: var(--color-brand-strong);
   }
   .pane[aria-pressed="true"] {
     background: transparent;

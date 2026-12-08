@@ -8,7 +8,7 @@
   import { folderLabel, needsPermission, pickWorkspace, refreshWorkspace, resumeWorkspace, showHome, workspaceOpen } from '$lib/workspace/state';
   import { confirmRefreshLoss, editorsDirty, permitUnload } from '$lib/workspace/editorLeave';
   import PrintRoot from '$lib/print/PrintRoot.svelte';
-  import { loadPageWide, pageWide, schemaFill, uiDark } from '$lib/schema/chrome';
+  import { pageWide, schemaFill, uiDark } from '$lib/schema/chrome';
 
   let { children, fill = false, bar }: { children?: Snippet; fill?: boolean; bar?: Snippet } = $props();
 
@@ -59,11 +59,6 @@
       } catch { /* la session reste */ }
     })();
     return () => { stop = true; };
-  });
-
-  $effect(() => {
-    if (!$workspaceOpen) return;
-    loadPageWide();
   });
 
   $effect(() => {

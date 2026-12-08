@@ -74,15 +74,15 @@ export interface SchemaDoc {
   boundary?: string;
   /** Objets posés. Un appel s’écrit avec l’identifiant du fichier, par exemple `zone.rect`. */
   items?: ItemSpec[];
-  /** Chapitres de la timeline, en secondes. Ils ne pilotent pas le minutage. */
-  steps?: StepSpec[];
   /** Vitesses en m/s. Une clé absente laisse le réglage de l'application. */
   speed?: Partial<ActionSpeed>;
+  /** Les flèches d'action déjà terminées restent affichées. */
+  past?: boolean;
   /** Minimums d'affichage, en pixels. Une clé absente laisse le réglage de l'application. */
   visibility?: {
-    schema?: { line?: number; text?: number; token?: number };
-    thumb?: { line?: number; text?: number; token?: number };
-    print?: { line?: number; text?: number; token?: number };
+    schema?: { line?: number; text?: number; token?: number; label?: number };
+    thumb?: { line?: number; text?: number; token?: number; label?: number };
+    print?: { line?: number; text?: number; token?: number; label?: number };
   };
   /** Paramètres déclarés et leur valeur. Une entrée, une clé. */
   parameters?: Array<Record<string, string | number>>;
@@ -360,13 +360,7 @@ export interface PlayerRef {
   at?: string;
 }
 
-/** Chapitre nommé de la timeline. `at` est l'instant, en secondes. */
-export interface StepSpec {
-  name?: string;
-  at?: number;
-}
-
-  /** Corps d'une action. `to` est un point, ou un joueur pour une passe. */
+/** Corps d'une action. `to` est un point, ou un joueur pour une passe. */
 export interface ActionBody {
   /** Texte de l'action. Une chaîne, ou `{ text, dx, dy }`. */
   title?: string | { text?: string; dx?: number; dy?: number };
@@ -494,6 +488,8 @@ export interface PlacedMark {
   stretch?: StretchSpec;
   ux?: number;
   uy?: number;
+  /** viewBox du fichier, ou du dessin étiré. Les coordonnées du SVG y sont exprimées. */
+  viewBox?: string;
   /** Identifiant pour une liaison. */
   link?: string;
   /** Grand côté réel, en mètres. */
@@ -631,13 +627,14 @@ export interface Scene {
   balls: PlacedBall[];
   /** Fragments déjà placés, chacun avec son z et son repère. Absent : l’ordre historique. */
   layers?: PaintLayer[];
-  steps: { name: string; at: number }[];
   /** Durée de la timeline, en secondes. */
   duration: number;
   /** Couleur du fond quand le schéma contient un terrain. */
   ground?: string;
   /** Échelle du rendu, quand une surface impose des minimums en pixels. */
-  view?: { ppm: number; pixels?: number; rules: { line?: number; text?: number; token?: number } };
+  view?: { ppm: number; pixels?: number; rules: { line?: number; text?: number; token?: number; label?: number } };
+  /** Plus petit écart entre joueurs à leur position de départ, en mètres. */
+  crowd?: number;
   /** Textes peints hors du dessin, pour qu’ils ne tournent pas avec la vue. */
   titles?: PlacedTitle[];
   error?: string;
@@ -647,12 +644,16 @@ export interface PlacedBall {
   x: number;
   y: number;
   svg: string;
+  /** viewBox du fichier. Les coordonnées du SVG y sont exprimées. */
+  viewBox?: string;
   ref?: string;
   radius?: number;
   radiusY?: number;
   real?: number;
   fit?: 'ratio' | 'free';
   min?: number;
+  /** Même agrandissement que les joueurs : la proportion du dessin est gardée. */
+  proportion?: boolean;
   fixed?: boolean;
   locked?: boolean;
   ox?: number;

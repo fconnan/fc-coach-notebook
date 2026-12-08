@@ -237,7 +237,7 @@ async function readSeance(categoryId: string, seanceId: string) {
 }
 
 async function readTemplateFile(name: TemplateName): Promise<string> {
-  try { return await readFile(path.join(root, 'templates', `${name}.md`), 'utf8'); }
+  try { return await readFile(path.join(root, 'templates', 'inputs', `${name}.md`), 'utf8'); }
   catch { return ''; }
 }
 

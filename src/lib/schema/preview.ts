@@ -4,7 +4,7 @@ import type { ParamSession } from './parameters';
 import { readSchema } from './layout';
 import { buildScene, elementKind, elementPicture, elementScene, libraryFor, renderSvg, type PaintMode } from './scene';
 import type { PlacedTitle } from './title';
-import type { LibraryEntry, SchemaDoc, TrajectorySpec } from './types';
+import type { LibraryEntry, Scene, SchemaDoc, TrajectorySpec } from './types';
 
 export interface TrajectoryOverlay {
   trajectory?: TrajectorySpec;
@@ -46,17 +46,17 @@ function loadLibrary(): Promise<LibraryEntry[]> {
 }
 
 export interface ExercisePreview {
-  steps: { name: string; at: number }[];
   duration: number;
-  measure: (session?: ParamSession, speed?: Partial<ActionSpeed>) => { steps: { name: string; at: number }[]; duration: number };
+  measure: (session?: ParamSession, speed?: Partial<ActionSpeed>) => { duration: number };
   render: (time: number, picks?: boolean, overlay?: TrajectoryOverlay, session?: ParamSession, speed?: Partial<ActionSpeed>, view?: View) => string;
   picture: (time: number, picks?: boolean, overlay?: TrajectoryOverlay, session?: ParamSession, speed?: Partial<ActionSpeed>, view?: View) => { svg: string; titles: PlacedTitle[] };
+  scene: (time?: number, session?: ParamSession, speed?: Partial<ActionSpeed>, view?: View, mode?: PaintMode) => Scene;
 }
 
 function measureOf(doc: SchemaDoc, names: Map<string, LibraryEntry>): ExercisePreview['measure'] {
   return (session, speed) => {
     const scene = buildScene(doc, names, 0, session, speed);
-    return { steps: scene.steps, duration: scene.duration };
+    return { duration: scene.duration };
   };
 }
 
@@ -79,11 +79,11 @@ export async function liveElementPreview(source: string, elementId = '', mode: P
   const names = libraryFor('elements', library);
   const scene = buildScene(doc, names, 0);
   return {
-    steps: scene.steps,
     duration: scene.duration,
     measure: measureOf(doc, names),
     picture: (time, picks, overlay, session, speed, view) => elementPicture(withOverlay(doc, overlay), names, time, Boolean(picks), session, speed, mode, thumb, view),
-    render: (time, picks, overlay, session, speed, view) => elementScene(withOverlay(doc, overlay), names, time, 0, Boolean(picks), session, speed, mode, thumb, view)
+    render: (time, picks, overlay, session, speed, view) => elementScene(withOverlay(doc, overlay), names, time, 0, Boolean(picks), session, speed, mode, thumb, view),
+    scene: (time = 0, session, speed, view, paint: PaintMode = mode) => buildScene(doc, names, time, session, speed, paint, thumb, view, paint === 'light')
   };
 }
 
@@ -94,11 +94,11 @@ export async function liveExercisePreview(source: string, at = '', id = ''): Pro
   const names = libraryFor(at || id, library, at ? `${at}/schema.yaml` : '');
   const scene = buildScene(doc, names, 0, 0);
   return {
-    steps: scene.steps,
     duration: scene.duration,
     measure: measureOf(doc, names),
     picture: (time, picks, _overlay, session, speed, view) => pictureOf(buildScene(doc, names, time, session, speed, 'dark', false, view), picks),
-    render: (time, picks, _overlay, session, speed, view) => svgOf(buildScene(doc, names, time, session, speed, 'dark', false, view), picks)
+    render: (time, picks, _overlay, session, speed, view) => svgOf(buildScene(doc, names, time, session, speed, 'dark', false, view), picks),
+    scene: (time = 0, session, speed, view, mode: PaintMode = 'dark') => buildScene(doc, names, time, session, speed, mode, false, view, mode === 'light')
   };
 }
 
@@ -116,10 +116,10 @@ export async function loadExercisePreview(at: string, id = ''): Promise<Exercise
   const names = libraryFor(at || id, library, at ? `${at}/schema.yaml` : '');
   const scene = buildScene(doc, names, 0, 0);
   return {
-    steps: scene.steps,
     duration: scene.duration,
     measure: measureOf(doc, names),
     picture: (time, picks, _overlay, session, speed, view) => pictureOf(buildScene(doc, names, time, session, speed, 'dark', false, view), picks),
-    render: (time, picks, _overlay, session, speed, view) => svgOf(buildScene(doc, names, time, session, speed, 'dark', false, view), picks)
+    render: (time, picks, _overlay, session, speed, view) => svgOf(buildScene(doc, names, time, session, speed, 'dark', false, view), picks),
+    scene: (time = 0, session, speed, view, mode: PaintMode = 'dark') => buildScene(doc, names, time, session, speed, mode, false, view, mode === 'light')
   };
 }

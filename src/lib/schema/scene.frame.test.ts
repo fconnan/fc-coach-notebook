@@ -15,7 +15,6 @@ const scene: Scene = {
   marks: [],
   arrows: [],
   balls: [{ x: 29.5, y: 52.5, svg: '', radius: 0.2 }],
-  steps: [],
   duration: 0
 };
 

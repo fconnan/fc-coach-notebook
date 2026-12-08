@@ -1,15 +1,7 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8 } from 'fflate';
 import { consignesCell, drillFromBlock, markdownFromCells, splitMarkdown, type SeanceFile, type SectionKey } from '$lib/workspace/model';
 import { migratePage, type Page } from '$lib/stores/workspace';
-
-const TABLE = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0';
-const TEXT = 'urn:oasis:names:tc:opendocument:xmlns:text:1.0';
-const DRAW = 'urn:oasis:names:tc:opendocument:xmlns:drawing:1.0';
-const SVG = 'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0';
-const XLINK = 'http://www.w3.org/1999/xlink';
-const META = 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0';
-const OFFICE = 'urn:oasis:names:tc:opendocument:xmlns:office:1.0';
-const MANIFEST = 'urn:oasis:names:tc:opendocument:xmlns:manifest:1.0';
+import { cellAt, DRAW, ensureManifest, findTable, META, OFFICE, putText, rezip, serialize, SVG, takeRow, textAt, unzip, XLINK } from './sheet';
 
 const ORG_ROWS = [3, 26, 49, 72];
 
@@ -37,119 +29,6 @@ export interface SheetData {
   date: string;
   category: string;
   blocks: SheetBlock[];
-}
-
-function attrNum(el: Element, name: string): number {
-  const v = el.getAttributeNS(TABLE, name) || el.getAttribute(`table:${name}`);
-  const n = parseInt(v || '1', 10);
-  return Number.isFinite(n) && n > 0 ? n : 1;
-}
-
-function setRep(el: Element, name: string, n: number) {
-  if (n <= 1) {
-    el.removeAttributeNS(TABLE, name);
-    el.removeAttribute(`table:${name}`);
-  } else {
-    el.setAttributeNS(TABLE, `table:${name}`, String(n));
-  }
-}
-
-function tableRows(table: Element): Element[] {
-  return [...table.children].filter(el => el.localName === 'table-row');
-}
-
-function takeRow(table: Element, index: number): Element | null {
-  let i = 0;
-  for (const row of tableRows(table)) {
-    const rep = attrNum(row, 'number-rows-repeated');
-    if (index < i + rep) return isolate(row, index - i, rep, 'number-rows-repeated');
-    i += rep;
-  }
-  return null;
-}
-
-function isolate(el: Element, offset: number, rep: number, attr: string): Element {
-  if (rep === 1 || offset === 0 && rep === 1) return el;
-  const parent = el.parentElement;
-  if (!parent || rep === 1) return el;
-  const before = offset;
-  const after = rep - offset - 1;
-  if (before > 0) {
-    const pre = el.cloneNode(true) as Element;
-    setRep(pre, attr, before);
-    parent.insertBefore(pre, el);
-  }
-  setRep(el, attr, 1);
-  if (after > 0) {
-    const post = el.cloneNode(true) as Element;
-    setRep(post, attr, after);
-    parent.insertBefore(post, el.nextSibling);
-  }
-  return el;
-}
-
-function cellAt(row: Element, target: number): Element | null {
-  let col = 0;
-  for (const cell of [...row.children]) {
-    if (cell.localName !== 'table-cell' && cell.localName !== 'covered-table-cell') continue;
-    const rep = attrNum(cell, 'number-columns-repeated');
-    if (cell.localName === 'covered-table-cell') {
-      col += rep;
-      continue;
-    }
-    if (target >= col && target < col + rep) {
-      return isolate(cell, target - col, rep, 'number-columns-repeated');
-    }
-    col += rep;
-  }
-  return null;
-}
-
-function readText(cell: Element | null): string {
-  if (!cell) return '';
-  const lines = [...cell.children].filter(c => c.localName === 'p').map(p => p.textContent || '');
-  return lines.join('\n').trim();
-}
-
-function setText(cell: Element | null, text: string) {
-  if (!cell) return;
-  const doc = cell.ownerDocument;
-  if (!doc) return;
-  for (const child of [...cell.children]) {
-    if (child.localName === 'p') cell.removeChild(child);
-  }
-  cell.removeAttributeNS(OFFICE, 'value');
-  cell.removeAttributeNS(OFFICE, 'date-value');
-  cell.removeAttribute('office:value');
-  cell.removeAttribute('office:date-value');
-  cell.setAttributeNS(OFFICE, 'office:value-type', 'string');
-  const lines = (text || '').split(/\r?\n/);
-  for (const line of lines.length ? lines : ['']) {
-    const p = doc.createElementNS(TEXT, 'text:p');
-    p.textContent = line;
-    cell.appendChild(p);
-  }
-}
-
-function findTable(doc: Document, name: string): Element | null {
-  const tables = doc.getElementsByTagNameNS(TABLE, 'table');
-  for (const table of tables) {
-    const n = table.getAttributeNS(TABLE, 'name') || table.getAttribute('table:name');
-    if (n === name) return table;
-  }
-  return null;
-}
-
-function textAt(table: Element, row: number, col: number): string {
-  const found = takeRow(table, row);
-  if (!found) return '';
-  return readText(cellAt(found, col));
-}
-
-function putText(table: Element, row: number, col: number, text: string) {
-  const found = takeRow(table, row);
-  if (!found) return;
-  setText(cellAt(found, col), text);
 }
 
 function readBlock(table: Element, org: number): SheetBlock {
@@ -299,43 +178,6 @@ function writeMeta(xml: string, bag: MetaBag): string {
   }
   node.textContent = JSON.stringify(bag);
   return serialize(doc);
-}
-
-function ensureManifest(xml: string, paths: string[]): string {
-  const doc = new DOMParser().parseFromString(xml, 'application/xml');
-  const root = doc.documentElement;
-  const existing = new Set<string>();
-  for (const entry of doc.getElementsByTagNameNS(MANIFEST, 'file-entry')) {
-    const path = entry.getAttributeNS(MANIFEST, 'full-path') || entry.getAttribute('manifest:full-path');
-    if (path) existing.add(path);
-  }
-  for (const path of paths) {
-    if (existing.has(path)) continue;
-    const entry = doc.createElementNS(MANIFEST, 'manifest:file-entry');
-    entry.setAttributeNS(MANIFEST, 'manifest:full-path', path);
-    entry.setAttributeNS(MANIFEST, 'manifest:media-type', 'image/png');
-    root.appendChild(entry);
-  }
-  return serialize(doc);
-}
-
-function serialize(doc: Document): string {
-  const body = new XMLSerializer().serializeToString(doc);
-  if (body.startsWith('<?xml')) return body;
-  return `<?xml version="1.0" encoding="UTF-8"?>\n${body}`;
-}
-
-function unzip(bytes: Uint8Array): Record<string, Uint8Array> {
-  return unzipSync(bytes);
-}
-
-function rezip(files: Record<string, Uint8Array>): Uint8Array {
-  const entries: Record<string, Uint8Array | [Uint8Array, { level: number }]> = {};
-  if (files['mimetype']) entries['mimetype'] = [files['mimetype'], { level: 0 as const }];
-  for (const [name, data] of Object.entries(files)) {
-    if (name !== 'mimetype') entries[name] = data;
-  }
-  return zipSync(entries as import('fflate').Zippable);
 }
 
 function exerciseFromBlock(block: SheetBlock, index: number, previous: Page | undefined): Page {

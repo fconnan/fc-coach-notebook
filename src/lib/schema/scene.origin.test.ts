@@ -93,12 +93,23 @@ const keeper = buildScene(library.get('formation.keeper')!.doc, library, 0, 0).p
 near(keeper.x, 0, 'formation x');
 near(keeper.y, 2.625, 'formation y');
 
+const alone = buildScene({
+  id: 'sample.alone',
+  type: 'sample',
+  items: ['pitch.full']
+} as SchemaDoc, library, 0, 0);
+assert.equal(alone.pitchX, 0);
+assert.equal(alone.pitchY, 0);
+
 const exercise = buildScene({
   items: ['pitch.full', { player: { name: 8, team: 'blue', x: 34, y: 8 } }]
 } as SchemaDoc, library, 0, 0);
 const placed = exercise.players[0];
 near(placed.x, 34, 'exercice x');
 near(placed.y, 8, 'exercice y');
+const emptied = buildScene({ items: ['pitch.full'] } as SchemaDoc, library, 0, 0);
+assert.equal(emptied.pitchX, 0);
+assert.equal(emptied.pitchY, 0);
 const goal = exercise.marks.find(mark => Math.abs(mark.y) < 1e-6);
 assert.ok(goal, 'but du bas');
 near(goal.x, 34, 'but x');

@@ -1,0 +1,1 @@
+- faire les fleches d'action de la meme couleur que le joueur.

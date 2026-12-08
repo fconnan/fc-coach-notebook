@@ -79,11 +79,6 @@ export interface PlayBall {
   ref?: string;
 }
 
-export interface PlayStep {
-  name: string;
-  at: number;
-}
-
 export interface ResolvedAction {
   playerId: string;
   index: number;
@@ -123,7 +118,6 @@ export interface SampleBall {
 export interface PlayResult {
   actions: ResolvedAction[];
   duration: number;
-  steps: PlayStep[];
   errors: string[];
   sampleAt(time: number): { players: SamplePlayer[]; balls: SampleBall[] };
   possessionAt(playerId: string, time: number): boolean;
@@ -677,13 +671,13 @@ function sliceAt(ball: LiveBall, time: number): Slice | null {
   return found;
 }
 
-export function resolvePlay(players: PlayPlayer[], balls: PlayBall[], steps: PlayStep[], speed: ActionSpeed = ACTION_SPEED): PlayResult {
+export function resolvePlay(players: PlayPlayer[], balls: PlayBall[], speed: ActionSpeed = ACTION_SPEED): PlayResult {
   const errors: string[] = [];
   const { nodes, byPlayer } = lay(players, errors, speed);
   const byId = breakCycles(nodes, byPlayer, errors);
   schedule(nodes, byPlayer, byId, errors);
   const live = settleBalls(players, balls, nodes, errors);
-  const duration = Math.max(0, ...nodes.map(node => node.end), ...steps.map(step => step.at), 0);
+  const duration = Math.max(0, ...nodes.map(node => node.end), 0);
   const received = new Map(receptionHosts(players).map(item => [item.ref, item.end]));
   const met = new Map<string, 'start' | 'end'>();
   for (const node of nodes) {
@@ -710,13 +704,9 @@ export function resolvePlay(players: PlayPlayer[], balls: PlayBall[], steps: Pla
     received: received.get(node.action.ref),
     met: node.action.id ? met.get(node.action.id) : undefined
   }));
-  const named = steps
-    .map(step => ({ name: step.name || 'Temps', at: typeof step.at === 'number' && step.at > 0 ? step.at : 0 }))
-    .sort((a, b) => a.at - b.at);
   return {
     actions,
     duration,
-    steps: named,
     errors,
     sampleAt(time: number) {
       const t = Math.max(0, time);

@@ -3,7 +3,7 @@ import { readSchema } from './layout';
 import { ACTION_SPEED } from './play';
 import { buildInspector } from './inspectorBuild';
 import { settingsGroups } from './settingsInspector';
-import { DEFAULT_VISIBILITY, formatSettings, readSettings, seenFloor } from './viewStyles';
+import { DEFAULT_PITCH, DEFAULT_PITCHES, DEFAULT_PROPERTIES, DEFAULT_VISIBILITY, formatSettings, readSettings, seenFloor } from './viewStyles';
 import { parse } from 'yaml';
 
 const app = settingsGroups({
@@ -49,8 +49,11 @@ const stored = readSettings(parse(formatSettings({
   params: {},
   toolbar: [],
   styles: [],
+  pitch: DEFAULT_PITCH,
+  pitches: DEFAULT_PITCHES,
   speed: { ...ACTION_SPEED },
-  visibility: DEFAULT_VISIBILITY
+  visibility: DEFAULT_VISIBILITY,
+  properties: DEFAULT_PROPERTIES
 })));
 assert.equal(stored?.visibility.thumb.line, 1);
 
@@ -87,11 +90,34 @@ const blank = {
   canDelete: false
 };
 const page = buildInspector(blank);
-assert.equal(page.tabs.some(tab => tab.id === 'params'), false);
-assert.ok(page.tabs.some(tab => tab.id === 'speed'));
-assert.ok(page.tabs.some(tab => tab.id === 'visibility'));
-const engine = page.tabs.find(tab => tab.id === 'engine');
-assert.equal(engine?.groups.some(group => group.id === 'engine-visibility' || group.fields.some(field => field.id === 'engine:action.speed')), false);
+const params = page.tabs.find(tab => tab.label === 'Paramètres');
+assert.deepEqual(params?.groups.map(group => group.id), ['actions', 'engine-view']);
+assert.equal(params?.groups[0]?.fields[0]?.id, 'engine:action.past');
+assert.equal(params?.groups[0]?.fields[0]?.value, 'false');
+assert.equal(params?.groups[1]?.title, 'Vue');
+assert.equal(page.tabs.some(tab => tab.label === 'Défauts'), false);
+assert.ok(page.tabs.some(tab => tab.label === 'Vitesses'));
+assert.ok(page.tabs.some(tab => tab.label === 'Lisibilité'));
+const engine = page.tabs.find(tab => tab.label === 'Moteur');
+assert.equal(engine?.groups.some(group => group.id === 'engine-view' || group.id === 'engine-visibility' || group.fields.some(field => field.id === 'engine:action.speed' || field.id === 'engine:action.past')), false);
+
+const named = buildInspector({
+  ...blank,
+  defaults: [
+    { element: 'player', key: 'shape', names: ['token'], current: '', declared: 'token' },
+    { element: 'object.ball', key: 'shape', names: ['panels'], current: '', declared: 'panels' }
+  ],
+  pitch: {
+    styles: DEFAULT_PITCHES,
+    current: '',
+    edit: false,
+    fallback: DEFAULT_PITCH,
+    options: []
+  }
+});
+const defaults = named.tabs.find(tab => tab.label === 'Défauts');
+assert.deepEqual(defaults?.groups.map(group => group.title), ['Terrains', 'Joueur', 'Ballon']);
+assert.deepEqual(defaults?.groups.map(group => group.id), ['pitches', 'defaults-player', 'defaults-object.ball']);
 
 const drawn = buildInspector({
   ...blank,

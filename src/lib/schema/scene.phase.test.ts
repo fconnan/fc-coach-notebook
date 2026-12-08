@@ -48,8 +48,7 @@ const doc = {
         actions: [{ dribble: { to: { x: 30, y: 24 } } }]
       }
     }
-  ],
-  steps: [{ name: 'Passe', at: 0 }]
+  ]
 } as SchemaDoc;
 
 const passTime = Math.max(0.2, Math.hypot(10, 4) / ACTION_SPEED.pass);
@@ -59,7 +58,6 @@ const start = buildScene(doc, library, 0);
 assert.equal(start.balls.length, 1);
 assert.ok(Math.abs(start.balls[0].x - 10) < 1.5, `ballon au passeur ${start.balls[0].x}`);
 assert.equal(start.arrows.filter(arrow => arrow.ref?.includes('/actions/')).length, 2);
-assert.equal(start.steps[0]?.name, 'Passe');
 const passer = start.players.find(item => item.id === 'blue:9');
 assert.equal(passer?.owns, false);
 
@@ -207,5 +205,11 @@ const carried = held.balls[0];
 const aside = (seven.radius ?? 1) + (carried.radius ?? 0) * 0.3;
 assert.ok(carried.x - seven.x >= aside, `ballon sur le côté ${carried.x - seven.x}, écart ${aside}`);
 assert.ok(Math.abs(carried.y - seven.y) < 0.05, `même hauteur ${carried.y}`);
+
+const later = passTime + dribbleTime + 1;
+const gone = buildScene(doc, library, later).arrows.filter(arrow => arrow.ref?.includes('/actions/'));
+const kept = buildScene({ ...doc, past: true }, library, later).arrows.filter(arrow => arrow.ref?.includes('/actions/'));
+assert.equal(gone.length, 0);
+assert.equal(kept.length, 2);
 
 console.log('phase ok');

@@ -211,9 +211,14 @@ console.log('layout ok');
 const paced = readSchema('version: fccn-schema:1\nparams:\n  - $action.speed: { run: 8 }\nitems: []\n');
 assert.equal(paced.speed?.run, 8);
 assert.equal(paced.speed?.dribble, undefined);
-const stepped = readSchema('version: fccn-schema:1\nitems: []\nsteps:\n  - { name: Tir, at: 1.5 }\n');
-assert.equal(stepped.steps?.[0]?.name, 'Tir');
-assert.equal(stepped.steps?.[0]?.at, 1.5);
+const kept = readSchema('version: fccn-schema:1\nparams:\n  - $action.past: true\nitems: []\n');
+assert.equal(kept.past, true);
+assert.throws(() => readSchema('version: fccn-schema:1\nparams:\n  - $action.past: yes\n'), SchemaLayoutError);
+assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $view.pivot: 270\n').pivot, 270);
+assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $view.pivot: 0\n').pivot, 0);
+assert.throws(() => readSchema('version: fccn-schema:1\nparams:\n  - $view.pivot: 45\n'), SchemaLayoutError);
+const keptSteps = readSchema('version: fccn-schema:1\nitems: []\nsteps:\n  - { name: Tir, at: 1.5 }\n');
+assert.equal('steps' in keptSteps, false);
 assert.throws(() => readSchema('version: fccn-schema:1\nparams:\n  - $action.speed: { run: 0 }\n'), SchemaLayoutError);
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'fccn-when-'));

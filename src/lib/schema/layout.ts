@@ -1,13 +1,16 @@
 import { parse } from 'yaml';
 import type { SchemaDoc } from './types';
 
-export const CATEGORIES = ['version', 'params', 'items', 'steps'] as const;
+export const CATEGORIES = ['version', 'params', 'items'] as const;
 
 /** Nom du document, écrit juste après `version`, hors de `params`. */
 export const HEAD_KEYS = ['name'] as const;
 
 /** Anciennes sections. Elles sont refusées : tout est dans `params`. */
 const RETIRED = ['settings', 'parameters', 'define', 'defaults', 'styles'] as const;
+
+/** Anciens chapitres de la timeline. Ils ne pilotent pas le jeu et sont ignorés. */
+const SKIPPED = ['steps'] as const;
 
 /**
  * Réglage du moteur : `$catégorie.champ` dans le YAML, champ interne de `SchemaDoc`.
@@ -52,6 +55,7 @@ export const ENGINE_PATHS: EnginePath[] = [
   { category: 'action', field: 'role', internal: 'actor', overridable: false, legacy: 'actor' },
   { category: 'action', field: 'trace', internal: 'trace', overridable: false, legacy: 'trace' },
   { category: 'action', field: 'speed', internal: 'speed', overridable: false, legacy: 'speed' },
+  { category: 'action', field: 'past', internal: 'past', overridable: false, legacy: '' },
   { category: 'view', field: 'pivot', internal: 'pivot', overridable: false, legacy: 'pivot' },
   { category: 'view', field: 'perspective', internal: 'perspective', overridable: false, legacy: 'perspective' },
   { category: 'display', field: 'scale', internal: 'sizes', overridable: false, legacy: '' },
@@ -191,9 +195,9 @@ function readVisibility(current: unknown, surface: string, value: unknown, writt
     throw new SchemaLayoutError(`Clé ${written} inconnue dans params`);
   }
   if (!isRecord(value)) throw new SchemaLayoutError(`${written} doit être un groupe`);
-  const floor: { line?: number; text?: number; token?: number } = {};
+  const floor: { line?: number; text?: number; token?: number; label?: number } = {};
   for (const [key, item] of Object.entries(value)) {
-    if (key !== 'line' && key !== 'text' && key !== 'token') {
+    if (key !== 'line' && key !== 'text' && key !== 'token' && key !== 'label') {
       throw new SchemaLayoutError(`Clé ${key} inconnue dans ${written}`);
     }
     if (typeof item !== 'number' || !Number.isFinite(item) || item <= 0) {
@@ -220,6 +224,13 @@ function flattenScalars(value: unknown, prefix: string): Record<string, string |
     Object.assign(out, flattenScalars(item, path));
   }
   return out;
+}
+
+/** Rotations du schéma : un quart de tour, rien d'autre. */
+export const PIVOT_TURNS = [0, 90, 180, 270] as const;
+
+export function pivotTurn(value: unknown): (typeof PIVOT_TURNS)[number] | null {
+  return (PIVOT_TURNS as readonly unknown[]).includes(value) ? value as (typeof PIVOT_TURNS)[number] : null;
 }
 
 function assignEngine(out: Record<string, unknown>, spec: EnginePath, value: unknown, written: string): void {
@@ -252,6 +263,12 @@ function assignEngine(out: Record<string, unknown>, spec: EnginePath, value: unk
   if (spec.internal === 'speed') {
     out.speed = readSpeed(value);
     return;
+  }
+  if (spec.internal === 'past' && typeof value !== 'boolean') {
+    throw new SchemaLayoutError('$action.past vaut true ou false');
+  }
+  if (spec.internal === 'pivot' && pivotTurn(value) === null) {
+    throw new SchemaLayoutError('$view.pivot vaut 0, 90, 180 ou 270');
   }
   out[spec.internal] = value;
   if (spec.internal === 'trace') out.trajectory = value;
@@ -390,6 +407,7 @@ export function normalizeSchema(raw: unknown): SchemaDoc {
     if ((RETIRED as readonly string[]).includes(key)) {
       throw new SchemaLayoutError(`${key} : regroupés dans params`);
     }
+    if ((SKIPPED as readonly string[]).includes(key)) continue;
     if (!(CATEGORIES as readonly string[]).includes(key) && !(HEAD_KEYS as readonly string[]).includes(key)) {
       throw new SchemaLayoutError(`Clé ${key} hors catégorie (${CATEGORY_LIST})`);
     }
@@ -407,9 +425,7 @@ export function normalizeSchema(raw: unknown): SchemaDoc {
     version: raw.version === undefined ? undefined : String(raw.version)
   };
   const items = asList<NonNullable<SchemaDoc['items']>[number]>(raw.items, 'items');
-  const steps = asList<NonNullable<SchemaDoc['steps']>[number]>(raw.steps, 'steps');
   if (items) out.items = items.map(normalizeItem) as NonNullable<SchemaDoc['items']>;
-  if (steps) out.steps = steps;
   return out;
 }
 

@@ -66,7 +66,11 @@ export function resolveCall(
   throw new SchemaLayoutError(`nom inconnu : ${call.type}${hint}`);
 }
 
+const ELEMENT_KINDS = new Set(['object', 'pitch', 'shape', 'formation', 'zone', 'player', 'arrow']);
+
 function linkedEntry(doc: SchemaDoc, library: Map<string, LibraryEntry>): LibraryEntry | undefined {
+  // Un schéma pose ses objets. Le dernier terrain restant n’en fait pas une variante.
+  if (doc.type ? !ELEMENT_KINDS.has(doc.type) : !doc.id) return undefined;
   const link = inheritedCall(doc);
   if (!link) return undefined;
   return resolveCall(library, link);

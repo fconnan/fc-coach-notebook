@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { loadLibrary } from './library';
+import { readSchema } from './layout';
 import { activeItems, callDefaults, paramValues, pickAsset, resolveParams, writeDefaults } from './parameters';
 import { buildScene, elementScene, paramChoicePreview } from './scene';
 import type { ItemSpec, LibraryEntry, SchemaDoc, SvgAsset } from './types';
@@ -156,8 +157,14 @@ assert.equal(paramValues(base, { team: 'white', shape: 'token', '$render.theme':
 assert.equal(paramValues(base, { team: 'white', shape: 'token', '$render.theme': 'dark' }, loaded).line, '#ffffff');
 assert.equal(base.svgs.find(item => item.when.shape === 'token')?.when.shape, 'token');
 assert.equal(base.svgs.find(item => item.when.shape === 'arms')?.viewBox, '-37 -34 74 54');
-assert.equal(ball.svgs[0]?.when && Object.keys(ball.svgs[0].when).length, 0);
-assert.equal(rect.svgs.find(item => item.when.shape === 'cross')?.fixed, true);
+assert.equal(ball.svgs.find(item => item.when.shape === 'panels')?.when.shape, 'panels');
+assert.equal(ball.svgs.find(item => item.when.shape === 'tactical-board')?.when.shape, 'tactical-board');
+assert.equal(ball.svgs.find(item => item.when.shape === 'touchtight')?.when.shape, 'touchtight');
+assert.equal(ball.svgs.find(item => item.when.shape === 'chatgpt')?.when.shape, 'chatgpt');
+assert.equal(ball.svgs.find(item => item.when.shape === 'pentagon')?.when.shape, 'pentagon');
+assert.equal(rect.svgs.length, 1);
+assert.equal(rect.svgs[0]?.fixed, true);
+assert.equal(Object.keys(rect.svgs[0]?.when || {}).length, 0);
 const painted = elementScene({
   id: 'sample.temp',
   type: 'sample',
@@ -171,19 +178,13 @@ assert.equal(painted.includes('Joueur bleu'), false);
 const face = elementScene(base.doc, loaded);
 assert.match(face, />8</);
 assert.equal(face.includes('Joueur bleu'), false);
-const cross = elementScene({
-  id: 'sample.temp',
-  type: 'sample',
-  parameters: [{ 'pitch.shape': 'cross' }],
-  items: ['pitch.rect']
-} as SchemaDoc, loaded);
-const plain = elementScene({
+const marked = elementScene({
   id: 'sample.temp',
   type: 'sample',
   items: ['pitch.rect']
 } as SchemaDoc, loaded);
-assert.match(cross, /<line x1="10"/);
-assert.equal(plain.includes('<line x1="10"'), false);
+assert.match(marked, /<line x1="10"/);
+assert.match(marked, /<line [^>]*y1="10"/);
 
 const carried = `version: fccn-schema:1
 items:
@@ -210,5 +211,39 @@ assert.match(edited, /id="lines"/);
 assert.match(edited, />1</);
 assert.equal(thumb.includes('id="lines"'), false);
 assert.match(thumb, />1</);
+
+const carriedBall = elementScene({
+  id: 'sample.temp',
+  type: 'sample',
+  items: ['pitch.half-attack', { player: { name: 6, x: 20, y: 20, ball: true } }]
+} as SchemaDoc, loaded, 0, 0, false, { 'object.ball': { shape: 'tactical-board' } }, undefined, 'light', false, {
+  ppm: 8,
+  rules: { line: 1.5, text: 11, token: 18 }
+});
+assert.match(carriedBall, /#ffbe19/);
+const ballRadiusShown = Number(carriedBall.slice(0, carriedBall.indexOf('#ffbe19')).match(/scale\(([0-9.]+) -/g)?.pop()?.match(/[0-9.]+/)?.[0]) * 100;
+const playerRadiusShown = Number(carriedBall.match(/data-radius="([0-9.]+)"/)?.[1]);
+assert.ok(ballRadiusShown > 0 && playerRadiusShown > 0);
+assert.ok(ballRadiusShown < playerRadiusShown * 0.5, `ballon ${ballRadiusShown} joueur ${playerRadiusShown}`);
+const panelsBall = elementScene({
+  id: 'sample.temp',
+  type: 'sample',
+  items: ['pitch.half-attack', { player: { name: 6, x: 20, y: 20, ball: true } }]
+} as SchemaDoc, loaded, 0, 0, false, {}, undefined, 'light', false, {
+  ppm: 8,
+  rules: { line: 1.5, text: 11, token: 18 }
+});
+assert.equal(panelsBall.includes('#ffbe19'), false);
+const panelsScale = Number(panelsBall.slice(0, panelsBall.indexOf('r="100"')).match(/scale\(([0-9.]+) -/g)?.pop()?.match(/[0-9.]+/)?.[0]);
+const panelsDiameter = panelsScale * 200;
+assert.ok(panelsDiameter > 0.5 && panelsDiameter < 18 / 8, `diamètre ${panelsDiameter}`);
+const onPage = readSchema(writeDefaults(
+  'version: fccn-schema:1\nitems:\n  - pitch.half-attack\n  - player: { name: 6, x: 20, y: 20, ball: true }\n',
+  'object.ball',
+  'shape',
+  'tactical-board'
+));
+const pageBall = elementScene(onPage, loaded, 0, 0, false, { 'object.ball': { shape: 'panels' } });
+assert.match(pageBall, /#ffbe19/);
 
 console.log('parameters ok');

@@ -4,7 +4,8 @@
   import { applyParams } from '$lib/schema/params';
   import { liveElementPreview } from '$lib/schema/preview';
   import { readSchema } from '$lib/schema/layout';
-  import { seenFloor, settings } from '$lib/schema/viewStyles';
+  import type { ParamSession } from '$lib/schema/parameters';
+  import { seenFloor, settings, styledSession } from '$lib/schema/viewStyles';
   import { dottedId, groundColor, thumbSvg } from '$lib/schema/scene';
   import { readSvg } from '$lib/schema/svg';
   import { generateTrajectory } from '$lib/trajectory';
@@ -19,8 +20,9 @@
     const shape = kind;
     const mode = $uiDark ? 'dark' : 'light';
     const rules = $settings.visibility.thumb;
+    const session = styledSession($settings);
     let alive = true;
-    void paint(target, shape, mode, rules).then(svg => {
+    void paint(target, shape, mode, rules, session).then(svg => {
       if (!alive) return;
       markup = svg;
       ground = groundColor(svg);
@@ -45,7 +47,7 @@
     return applyParams(source.replace(/<script\b[\s\S]*?<\/script>/gi, ''), {});
   }
 
-  async function paint(target: string, shape: 'yaml' | 'svg', mode: 'dark' | 'light', rules: { line?: number; text?: number; token?: number }): Promise<string> {
+  async function paint(target: string, shape: 'yaml' | 'svg', mode: 'dark' | 'light', rules: { line?: number; text?: number; token?: number }, session: ParamSession): Promise<string> {
     try {
       const response = await fetch(`/api/elements?file=${encodeURIComponent(target)}`);
       const body = await response.json() as { source?: string };
@@ -58,7 +60,7 @@
       const preview = await liveElementPreview(source, dottedId(target.split('/').pop() || ''), mode, true);
       const sceneRules = { ...used };
       delete sceneRules.line;
-      return thumbSvg(preview.render(0, false, undefined, {}, undefined, { ppm: 0, pixels: 131, rules: sceneRules }), 131, used);
+      return thumbSvg(preview.render(0, false, undefined, session, undefined, { ppm: 0, pixels: 131, rules: sceneRules }), 131, used);
     } catch {
       return '';
     }

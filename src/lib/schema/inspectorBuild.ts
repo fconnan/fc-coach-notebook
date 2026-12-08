@@ -1,11 +1,12 @@
-import { engineCategories, type EngineField } from './engineFields';
+import { engineCategories, engineField, type EngineField } from './engineFields';
+import { PIVOT_TURNS, pivotTurn } from './layout';
 import type { InspectorField, InspectorGroup, InspectorOption, InspectorTab } from '$lib/components/layout/inspector';
 import type { ActionSpeed } from './play';
 import type { ParamSession } from './parameters';
-import { settingsGroups, type DefaultSlot } from './settingsInspector';
+import { settingsGroups, type DefaultSlot, type SettingsValues } from './settingsInspector';
 import type { ArrowStyle, ShapeStyle } from './shapeStyle';
 import type { SchemaDoc } from './types';
-import type { VisibilitySettings } from './viewStyles';
+import { DEFAULT_PROPERTIES, type PropertyTab, type VisibilitySettings } from './viewStyles';
 
 export interface InspectorParam {
   key: string;
@@ -38,6 +39,7 @@ export interface InspectorInput {
   appSpeed: ActionSpeed;
   appVisibility: VisibilitySettings;
   appParams: ParamSession;
+  pitch?: SettingsValues['pitch'];
   params: InspectorParam[];
   name: string;
   args: Record<string, unknown> | null;
@@ -53,6 +55,8 @@ export interface InspectorInput {
   canAdd: boolean;
   canRemove: boolean;
   canDelete: boolean;
+  /** Onglets du fond. Absent : la disposition par défaut. */
+  properties?: PropertyTab[];
 }
 
 const COLOR_KEYS = new Set(['color', 'ink', 'line', 'fill', 'stripe', 'shade', 'around']);
@@ -85,20 +89,29 @@ function pageValue(doc: SchemaDoc, field: EngineField): string {
 
 function fieldOf(field: EngineField, value: string): InspectorField {
   const base = { id: `engine:${field.path}`, label: field.label, value };
+  if (field.path === 'view.pivot') {
+    return {
+      ...base,
+      kind: 'choice',
+      value: String(pivotTurn(Number(value)) ?? 0),
+      clear: false,
+      options: PIVOT_TURNS.map(item => ({ value: String(item), label: `${item}°` }))
+    };
+  }
   if (field.kind === 'bool') return { ...base, kind: 'bool' };
   if (field.kind === 'choice') return { ...base, kind: 'choice', options: (field.options || []).map(item => ({ value: item, label: item })) };
   if (field.kind === 'color') return { ...base, kind: 'color', live: true };
   if (field.kind === 'share') return { ...base, kind: 'text' };
   if (field.kind === 'number') {
-    const live = field.path === 'view.perspective' || field.path === 'view.pivot';
+    const live = field.path === 'view.perspective';
     return {
       ...base,
       kind: 'number',
       live,
       wide: live,
-      min: field.path === 'view.perspective' ? 0 : field.path === 'view.pivot' ? -180 : undefined,
-      max: field.path === 'view.perspective' ? 60 : field.path === 'view.pivot' ? 180 : undefined,
-      step: field.path === 'view.perspective' || field.path === 'view.pivot' ? 1 : undefined
+      min: live ? 0 : undefined,
+      max: live ? 60 : undefined,
+      step: live ? 1 : undefined
     };
   }
   const wide = field.kind === 'list' || field.kind === 'object' || field.field === 'view-box' || field.field === 'boundary';
@@ -157,7 +170,7 @@ function engineGroups(doc: SchemaDoc | null, args: Record<string, unknown> | nul
   const groups: InspectorGroup[] = [];
   for (const category of engineCategories()) {
     if (category.id === 'visibility') continue;
-    const fields = category.fields.filter(field => field.path !== 'action.speed' && (page || field.overridable));
+    const fields = category.fields.filter(field => field.path !== 'action.speed' && field.path !== 'action.past' && (page || field.overridable));
     if (!fields.length) continue;
     const shown = fields.map(field => fieldOf(field, page && doc ? pageValue(doc, field) : textOf(args?.[field.internal])));
     if (!page && shown.every(field => field.value === '') && category.id !== 'layer' && category.id !== 'size' && category.id !== 'drawing') continue;
@@ -204,30 +217,106 @@ function keep(id: InspectorTab['id'], label: string, groups: InspectorGroup[]): 
   return alive(groups) ? { id, label, groups } : null;
 }
 
+/** Les groupes du fond, indexés par l'identifiant de bloc des réglages. */
+function indexGroups(groups: InspectorGroup[]): Map<string, InspectorGroup[]> {
+  const map = new Map<string, InspectorGroup[]>();
+  const add = (id: string, group: InspectorGroup) => {
+    const list = map.get(id);
+    if (list) list.push(group);
+    else map.set(id, [group]);
+  };
+  for (const group of groups) {
+    if (group.id === 'pitches') add('pitch', group);
+    else if (group.id.startsWith('defaults-')) add(group.id.slice('defaults-'.length), group);
+    else if (group.id.startsWith('visibility-')) add(`visibility.${group.id.slice('visibility-'.length)}`, group);
+    else if (group.id.startsWith('engine-')) add(group.id.slice('engine-'.length), group);
+    else if (group.id === 'layout') add('place', group);
+    else add(group.id, group);
+  }
+  return map;
+}
+
+function takeBlocks(id: string, bag: Map<string, InspectorGroup[]>, used: Set<string>): InspectorGroup[] {
+  if (id === 'visibility') {
+    const parts = ['visibility.schema', 'visibility.thumb', 'visibility.print'].filter(part => !used.has(part) && bag.get(part)?.length);
+    if (!parts.length) return [];
+    used.add('visibility');
+    for (const part of parts) used.add(part);
+    return parts.flatMap(part => bag.get(part) || []);
+  }
+  if (used.has(id)) return [];
+  const found = bag.get(id) || [];
+  if (!found.length) return [];
+  used.add(id);
+  return found;
+}
+
+function arrangeProperties(layout: PropertyTab[] | undefined, bag: Map<string, InspectorGroup[]>): InspectorTab[] {
+  const source = layout ?? DEFAULT_PROPERTIES;
+  const used = new Set<string>();
+  const tabs: InspectorTab[] = [];
+  source.forEach((entry, index) => {
+    const groups: InspectorGroup[] = [];
+    for (const block of entry.blocks) {
+      const found = takeBlocks(block.id, bag, used);
+      if (!found.length) continue;
+      if (block.title && found.length === 1) groups.push({ ...found[0], title: block.title });
+      else groups.push(...found);
+    }
+    if (!alive(groups)) return;
+    const id = entry.name && !tabs.some(tab => tab.id === entry.name) ? entry.name : `onglet-${index}`;
+    tabs.push({ id, label: entry.name, groups });
+  });
+  return tabs;
+}
+
+function pageGroups(input: InspectorInput): InspectorGroup[] {
+  const groups: InspectorGroup[] = [];
+  const past = engineField('action.past');
+  if (past) {
+    groups.push({
+      id: 'actions',
+      title: 'Actions',
+      fields: [{
+        id: `engine:${past.path}`,
+        label: past.label,
+        kind: 'bool',
+        value: input.doc?.past === true ? 'true' : 'false'
+      }]
+    });
+  }
+  if (input.author.length) {
+    groups.push({
+      id: 'author',
+      title: 'Fichier',
+      fields: input.author.map(item => paramField({ key: item.key, names: item.names, current: item.value }))
+        .map(field => ({ ...field, id: field.id.replace('param:', 'author:') }))
+    });
+  }
+  const shared = settingsGroups({
+    defaults: input.defaults,
+    speed: input.doc?.speed || {},
+    visibility: input.doc?.visibility || {},
+    inherited: { speed: input.appSpeed, visibility: input.appVisibility, params: input.appParams },
+    pitch: input.pitch
+  });
+  groups.push(...shared.params, ...shared.speed, ...shared.visibility, ...engineGroups(input.doc, input.args, true, null), layoutGroup(input));
+  return groups;
+}
+
 /** Onglets du panneau, selon la sélection. Un onglet vide n'est pas retourné. */
 export function buildInspector(input: InspectorInput): { title: string; tabs: InspectorTab[] } {
-  const paramGroups: InspectorGroup[] = [];
-  let speedGroups: InspectorGroup[] = [];
-  let visibilityGroups: InspectorGroup[] = [];
+  const tabs: InspectorTab[] = [];
+  if (input.style) {
+    const style = keep('style', 'Style', [styleGroup(input.style, input.styles)]);
+    if (style) tabs.push(style);
+  }
   if (input.page) {
-    if (input.author.length) {
-      paramGroups.push({
-        id: 'author',
-        title: 'Fichier',
-        fields: input.author.map(item => paramField({ key: item.key, names: item.names, current: item.value }))
-          .map(field => ({ ...field, id: field.id.replace('param:', 'author:') }))
-      });
-    }
-    const shared = settingsGroups({
-      defaults: input.defaults,
-      speed: input.doc?.speed || {},
-      visibility: input.doc?.visibility || {},
-      inherited: { speed: input.appSpeed, visibility: input.appVisibility, params: input.appParams }
-    });
-    paramGroups.push(...shared.params);
-    speedGroups = shared.speed;
-    visibilityGroups = shared.visibility;
-  } else if (!input.knot) {
+    tabs.push(...arrangeProperties(input.properties, indexGroups(pageGroups(input))));
+    return { title: 'Fond', tabs };
+  }
+  const paramGroups: InspectorGroup[] = [];
+  if (!input.knot) {
     const fields: InspectorField[] = [];
     if (input.label === 'Joueur' || input.name) fields.push({ id: 'name', label: 'Nom', kind: 'text', value: input.name });
     if (input.label === 'Joueur') {
@@ -251,28 +340,12 @@ export function buildInspector(input: InspectorInput): { title: string; tabs: In
       }
       paramGroups.push({ id: 'gesture', title: 'Geste', fields: gesture });
     }
-  }
-
-  const tabs: InspectorTab[] = [];
-  if (input.style) {
-    const style = keep('style', 'Style', [styleGroup(input.style, input.styles)]);
-    if (style) tabs.push(style);
-  }
-  if (!input.knot) {
     const params = keep('params', 'Paramètres', paramGroups);
     if (params) tabs.push(params);
-  }
-  if (input.page) {
-    const speed = keep('speed', 'Vitesses', speedGroups);
-    const visibility = keep('visibility', 'Lisibilité', visibilityGroups);
-    if (speed) tabs.push(speed);
-    if (visibility) tabs.push(visibility);
-  }
-  if (!input.knot) {
-    const engine = keep('engine', 'Moteur', engineGroups(input.doc, input.args, input.page, input.page ? null : input.arrow));
+    const engine = keep('engine', 'Moteur', engineGroups(input.doc, input.args, false, input.arrow));
     if (engine) tabs.push(engine);
   }
   const layout = keep('layout', 'Disposition', [layoutGroup(input)]);
   if (layout) tabs.push(layout);
-  return { title: input.page ? 'Fond' : input.label, tabs };
+  return { title: input.label, tabs };
 }

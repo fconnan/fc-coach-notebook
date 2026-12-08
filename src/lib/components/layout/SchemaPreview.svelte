@@ -27,7 +27,7 @@
   import { draftOf, type TrajectoryDraft } from '$lib/schema/arrowDraft';
   import { liveElementPreview, liveExercisePreview, loadExercisePreview, type ExercisePreview, type TrajectoryOverlay } from '$lib/schema/preview';
   import { titleOffset } from '$lib/schema/title';
-  import { seenFloor, settings, viewSession } from '$lib/schema/viewStyles';
+  import { seenFloor, settings, styledSession } from '$lib/schema/viewStyles';
   import type { SchemaDoc, TrajectorySpec } from '$lib/schema/types';
   import TrajectoryControls from './TrajectoryControls.svelte';
 
@@ -287,12 +287,12 @@
   });
   const schemaRules = $derived(seenFloor($settings.visibility.schema, pageDoc?.visibility?.schema));
   let ppm = $state(0);
-  const clock = $derived(active ? active.measure($viewSession, pace) : null);
-  const picture = $derived(active ? active.picture(time, editable, arrowOn && track && trackBase ? overlayOf(track, trackBase) : undefined, $viewSession, pace, ppm > 0 ? { ppm, rules: schemaRules } : undefined) : null);
+  const session = $derived(styledSession($settings, pageDoc));
+  const clock = $derived(active ? active.measure(session, pace) : null);
+  const picture = $derived(active ? active.picture(time, editable, arrowOn && track && trackBase ? overlayOf(track, trackBase) : undefined, session, pace, ppm > 0 ? { ppm, rules: schemaRules } : undefined) : null);
   const svg = $derived(picture?.svg ?? '');
   const ground = $derived(groundColor(svg));
   const titles = $derived(picture?.titles ?? []);
-  const steps = $derived(clock?.steps || active?.steps || []);
   const duration = $derived(clock?.duration ?? active?.duration ?? 0);
 
   $effect(() => {
@@ -372,11 +372,6 @@
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   });
-
-  function showStep(index: number) {
-    playing = false;
-    time = steps[index]?.at ?? 0;
-  }
 
   function seekTime(value: number) {
     playing = false;
@@ -3919,7 +3914,7 @@
 <svelte:window onkeydown={dropSelection} onpointerdown={hideMenu} />
 
 {#snippet animationBar()}
-  <AnimationBar {steps} {time} {duration} {playing} onstep={showStep} onseek={seekTime} onreset={resetAnimation} ontoggle={togglePlay} />
+  <AnimationBar {time} {duration} {playing} onseek={seekTime} onreset={resetAnimation} ontoggle={togglePlay} />
 {/snippet}
 
 <style>
