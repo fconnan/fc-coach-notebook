@@ -7,11 +7,13 @@
   import { applyExerciseDocument } from '$lib/workspace/exerciseFile';
   import { exerciseHtml } from '$lib/workspace/markdownHtml';
   import { registerExerciseSaver } from '$lib/workspace/exerciseDraft';
-  import { exercisePaths, persistCursor, screen } from '$lib/workspace/state';
+  import { consumeReturn, exercisePaths, persistCursor, screen } from '$lib/workspace/state';
+  import { followAddress } from '$lib/workspace/address';
   import type { LibraryEntry } from '$lib/schema/types';
   import RawWait from './RawWait.svelte';
   import SplitPane from './SplitPane.svelte';
   import SchemaEditor from './SchemaEditor.svelte';
+  import ExportMenu from './ExportMenu.svelte';
   import { schemaFill } from '$lib/schema/chrome';
 
   let { at, exerciseId = '', onclose }: { at: string; exerciseId?: string; onclose?: () => void } = $props();
@@ -190,6 +192,11 @@
 
   async function closeEditor() {
     if (!(await confirmLeaveEditors())) return;
+    const back = consumeReturn();
+    if (back) {
+      await followAddress(back, 'disk');
+      return;
+    }
     if (onclose) onclose();
     else showSeance();
   }
@@ -243,6 +250,7 @@
     </ButtonGroup>
     <p class="text-sm text-body">{status}</p>
     <div class="ms-auto flex items-center gap-2">
+      <ExportMenu only={exerciseId ? [exerciseId] : []} />
       <Button size="sm" color="brand" disabled={!dirty || saving} onclick={() => { void save(); }}>Sauver</Button>
       <Button size="sm" color="alternative" disabled={saving} onclick={() => { void closeEditor(); }}>Fermer</Button>
       <Button size="sm" color="alternative" disabled={saving} onclick={() => { void closeEditor(); }}>Annuler</Button>

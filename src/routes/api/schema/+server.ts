@@ -7,8 +7,9 @@ import { elementScene, libraryFor } from '$lib/schema/scene';
 import type { LibraryEntry } from '$lib/schema/types';
 import { isUuidFolder, markdownTitle } from '$lib/workspace/exerciseFile';
 import { renameToTitle } from '$lib/workspace/renameFolder';
+import { dataRoot } from '$lib/server/dataRoot';
 
-const root = path.resolve('data');
+const root = dataRoot();
 
 function inside(target: string): string | null {
   const abs = path.resolve(root, target);
@@ -40,7 +41,7 @@ async function findExerciseDir(id: string): Promise<string | null> {
   for (const file of files) {
     try {
       const data = JSON.parse(await readFile(file, 'utf8')) as { type?: string; id?: string };
-      if (data.type === 'fccn-exercise:0' && data.id === id) matches.push(path.dirname(file));
+      if (data.type === 'fccn-practice:0' && data.id === id) matches.push(path.dirname(file));
     } catch { /* index illisible */ }
   }
   const numbered = matches.find(dir => !isUuidFolder(path.basename(dir)));

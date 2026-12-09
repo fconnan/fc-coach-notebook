@@ -3,18 +3,17 @@
   import { onMount } from 'svelte';
   import { confirmLeaveEditors, registerEditorGate, type EditorGate } from '$lib/workspace/editorLeave';
   import { pages } from '$lib/stores/workspace';
-  import { deleteExercise, exercisePaths, navArea, seanceHeader, seasons, seasonSelection, showExercise, reorderExercises, saveSeasonExercises } from '$lib/workspace/state';
-  import { listExports, prepareExport, type ExportOffer, type PrintOrientation } from '$lib/export/run';
+  import { deleteExercise, exercisePaths, navArea, openLibraryPractice, seanceHeader, seasons, seasonSelection, showExercise, reorderExercises, saveSeasonExercises } from '$lib/workspace/state';
   import { exerciseHtml } from '$lib/workspace/markdownHtml';
   import { RowDrag } from '$lib/utils/rowDrag.svelte';
   import { matches } from '$lib/utils/search';
-  import { Alert, Button, ButtonGroup, Card, Heading, Modal, TableBody, TableBodyCell, TableBodyRow, TableHead, TableHeadCell } from 'flowbite-svelte';
+  import { Alert, Button, ButtonGroup, Card, Heading, TableBody, TableBodyCell, TableBodyRow, TableHead, TableHeadCell } from 'flowbite-svelte';
+  import ExportMenu from './ExportMenu.svelte';
   import { BarsOutline, PenOutline } from 'flowbite-svelte-icons';
   import AddExerciseButton from './AddExerciseButton.svelte';
   import ConfirmDelete, { plural, type DeleteRequest } from './ConfirmDelete.svelte';
   import RowActions from './RowActions.svelte';
   import QuietIconButton from './QuietIconButton.svelte';
-  import ExerciseEditor from './ExerciseEditor.svelte';
   import SchemaPreview from './SchemaPreview.svelte';
   import SearchTable from './SearchTable.svelte';
   import SessionText from './SessionText.svelte';
@@ -33,6 +32,7 @@
 
   let view = $state<View>(browser && sessionStorage.getItem(VIEW_KEY) === 'sheets' ? 'sheets' : 'table');
   let query = $state('');
+  let level = $state('');
   let editingPick = $state(false);
   let draft = $state<string[]>([]);
   let pickError = $state('');
@@ -48,7 +48,13 @@
       return page ? [page] : [];
     });
   });
-  const visiblePages = $derived(listed.filter(page => matches(query, page.name, ...COLUMNS.map(([, key]) => page.drill?.[key]))));
+  function difficultyRank(value: string | undefined): string {
+    return /^(\d)/.exec((value || '').trim())?.[1] || '';
+  }
+  const visiblePages = $derived(listed.filter(page => {
+    if (editingPick && level && difficultyRank(page.drill?.difficulty) !== level) return false;
+    return matches(query, page.name, ...COLUMNS.map(([, key]) => page.drill?.[key]));
+  }));
   const editable = $derived(!planning && view === 'table');
   const orderIds = $derived(planning && !editingPick ? seasonOrder : exerciseIds);
   const canReorder = $derived(view === 'table' && !editingPick);
@@ -57,6 +63,7 @@
     void $seanceHeader.id;
     void $navArea;
     query = '';
+    level = '';
     editingPick = false;
     draft = [];
     pickError = '';
@@ -121,168 +128,16 @@
     try { sessionStorage.setItem(VIEW_KEY, next); } catch { /* quota */ }
   }
 
-  onMount(() => {
-    const stop = registerEditorGate(pickGate);
-    void listExports().then(offers => { exportOffers = offers; }).catch(() => { exportOffers = []; });
-    const close = (event: MouseEvent) => {
-      const target = event.target;
-      if (target instanceof Element && target.closest('.export-menu')) return;
-      exportOpen = false;
-    };
-    document.addEventListener('click', close);
-    return () => {
-      stop();
-      document.removeEventListener('click', close);
-      releaseExport();
-    };
-  });
-
-  function releaseExport() {
-    if (exportUrl) URL.revokeObjectURL(exportUrl);
-    exportUrl = '';
-  }
-
-  function closeExport() {
-    exportTicket += 1;
-    exportBusy = false;
-    exportDialog = false;
-    exportReady = null;
-    exportFormat = '';
-    releaseExport();
-    exportError = '';
-  }
-
-  function exportLabelOf(name: string, format: string): string {
-    return `${name.toUpperCase()} : ${format.toUpperCase()}`;
-  }
-
-  async function runExport(name: string, format: string, orientation: PrintOrientation = 'landscape') {
-    const mine = ++exportTicket;
-    exportOpen = false;
-    exportReady = null;
-    exportFormat = format;
-    releaseExport();
-    exportError = '';
-    exportLabel = 'Préparation';
-    exportDone = 0;
-    exportTotal = 1;
-    exportBusy = true;
-    exportTitle = exportLabelOf(name, format);
-    exportDialog = true;
-    try {
-      const file = await prepareExport(name, format, (done, total, label) => {
-        if (mine !== exportTicket) return;
-        exportDone = done;
-        exportTotal = total;
-        exportLabel = label;
-      }, orientation);
-      if (mine !== exportTicket) return;
-      exportUrl = URL.createObjectURL(file.blob);
-      exportReady = { filename: file.filename, warning: file.warning || '' };
-      exportDone = exportTotal;
-    } catch (error) {
-      if (mine !== exportTicket) return;
-      exportError = error instanceof Error ? error.message : 'Export impossible';
-    } finally {
-      if (mine === exportTicket) exportBusy = false;
-    }
-  }
-
-  function downloadExport() {
-    if (!exportReady || !exportUrl) return;
-    const link = document.createElement('a');
-    link.href = exportUrl;
-    link.download = exportReady.filename;
-    link.click();
-  }
-
-  function printExport() {
-    const win = exportFrame?.contentWindow;
-    if (!win) return;
-    win.focus();
-    win.print();
-  }
-
-  function onExportKey(event: KeyboardEvent) {
-    if (!exportDialog || exportFormat !== 'html' || !exportReady) return;
-    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'p') return;
-    event.preventDefault();
-    event.stopPropagation();
-    printExport();
-  }
-
+  onMount(() => registerEditorGate(pickGate));
 
   function schemaAt(id: string): string {
     return $exercisePaths[id] || '';
   }
 
-  let editId = $state('');
-  let editOpen = $state(false);
-  let editClosing = false;
-  const editName = $derived($pages.find(page => page.id === editId)?.name || 'Exercice');
-  let seenBoard = '';
-  $effect(() => {
-    const key = `${$navArea}\0${$seanceHeader.id}`;
-    if (key === seenBoard) return;
-    seenBoard = key;
-    editOpen = false;
-    editId = '';
-  });
-
-  function finishEdit() {
-    editClosing = true;
-    editOpen = false;
-    editId = '';
-  }
-
-  async function openEdit(id: string) {
-    if (editOpen && editId === id) return;
-    if (editOpen && !(await confirmLeaveEditors())) return;
-    editClosing = true;
-    editId = id;
-    editOpen = true;
-    editClosing = false;
-  }
-
-  async function requestClose() {
-    if (editClosing) {
-      editClosing = false;
-      return;
-    }
-    if (!(await confirmLeaveEditors())) {
-      editOpen = true;
-      return;
-    }
-    finishEdit();
-  }
-
   let deleteRequest = $state<DeleteRequest | null>(null);
-  let exportOpen = $state(false);
-  let exportOffers = $state<ExportOffer[]>([]);
-  let exportDialog = $state(false);
-  let exportBusy = $state(false);
-  let exportTitle = $state('Exporter');
-  let exportLabel = $state('');
-  let exportDone = $state(0);
-  let exportTotal = $state(1);
-  let exportError = $state('');
-  let exportReady = $state<{ filename: string; warning: string } | null>(null);
-  let exportTicket = 0;
-  let exportUrl = $state('');
-  let exportFormat = $state('');
-  let exportFrame = $state<HTMLIFrameElement | null>(null);
-  const exportPercent = $derived(exportTotal > 0 ? Math.min(100, Math.round((exportDone / exportTotal) * 100)) : 0);
-  const exportHtml = $derived(exportFormat === 'html');
-
-  const exportItems = $derived(exportOffers.flatMap(offer => offer.formats.map(format => ({
-    name: offer.name,
-    format,
-    orientation: 'landscape' as const,
-    label: exportLabelOf(offer.name, format)
-  }))));
 
   function askDeleteExercise(id: string, name: string) {
-    const planned = $seasons.reduce((sum, season) => sum + season.slots.filter(slot => slot.session === $seanceHeader.id && slot.exercises?.includes(id)).length, 0);
+    const planned = $seasons.reduce((sum, season) => sum + season.categories.reduce((inner, category) => inner + category.slots.filter(slot => slot.session === $seanceHeader.id && slot.exercises?.includes(id)).length, 0), 0);
     deleteRequest = {
       title: 'Supprimer l’exercice',
       subject: 'L’exercice',
@@ -304,7 +159,7 @@
 
   <div class="flex items-center justify-between gap-3">
     <div class="inline-flex items-center gap-1">
-      <Heading tag="h2" class="text-xl">Exercices</Heading>
+      <Heading tag="h2" class="text-xl">Procédés</Heading>
       {#if !planning && view === 'sheets'}
         <AddExerciseButton />
       {:else if planning && view === 'table' && !editingPick}
@@ -313,21 +168,18 @@
     </div>
     <div class="flex items-center gap-3">
       {#if planning && view === 'table' && editingPick}
+        <label class="text-sm">Difficulté
+          <select class="ms-1 rounded-base border border-default-medium bg-neutral-primary-soft px-2 py-1" bind:value={level}>
+            <option value="">Toutes</option>
+            {#each ['1', '2', '3', '4', '5'] as rank (rank)}
+              <option value={rank}>{rank}/5</option>
+            {/each}
+          </select>
+        </label>
         <Button size="sm" color="brand" onclick={() => { void savePick(); }}>Sauver</Button>
         <Button size="sm" color="alternative" onclick={() => { void cancelPick(); }}>Annuler</Button>
       {/if}
-      <div class="export-menu relative">
-        <Button size="sm" color="alternative" disabled={exportDialog} aria-expanded={exportOpen} aria-haspopup="menu" onclick={() => { exportOpen = !exportOpen; }}>Exporter</Button>
-        {#if exportOpen}
-          <div class="export-list" role="menu">
-            {#each exportItems as item (`${item.name}-${item.format}-${item.orientation}`)}
-              <button type="button" role="menuitem" onclick={() => { void runExport(item.name, item.format, item.orientation); }}>{item.label}</button>
-            {:else}
-              <p>Aucun modèle</p>
-            {/each}
-          </div>
-        {/if}
-      </div>
+      <ExportMenu />
       <ButtonGroup size="sm" aria-label="Affichage des exercices">
         <Button size="sm" color={view === 'table' ? 'brand' : 'alternative'} onclick={() => { void showView('table'); }}>Tableau</Button>
         <Button size="sm" color={view === 'sheets' ? 'brand' : 'alternative'} onclick={() => { void showView('sheets'); }}>Fiches</Button>
@@ -350,11 +202,12 @@
     <Card size="xl" class="p-6">
       {#if drag.error}<Alert color="red" class="mb-3">{drag.error}</Alert>{/if}
       {#if pickError}<Alert color="red" class="mb-3">{pickError}</Alert>{/if}
-      <SearchTable bind:query placeholder="Rechercher un exercice" actions={planning ? undefined : addExercise}>
+      <SearchTable bind:query placeholder="Rechercher un procédé" actions={planning ? undefined : addExercise}>
         <TableHead>
           {#if editingPick}<TableHeadCell class="w-12 px-3"></TableHeadCell>{/if}
           <TableHeadCell class="w-20 px-3">Ordre</TableHeadCell>
           <TableHeadCell class="px-3">Nom</TableHeadCell>
+          {#if editingPick}<TableHeadCell class="px-3">Difficulté</TableHeadCell>{/if}
           {#each COLUMNS as [label] (label)}
             <TableHeadCell class="px-3">{label}</TableHeadCell>
           {/each}
@@ -373,7 +226,7 @@
               onclick={(event) => {
                 if (editingPick) return;
                 if (event.target instanceof Element && event.target.closest('button, a, input, textarea, select')) return;
-                if (planning) void openEdit(page.id);
+                if (planning) void openLibraryPractice(page.id);
                 else void showExercise(page.id);
               }}
             >
@@ -386,6 +239,7 @@
                 {/if}
               </TableBodyCell>
               <TableBodyCell class={cell}>{page.name}</TableBodyCell>
+              {#if editingPick}<TableBodyCell class={cell}>{page.drill?.difficulty || ''}</TableBodyCell>{/if}
               {#each COLUMNS as [label, key] (label)}
                 <TableBodyCell class="{cell} font-normal {key === 'duration' ? 'whitespace-nowrap' : ''}">{page.drill?.[key] || ''}</TableBodyCell>
               {/each}
@@ -395,21 +249,21 @@
               {#if editable}<TableBodyCell class="px-3 py-0"><RowActions ondelete={() => askDeleteExercise(page.id, page.name)} /></TableBodyCell>{/if}
             </TableBodyRow>
           {:else}
-            <TableBodyRow><TableBodyCell colspan={COLUMNS.length + (editingPick ? 4 : 3) + (editable ? 1 : 0)}>{query.trim() ? 'Aucun résultat' : planning ? 'Aucun exercice retenu' : 'Aucun exercice'}</TableBodyCell></TableBodyRow>
+            <TableBodyRow><TableBodyCell colspan={COLUMNS.length + (editingPick ? 5 : 3) + (editable ? 1 : 0)}>{query.trim() ? 'Aucun résultat' : planning ? 'Aucun procédé retenu' : 'Aucun procédé'}</TableBodyCell></TableBodyRow>
           {/each}
         </TableBody>
       </SearchTable>
     </Card>
   {:else}
     {#each listed as page (page.id)}
-      <Card size="xl" class="p-6">
+      <Card size="xl" class="relative p-6">
         {#if editingPick}<div class="mb-3">{@render pickBox(page.id, page.name)}</div>{/if}
+        <div class="absolute top-3 right-3">
+          <QuietIconButton label="Modifier" onclick={() => { if (planning) void openLibraryPractice(page.id); else void showExercise(page.id); }}><PenOutline size="sm" /></QuietIconButton>
+        </div>
         <div class="grid items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)]">
           <div class="exercise-frame flex min-h-0 flex-col overflow-hidden lg:h-0 lg:min-h-full">
-            <div class="mb-3 flex items-center gap-1">
-              <h3 class="text-[1.05rem] font-semibold">{page.name}</h3>
-              <QuietIconButton label="Modifier" onclick={() => { if (planning) void openEdit(page.id); else void showExercise(page.id); }}><PenOutline size="sm" /></QuietIconButton>
-            </div>
+            <h3 class="mb-3 text-[1.05rem] font-semibold">{page.name}</h3>
             <div class="exercise-md min-h-0 flex-1 overflow-x-hidden overflow-y-auto hide-title">
               {@html exerciseHtml(page)}
             </div>
@@ -418,78 +272,12 @@
         </div>
       </Card>
     {:else}
-      <Card size="xl" class="p-6">{planning && !editingPick ? 'Aucun exercice retenu' : 'Aucun exercice'}</Card>
+      <Card size="xl" class="p-6">{planning && !editingPick ? 'Aucun procédé retenu' : 'Aucun procédé'}</Card>
     {/each}
   {/if}
 </div>
 
 <ConfirmDelete bind:request={deleteRequest} />
-
-<svelte:window onkeydowncapture={onExportKey} />
-
-<Modal
-  title={exportTitle}
-  class={exportHtml ? 'export-preview-dialog' : ''}
-  bind:open={() => exportDialog, (next) => {
-    if (next === exportDialog) return;
-    if (!next) closeExport();
-    else exportDialog = true;
-  }}
-  size={exportHtml ? 'xl' : 'md'}
-  dismissable={!exportBusy}
-  outsideclose={!exportBusy}
->
-  {#if exportBusy}
-    <p class="mb-3 text-sm">{exportLabel}</p>
-    <div class="export-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={exportPercent} aria-label={exportLabel}>
-      <span style:width="{exportPercent}%"></span>
-    </div>
-    <p class="mt-2 text-right text-sm">{exportPercent} %</p>
-  {:else if exportError}
-    <Alert color="red">{exportError}</Alert>
-    <div class="mt-4 flex justify-end">
-      <Button color="alternative" onclick={closeExport}>Fermer</Button>
-    </div>
-  {:else if exportReady && exportHtml}
-    <div class="export-sheet">
-      {#if exportReady.warning}<Alert color="yellow">{exportReady.warning}</Alert>{/if}
-      <iframe class="export-preview" title={exportReady.filename} src={exportUrl} bind:this={exportFrame}></iframe>
-      <div class="flex justify-end gap-2">
-        <Button color="alternative" onclick={printExport}>Imprimer</Button>
-        <Button color="alternative" onclick={downloadExport}>Sauvegarder</Button>
-        <Button color="brand" href={exportUrl} target="_blank">Ouvrir</Button>
-      </div>
-    </div>
-  {:else if exportReady}
-    {#if exportReady.warning}<Alert color="yellow" class="mb-3">{exportReady.warning}</Alert>{/if}
-    <p class="text-sm">{exportReady.filename}</p>
-    <div class="mt-4 flex justify-end gap-2">
-      <Button color="alternative" onclick={downloadExport}>Télécharger</Button>
-      <Button color="brand" href={exportUrl} target="_blank">Ouvrir</Button>
-    </div>
-  {/if}
-</Modal>
-
-<Modal
-  title={editName}
-  class="exercise-dialog"
-  bind:open={() => editOpen, (next) => {
-    if (next === editOpen) return;
-    if (!next) void requestClose();
-    else editOpen = true;
-  }}
-  size="xl"
-  dismissable
-  outsideclose
->
-  {#if editOpen && editId}
-    {#key editId}
-      <div class="exercise-edit">
-        <ExerciseEditor at={schemaAt(editId)} exerciseId={editId} onclose={finishEdit} />
-      </div>
-    {/key}
-  {/if}
-</Modal>
 
 <style>
   .pick { accent-color: var(--color-brand); }
@@ -534,28 +322,6 @@
     transition: width 0.2s ease;
   }
   .hide-title :global(h1) { display: none; }
-  .exercise-edit {
-    display: flex;
-    flex: 1 1 auto;
-    height: 100%;
-    min-width: 0;
-    min-height: 0;
-    overflow: hidden;
-  }
-  .exercise-edit :global(> *) {
-    flex: 1 1 auto;
-    min-width: 0;
-    min-height: 0;
-  }
-  :global(dialog.exercise-dialog) {
-    width: min(96vw, 88rem);
-    height: min(92vh, 56rem);
-    max-width: none;
-    max-height: min(92vh, 56rem);
-  }
-  :global(dialog.exercise-dialog [data-part="body"]) {
-    overflow: hidden;
-  }
   .export-sheet {
     display: flex;
     flex: 1 1 auto;

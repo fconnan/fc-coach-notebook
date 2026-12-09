@@ -7,6 +7,7 @@
   import { toolbarTiles } from '$lib/schema/toolbar';
   import type { LibraryEntry } from '$lib/schema/types';
   import { settings, type ToolbarCall, type ToolbarCategory } from '$lib/schema/viewStyles';
+  import { familyLabel } from '$lib/workspace/catalog';
 
   let {
     categories,
@@ -20,7 +21,7 @@
 
   let browse = $state(false);
   let browseAt = $state(0);
-  let browseDir = $state('elements');
+  let browseDir = $state('components');
   let pending = $state<LibraryEntry | null>(null);
   let pendingArgs = $state<Record<string, string>>({});
 
@@ -135,7 +136,7 @@
 
   function openBrowse(index: number) {
     browseAt = index;
-    browseDir = 'elements';
+    browseDir = 'components';
     pending = null;
     pendingArgs = {};
     browse = true;
@@ -146,7 +147,7 @@
       pending = null;
       return;
     }
-    if (browseDir === 'elements') {
+    if (browseDir === 'components') {
       browse = false;
       return;
     }
@@ -248,12 +249,12 @@
     </div>
   {:else}
     <div class="browse">
-      {#if browseDir !== 'elements'}
+      {#if browseDir !== 'components'}
         <button type="button" onclick={backBrowse}>Retour</button>
       {/if}
       <div class="folders">
         {#each browseFolders as folder (folder)}
-          <button type="button" onclick={() => browseDir = `${browseDir}/${folder}`}>{folder}</button>
+          <button type="button" onclick={() => browseDir = `${browseDir}/${folder}`}>{browseDir === 'components' ? familyLabel(folder) : folder}</button>
         {/each}
       </div>
       <div class="icons">

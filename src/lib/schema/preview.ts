@@ -76,7 +76,7 @@ export async function liveElementPreview(source: string, elementId = '', mode: P
     doc.id = elementId;
     doc.type = elementKind(elementId);
   }
-  const names = libraryFor('elements', library);
+  const names = libraryFor('components', library);
   const scene = buildScene(doc, names, 0);
   return {
     duration: scene.duration,

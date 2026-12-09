@@ -214,7 +214,7 @@ async function loadSvgs(raw: RawElement, home: string): Promise<SvgAsset[]> {
 
 /** Éléments YAML. Les SVG ne sont lus que par les items `svg`. */
 export async function loadLibrary(dataRoot: string, skip = ''): Promise<LibraryEntry[]> {
-  const home = path.join(dataRoot, 'elements');
+  const home = path.join(dataRoot, 'components');
   const files: string[] = [];
   try { await walk(home, files); } catch { return []; }
   const raws = new Map<string, RawElement>();
@@ -308,7 +308,7 @@ function ownsSvg(items: SchemaDoc['items'], abs: string, yaml: string): boolean 
 /** Propriétés du premier YAML qui référence ce fichier SVG. */
 export async function svgOwnerProps(dataRoot: string, file: string): Promise<SvgFileMeta> {
   const abs = path.resolve(dataRoot, file);
-  const home = path.join(dataRoot, 'elements');
+  const home = path.join(dataRoot, 'components');
   if (!inside(path.resolve(dataRoot), abs) || !inside(home, abs)) return {};
   const files: string[] = [];
   try { await walk(home, files); } catch { return {}; }

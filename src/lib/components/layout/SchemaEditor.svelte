@@ -33,8 +33,6 @@
   import EditorFrame from './EditorFrame.svelte';
   import SplitPane from './SplitPane.svelte';
   import { attachViewChrome, detachViewChrome, pageWide, setPageWide, setViewFill, sideLock, uiDark } from '$lib/schema/chrome';
-  import { printNow } from '$lib/print/print';
-
   let {
     source,
     library,
@@ -1443,15 +1441,6 @@
         <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
         <path d="M15 4.5v15" stroke="currentColor" stroke-width="1.6"/>
         {#if !rightFold}<rect x="15.7" y="5.3" width="4" height="13.4" fill="currentColor" opacity="0.28"/>{/if}
-      </svg>
-    </button>
-  {/snippet}
-  {#snippet print()}
-    <button type="button" class="pane" aria-label="Imprimer" title="Imprimer" onclick={() => { void printNow({ kind: 'schema', at, id: exerciseId, source, element, elementId }); }}>
-      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-        <path d="M7 9V4.5h10V9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-        <path d="M6 16.5H4.8A1.3 1.3 0 0 1 3.5 15.2V10.8A1.3 1.3 0 0 1 4.8 9.5h14.4a1.3 1.3 0 0 1 1.3 1.3v4.4a1.3 1.3 0 0 1-1.3 1.3H18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-        <rect x="7" y="13.5" width="10" height="6" fill="none" stroke="currentColor" stroke-width="1.6"/>
       </svg>
     </button>
   {/snippet}

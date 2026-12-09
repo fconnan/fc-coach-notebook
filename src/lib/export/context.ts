@@ -3,9 +3,10 @@ import { pages, type Page } from '$lib/stores/workspace';
 import type { SeasonInfo } from '$lib/workspace/catalog';
 import { consignesCell, splitMarkdown, trainerLabel } from '$lib/workspace/model';
 import { renderMarkdown } from '$lib/workspace/markdownHtml';
-import { seasonCategory, sessionFields } from '$lib/workspace/sheetFields';
-import { exercisePaths, navArea, navItem, seanceHeader, seasonSelection, seasons, trainer } from '$lib/workspace/state';
+import { sessionFields } from '$lib/workspace/sheetFields';
+import { exercisePaths, navArea, navChild, navItem, seanceHeader, seasonSelection, seasons, trainer } from '$lib/workspace/state';
 import { schemaFigure } from './schemaFigure';
+import { selectPages } from './select';
 import { blankLegend, type SheetLegend } from './legend';
 
 const SCHEMA_MM = 72;
@@ -57,24 +58,29 @@ export interface ExportContext {
   exercises: ExportExercise[];
 }
 
-function seasonFor(list: SeasonInfo[], area: string, item: string, sessionId: string): SeasonInfo | null {
+function categoryFor(list: SeasonInfo[], area: string, item: string, child: string, sessionId: string) {
   if (!sessionId) return null;
   if (area === 'seasons') {
     const current = list.find(season => season.id === item);
-    if (current?.slots.some(slot => slot.session === sessionId)) return current;
+    const opened = current?.categories.find(category => category.id === child);
+    if (opened?.slots.some(slot => slot.session === sessionId)) return opened;
   }
-  return list.find(season => season.slots.some(slot => slot.session === sessionId)) ?? null;
+  for (const season of list) {
+    const found = season.categories.find(category => category.slots.some(slot => slot.session === sessionId));
+    if (found) return found;
+  }
+  return null;
 }
 
-function listedPages(): Page[] {
+function listedPages(only?: readonly string[]): Page[] {
   const all = get(pages);
-  if (get(navArea) !== 'seasons') return all;
-  const order = get(seasonSelection) ?? [];
-  const byId = new Map(all.map(page => [page.id, page]));
-  return order.flatMap(id => {
-    const page = byId.get(id);
-    return page ? [page] : [];
-  });
+  const listed = get(navArea) !== 'seasons'
+    ? all
+    : (get(seasonSelection) ?? []).flatMap(id => {
+      const page = all.find(item => item.id === id);
+      return page ? [page] : [];
+    });
+  return selectPages(listed, only);
 }
 
 function htmlOf(text: string): string {
@@ -82,21 +88,21 @@ function htmlOf(text: string): string {
   return body ? renderMarkdown(body) : '';
 }
 
-export function exportExerciseCount(): number {
-  return listedPages().length;
+export function exportExerciseCount(only?: readonly string[]): number {
+  return listedPages(only).length;
 }
 
 /** Contexte d'export de la séance ouverte. `onSchema` est appelé avant chaque schéma. */
-export async function buildExportContext(onSchema?: (index: number, name: string) => void): Promise<ExportContext> {
+export async function buildExportContext(onSchema?: (index: number, name: string) => void, only?: readonly string[]): Promise<ExportContext> {
   const header = get(seanceHeader);
   const fields = sessionFields(header.markdown || '');
-  const season = seasonFor(get(seasons), get(navArea), get(navItem), header.id);
-  const dates = season
-    ? season.slots.filter(slot => slot.session === header.id).map(slot => slot.date).filter(Boolean).join(', ')
+  const category = categoryFor(get(seasons), get(navArea), get(navItem), get(navChild), header.id);
+  const dates = category
+    ? category.slots.filter(slot => slot.session === header.id).map(slot => slot.date).filter(Boolean).join(', ')
     : '';
   const paths = get(exercisePaths);
   const exercises: ExportExercise[] = [];
-  const source = listedPages();
+  const source = listedPages(only);
   for (let index = 0; index < source.length; index++) {
     const page = source[index];
     onSchema?.(index, page.name);
@@ -159,7 +165,7 @@ export async function buildExportContext(onSchema?: (index: number, name: string
     observations: fields.observations,
     coach: trainerLabel(get(trainer)),
     date: dates || header.date || '',
-    category: season ? seasonCategory(season.markdown || '') : '',
+    category: category?.name || '',
     exercises
   };
 }

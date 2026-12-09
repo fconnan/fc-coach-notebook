@@ -3,23 +3,25 @@ import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 
 import path from 'node:path';
 import type { RequestHandler } from './$types';
 import { canonicalIso, frenchDateOrder, longFrenchDate } from '$lib/workspace/calendar';
-import { applyExerciseDocument, exerciseFolder, folderSlug, isUuidFolder, markdownTitle, orderByIds, orderSessionIndex, orderThemeIndex, splitExerciseRecord } from '$lib/workspace/exerciseFile';
+import { dataRoot } from '$lib/server/dataRoot';
+import { migrateDataRoot } from '$lib/workspace/migrate';
+import { applyExerciseDocument, exerciseFolder, folderSlug, freeSlug, isUuidFolder, markdownTitle, orderByIds, orderSessionIndex, orderThemeIndex, splitExerciseRecord } from '$lib/workspace/exerciseFile';
 import { renameToTitle } from '$lib/workspace/renameFolder';
 import { fillTemplate, TEMPLATE_NAMES, type TemplateName } from '$lib/workspace/templates';
 import { coachName, EVALUATIONS_DIR, PLAYERS_DIR, pruneSlots, renameSeasonPlayer, REPERTOIRE_TYPE, seasonPlayerNames, SEASONS_DIR, sharedElementPrefix, THEMES_DIR, themeKey, type SeasonPlayer } from '$lib/workspace/catalog';
 
-const root = path.resolve('data');
+const root = dataRoot();
 const file = path.join(root, 'index.json');
 const themesRoot = path.join(root, THEMES_DIR);
 const categoriesRoot = path.join(themesRoot, 'categories');
 const seasonRoot = path.join(root, SEASONS_DIR);
-const libraryRoot = path.join(root, 'elements');
+const libraryRoot = path.join(root, 'components');
 
 async function readIndex(): Promise<Record<string, unknown>> {
   try {
     return JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
   } catch {
-    return { type: 'fccn-workspace:0' };
+    return { type: 'fccn-workspace:1' };
   }
 }
 
@@ -117,7 +119,7 @@ function catalog(): Promise<CatalogEntry[]> {
 
 function themeSession(entries: CatalogEntry[], id: string): CatalogEntry | undefined {
   return entries.find(entry => {
-    if (entry.data.type !== 'fccn-session:0' || entry.data.id !== id) return false;
+    if (entry.data.type !== 'fccn-principle:0' || entry.data.id !== id) return false;
     const parts = entry.dir.split('/');
     return parts.length === 3 && parts[0] === THEMES_DIR;
   });
@@ -141,7 +143,7 @@ async function readLegacySeances(id: string): Promise<Array<{ file: string; name
       if (!entry.isDirectory()) continue;
       try {
         const data = JSON.parse(await readFile(path.join(dir, entry.name, 'index.json'), 'utf8')) as { type?: string; name?: string; sheet?: string };
-        if (data.type !== 'fccn-session:0') continue;
+        if (data.type !== 'fccn-principle:0') continue;
         seances.push({ file: entry.name, name: data.name?.trim() || entry.name, sheet: data.sheet || 'S1' });
       } catch { /* sans index.json typé, ce n'est pas une séance */ }
     }
@@ -159,7 +161,7 @@ async function readSeances(id: string): Promise<Array<{ file: string; name: stri
   if (!slots.length) return readLegacySeances(id);
   const seances = slots.map(slot => {
     const sessionId = String(slot.session || '');
-    const session = entries.find(entry => entry.data.type === 'fccn-session:0' && entry.data.id === sessionId);
+    const session = entries.find(entry => entry.data.type === 'fccn-principle:0' && entry.data.id === sessionId);
     const name = typeof session?.data.name === 'string' ? session.data.name.trim() : '';
     return { file: sessionId, name: name || sessionId, sheet: '', date: String(slot.date || '') };
   });
@@ -170,7 +172,7 @@ async function readSeances(id: string): Promise<Array<{ file: string; name: stri
 async function readExercisePage(dir: string): Promise<Record<string, unknown> | null> {
   try {
     const page = JSON.parse(await readFile(path.join(dir, 'index.json'), 'utf8')) as Record<string, unknown>;
-    if (page.type !== 'fccn-exercise:0') return null;
+    if (page.type !== 'fccn-practice:0') return null;
     let source: string | null = null;
     try { source = await readFile(path.join(dir, 'content.md'), 'utf8'); } catch { /* fiche encore dans index.json */ }
     return applyExerciseDocument(page, source);
@@ -202,7 +204,7 @@ async function readExerciseList(absDir: string, relDir: string) {
 
 async function readTheme(entries: CatalogEntry[], sessionDir: string) {
   const themeDir = sessionDir.split('/').slice(0, 2).join('/');
-  const theme = entries.find(entry => entry.dir === themeDir && entry.data.type === 'fccn-theme:0');
+  const theme = entries.find(entry => entry.dir === themeDir && entry.data.type === 'fccn-phase:0');
   let markdown = '';
   if (theme) {
     try { markdown = await readFile(path.join(theme.absDir, 'content.md'), 'utf8'); } catch { /* pas encore de descriptif */ }
@@ -251,7 +253,7 @@ const PLAYER_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function seasonAbs(id: string): string | null {
   const parts = id.split('/').filter(Boolean);
-  if (parts.length !== 2 || parts[0] !== SEASONS_DIR) return null;
+  if ((parts.length !== 2 && parts.length !== 3) || parts[0] !== SEASONS_DIR) return null;
   if (parts.some(part => directoryIssue(part, 'répertoire'))) return null;
   const dir = path.resolve(root, ...parts);
   const rel = path.relative(root, dir);
@@ -331,7 +333,7 @@ async function writeExercises(absDir: string, relDir: string, exercises: Array<R
     if (!entry.isDirectory()) continue;
     try {
       const page = JSON.parse(await readFile(path.join(absDir, entry.name, 'index.json'), 'utf8')) as { type?: string; id?: string };
-      if (page.type === 'fccn-exercise:0') rememberFolder(folders, page.id || entry.name, entry.name);
+      if (page.type === 'fccn-practice:0') rememberFolder(folders, page.id || entry.name, entry.name);
     } catch { /* dossier déjà absent */ }
   }
   const keep = new Set<string>();
@@ -339,12 +341,14 @@ async function writeExercises(absDir: string, relDir: string, exercises: Array<R
   const used = new Set(folders.values());
   for (const page of exercises) {
     const exerciseId = String(page.id || '').trim();
+    const name = String(page.name || '').trim();
     let folder = folders.get(exerciseId);
     if (!folder) {
-      if (directoryIssue(exerciseId, 'répertoire')) continue;
-      folder = exerciseId;
+      const named = name ? freeSlug(name, used) : '';
+      folder = named && !directoryIssue(named, 'répertoire') ? named : exerciseId;
+      if (directoryIssue(folder, 'répertoire')) continue;
+      used.add(folder);
     }
-    const name = String(page.name || '').trim();
     if (isUuidFolder(folder) && name) {
       const desired = exerciseFolder(name);
       const from = path.join(absDir, folder);
@@ -365,7 +369,7 @@ async function writeExercises(absDir: string, relDir: string, exercises: Array<R
     paths[exerciseId] = `${relDir}/${folder}`;
     const exerciseDir = path.join(absDir, folder);
     await mkdir(exerciseDir, { recursive: true });
-    const stored = splitExerciseRecord({ ...page, type: 'fccn-exercise:0', id: exerciseId });
+    const stored = splitExerciseRecord({ ...page, type: 'fccn-practice:0', id: exerciseId });
     await writeFile(path.join(exerciseDir, 'index.json'), JSON.stringify(stored.index, null, 2) + '\n');
     await writeFile(path.join(exerciseDir, 'content.md'), stored.document);
   }
@@ -374,7 +378,7 @@ async function writeExercises(absDir: string, relDir: string, exercises: Array<R
     if (!entry.isDirectory() || keep.has(entry.name)) continue;
     try {
       const page = JSON.parse(await readFile(path.join(absDir, entry.name, 'index.json'), 'utf8')) as { type?: string; id?: string };
-      if (page.type !== 'fccn-exercise:0') continue;
+      if (page.type !== 'fccn-practice:0') continue;
       const survivor = folders.get(page.id || '');
       if (survivor && survivor !== entry.name) await keepSchema(path.join(absDir, entry.name), path.join(absDir, survivor));
       const schemaFile = path.join(absDir, entry.name, 'schema.yaml');
@@ -395,7 +399,7 @@ async function readLibrary() {
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue;
       const next = [...prefix, entry.name];
-      const itemPath = ['elements', ...next].join('/');
+      const itemPath = ['components', ...next].join('/');
       if (entry.isDirectory()) {
         out.push({ path: itemPath, name: entry.name, kind: 'folder' });
         await walk(path.join(dir, entry.name), next);
@@ -413,7 +417,7 @@ async function readLibrary() {
 
 function elementAbs(file: string): string | null {
   const parts = file.split('/').filter(Boolean);
-  if (parts[0] !== 'elements' || parts.length < 2) return null;
+  if ((parts[0] !== 'components' && parts[0] !== 'elements') || parts.length < 2) return null;
   if (parts.some(part => directoryIssue(part, 'fichier'))) return null;
   const abs = path.resolve(libraryRoot, ...parts.slice(1));
   const home = path.resolve(libraryRoot);
@@ -425,28 +429,45 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+function slotView(entries: CatalogEntry[], data: Record<string, unknown>) {
+  return (Array.isArray(data.slots) ? data.slots as Slot[] : []).map(slot => {
+    const sessionId = String(slot.session || '');
+    const session = entries.find(item => item.data.type === 'fccn-principle:0' && item.data.id === sessionId);
+    return {
+      date: String(slot.date || ''),
+      session: sessionId,
+      sessionName: session?.title || text(session?.data.name) || sessionId,
+      exercises: Array.isArray(slot.exercises) ? idList(slot.exercises) : undefined
+    };
+  });
+}
+
 async function readBrowse() {
   const entries = await catalog();
   const seasonEntries = entries.filter(entry => entry.data.type === 'fccn-season:0' && entry.dir.split('/').length === 2 && entry.dir.startsWith(`${SEASONS_DIR}/`));
   const seasons = await Promise.all(seasonEntries.map(async entry => {
-    const slots = (Array.isArray(entry.data.slots) ? entry.data.slots as Slot[] : []).map(slot => {
-      const sessionId = String(slot.session || '');
-      const session = entries.find(item => item.data.type === 'fccn-session:0' && item.data.id === sessionId);
-      return {
-        date: String(slot.date || ''),
-        session: sessionId,
-        sessionName: session?.title || text(session?.data.name) || sessionId,
-        exercises: Array.isArray(slot.exercises) ? idList(slot.exercises) : undefined
-      };
-    });
-    const markdown = await seasonMarkdown(entry.absDir);
+    const categories = await Promise.all(entries
+      .filter(item => item.data.type === 'fccn-category:0' && item.dir.startsWith(`${entry.dir}/`) && item.dir.split('/').length === 3)
+      .map(async item => {
+        const markdown = await seasonMarkdown(item.absDir);
+        const order = idList(entry.data.categories);
+        return {
+          id: item.dir.split('/')[2],
+          uuid: text(item.data.id),
+          name: item.title || text(item.data.name) || item.dir.split('/')[2],
+          markdown,
+          players: await listPlayers(item.absDir, markdown),
+          slots: slotView(entries, item.data),
+          order: order.indexOf(text(item.data.id))
+        };
+      }));
+    categories.sort((a, b) => (a.order < 0 ? 999 : a.order) - (b.order < 0 ? 999 : b.order) || a.name.localeCompare(b.name, 'fr'));
     return {
       id: entry.dir,
       uuid: text(entry.data.id),
       name: entry.title || text(entry.data.name) || entry.dir.split('/')[1],
-      markdown,
-      players: await listPlayers(entry.absDir, markdown),
-      slots
+      markdown: await seasonMarkdown(entry.absDir),
+      categories: categories.map(({ order: _order, ...category }) => category)
     };
   }));
   seasons.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
@@ -459,10 +480,10 @@ function legacyOrder(entry: CatalogEntry): number {
 
 function themesOf(entries: CatalogEntry[]) {
   const repertoire = entries.find(entry => entry.dir === THEMES_DIR && entry.data.type === REPERTOIRE_TYPE);
-  const themes = entries.filter(entry => entry.data.type === 'fccn-theme:0' && entry.dir.split('/').length === 2 && entry.dir.startsWith(`${THEMES_DIR}/`)).map(entry => {
+  const themes = entries.filter(entry => entry.data.type === 'fccn-phase:0' && entry.dir.split('/').length === 2 && entry.dir.startsWith(`${THEMES_DIR}/`)).map(entry => {
     const id = entry.dir.split('/')[1];
     const sessions = entries
-      .filter(item => item.data.type === 'fccn-session:0' && item.dir.startsWith(`${THEMES_DIR}/${id}/`) && item.dir.split('/').length === 3)
+      .filter(item => item.data.type === 'fccn-principle:0' && item.dir.startsWith(`${THEMES_DIR}/${id}/`) && item.dir.split('/').length === 3)
       .sort((a, b) => legacyOrder(a) - legacyOrder(b) || (a.title || text(a.data.name)).localeCompare(b.title || text(b.data.name), 'fr'))
       .map(item => ({
         id: text(item.data.id) || item.dir.split('/').pop() || '',
@@ -472,7 +493,7 @@ function themesOf(entries: CatalogEntry[]) {
       }));
     return { id, name: entry.title || text(entry.data.name) || id, uuid: text(entry.data.id), sessions: orderByIds(sessions, entry.data.sessions) };
   }).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
-  return orderByIds(themes, repertoire?.data.themes, themeKey);
+  return orderByIds(themes, repertoire?.data.phases ?? repertoire?.data.themes, themeKey);
 }
 
 function idList(value: unknown): string[] {
@@ -484,7 +505,8 @@ async function writeThemeOrder(themes: string[]) {
   let current: Record<string, unknown> = {};
   try { current = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>; } catch { /* premier ordre enregistré */ }
   await mkdir(themesRoot, { recursive: true });
-  await writeFile(file, JSON.stringify({ type: REPERTOIRE_TYPE, ...current, themes }, null, 2) + '\n');
+  const { themes: _dropped, phases: _phases, ...rest } = current;
+  await writeFile(file, JSON.stringify({ type: REPERTOIRE_TYPE, ...rest, phases: themes }, null, 2) + '\n');
 }
 
 async function writeSessionOrder(themeDir: string, sessions: string[]) {
@@ -507,7 +529,7 @@ async function removePath(target: string): Promise<Response | null> {
 }
 
 async function dropSeasonRefs(sessions: Set<string>, exercises: Set<string>) {
-  for (const season of (await catalog()).filter(entry => entry.data.type === 'fccn-season:0')) {
+  for (const season of (await catalog()).filter(entry => entry.data.type === 'fccn-category:0')) {
     if (!Array.isArray(season.data.slots)) continue;
     const slots = pruneSlots(season.data.slots as Slot[], sessions, exercises);
     if (slots) await writeFile(path.join(season.absDir, 'index.json'), JSON.stringify({ ...season.data, slots }, null, 2) + '\n');
@@ -567,13 +589,13 @@ async function scanThemes(): Promise<{ themes: ReturnType<typeof themesOf>; sess
   await Promise.all(folders.map(async folder => {
     const abs = path.join(themesRoot, folder);
     const data = await readJsonAt(path.join(abs, 'index.json'));
-    if (!data || data.type !== 'fccn-theme:0') return;
+    if (!data || data.type !== 'fccn-phase:0') return;
     entries.push({ dir: `${THEMES_DIR}/${folder}`, absDir: abs, data, title: await heading(abs, data) });
     const names = await listDirNames(abs);
     await Promise.all(names.map(async name => {
       const sessionAbs = path.join(abs, name);
       const session = await readJsonAt(path.join(sessionAbs, 'index.json'));
-      if (!session || session.type !== 'fccn-session:0') return;
+      if (!session || session.type !== 'fccn-principle:0') return;
       const rel = `${THEMES_DIR}/${folder}/${name}`;
       const title = await heading(sessionAbs, session);
       entries.push({ dir: rel, absDir: sessionAbs, data: session, title });
@@ -595,33 +617,50 @@ async function scanThemes(): Promise<{ themes: ReturnType<typeof themesOf>; sess
 
 async function scanSeasons(sessions: SessionHit[]) {
   const names = await listDirNames(seasonRoot);
-  const found: CatalogEntry[] = [];
-  await Promise.all(names.map(async name => {
+  const byId = new Map(sessions.map(session => [session.id, session.name]));
+  const seasons = [];
+  for (const name of names) {
     const abs = path.join(seasonRoot, name);
     const data = await readJsonAt(path.join(abs, 'index.json'));
-    if (data?.type === 'fccn-season:0') found.push({ dir: `${SEASONS_DIR}/${name}`, absDir: abs, data, title: await heading(abs, data) });
-  }));
-  const byId = new Map(sessions.map(session => [session.id, session.name]));
-  const seasons = await Promise.all(found.map(async entry => {
-    const slots = (Array.isArray(entry.data.slots) ? entry.data.slots as Slot[] : []).map(slot => {
-      const sessionId = String(slot.session || '');
-      return {
-        date: String(slot.date || ''),
-        session: sessionId,
-        sessionName: byId.get(sessionId) || sessionId,
-        exercises: Array.isArray(slot.exercises) ? idList(slot.exercises) : undefined
-      };
+    if (data?.type !== 'fccn-season:0') continue;
+    const categories = [];
+    for (const cat of await listDirNames(abs)) {
+      const catAbs = path.join(abs, cat);
+      const catData = await readJsonAt(path.join(catAbs, 'index.json'));
+      if (catData?.type !== 'fccn-category:0') continue;
+      const markdown = await seasonMarkdown(catAbs);
+      const slots = (Array.isArray(catData.slots) ? catData.slots as Slot[] : []).map(slot => {
+        const sessionId = String(slot.session || '');
+        return {
+          date: String(slot.date || ''),
+          session: sessionId,
+          sessionName: byId.get(sessionId) || sessionId,
+          exercises: Array.isArray(slot.exercises) ? idList(slot.exercises) : undefined
+        };
+      });
+      categories.push({
+        id: cat,
+        uuid: text(catData.id),
+        name: await heading(catAbs, catData),
+        markdown,
+        players: await listPlayers(catAbs, markdown),
+        slots
+      });
+    }
+    const order = idList(data.categories);
+    categories.sort((a, b) => {
+      const left = order.indexOf(a.uuid);
+      const right = order.indexOf(b.uuid);
+      return (left < 0 ? 999 : left) - (right < 0 ? 999 : right) || a.name.localeCompare(b.name, 'fr');
     });
-    const markdown = await seasonMarkdown(entry.absDir);
-    return {
-      id: entry.dir,
-      uuid: text(entry.data.id),
-      name: entry.title || text(entry.data.name) || entry.dir.split('/')[1],
-      markdown,
-      players: await listPlayers(entry.absDir, markdown),
-      slots
-    };
-  }));
+    seasons.push({
+      id: `${SEASONS_DIR}/${name}`,
+      uuid: text(data.id),
+      name: await heading(abs, data),
+      markdown: await seasonMarkdown(abs),
+      categories
+    });
+  }
   return seasons.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
 }
 
@@ -630,11 +669,12 @@ async function readView(pathname: string) {
   const trainer = { name: coachName(index.coach), folder: path.basename(root) };
   const parts = pathname.split('/').filter(Boolean);
   if (parts[0] === 'season') parts[0] = 'seasons';
+  if (parts[0] === 'library') parts[0] = 'repertoire';
   if (!parts.length || (parts[0] !== 'seasons' && parts[0] !== 'repertoire')) return { trainer };
   const scanned = await scanThemes();
   if (parts[0] === 'repertoire') {
     const theme = scanned.themes.find(item => item.uuid === parts[1] || item.id === parts[1]);
-    const session = parts[2] ? scanned.sessions.find(item => item.id === parts[2] && (!theme || item.themeFolder === theme.id)) : undefined;
+    const session = parts[2] ? scanned.sessions.find(item => (item.id === parts[2] || item.folder === parts[2]) && (!theme || item.themeFolder === theme.id)) : undefined;
     let opened = null;
     if (session) {
       const { exercises, paths } = await readExerciseList(session.abs, session.rel);
@@ -663,15 +703,23 @@ async function readView(pathname: string) {
       };
     }
     const missing = parts[1] && !theme
-      ? 'Ce thème n’existe plus.'
+      ? 'Cette phase n’existe plus.'
       : parts[2] && !session
-        ? 'Cette séance n’existe plus.'
+        ? 'Ce principe n’existe plus.'
         : '';
     return { trainer, themes: scanned.themes, session: opened, missing };
   }
   const seasons = await scanSeasons(scanned.sessions);
-  const season = parts[1] ? seasons.find(item => item.uuid === parts[1] || item.id === parts[1]) : undefined;
-  const session = parts[2] ? scanned.sessions.find(item => item.id === parts[2]) : undefined;
+  let season = parts[1] ? seasons.find(item => item.uuid === parts[1] || item.id === parts[1] || item.id.endsWith(`/${parts[1]}`)) : undefined;
+  if (!season && parts[1]) season = seasons.find(item => item.categories.some(category => category.uuid === parts[1]));
+  const category = season?.categories.find(item => item.id === parts[2] || item.uuid === parts[2])
+    || season?.categories.find(item => item.uuid === parts[1]);
+  const dated = Boolean(category && parts[2] && (category.id === parts[2] || category.uuid === parts[2]));
+  const tail = dated ? parts.slice(3) : parts.slice(2);
+  const playerMode = tail[0] === 'players';
+  const dateToken = playerMode ? '' : (tail[0] || '');
+  const slot = dateToken ? category?.slots.find(item => item.date === dateToken) : undefined;
+  const session = slot ? scanned.sessions.find(item => item.id === slot.session) : undefined;
   let opened = null;
   if (season && session) {
     const { exercises, paths } = await readExerciseList(session.abs, session.rel);
@@ -699,16 +747,20 @@ async function readView(pathname: string) {
       theme: { name: themeEntry?.name || '', markdown: themeMarkdown }
     };
   }
-  const playerStem = parts[2] || '';
-  const player = season?.players.find(item => item.id === playerStem);
+  const playerStem = playerMode ? (tail[1] || '') : '';
+  const player = category?.players.find(item => item.id === playerStem);
   const knownPlayer = Boolean(player);
-  const evalDate = parts[3] || '';
+  const evalDate = playerMode ? (tail[2] || '') : '';
   const missing = parts[1] && !season
     ? 'Cette saison n’existe plus.'
+    : parts[2] && !category
+      ? 'Cette catégorie n’existe plus.'
     : knownPlayer && evalDate && !player?.evaluations.includes(evalDate)
       ? `Cette évaluation ne fait plus partie du suivi de ${player?.name || playerStem}.`
-    : playerStem && season && !knownPlayer && !season.slots.some(slot => slot.session === playerStem)
-      ? `Cette séance ne fait plus partie du planning de la saison « ${season.name} ».`
+    : playerStem && category && !knownPlayer
+      ? `Ce joueur ne fait plus partie de la catégorie « ${category.name} ».`
+    : dateToken && category && !slot
+      ? `Cette date ne fait plus partie du calendrier de « ${category.name} ».`
       : '';
   return {
     trainer,
@@ -720,6 +772,17 @@ async function readView(pathname: string) {
 }
 
 export const GET: RequestHandler = async ({ url }) => {
+  await migrateDataRoot(root);
+  const sheet = url.searchParams.get('markdown');
+  if (sheet != null) {
+    const parts = sheet.split('/').filter(Boolean);
+    if (!parts.length || parts.some(part => directoryIssue(part, 'répertoire'))) return json({ error: 'Chemin invalide.' }, { status: 400 });
+    const abs = path.resolve(root, ...parts, 'content.md');
+    const home = path.resolve(root);
+    if (abs !== home && !abs.startsWith(home + path.sep)) return json({ error: 'Chemin invalide.' }, { status: 400 });
+    try { return json({ markdown: await readFile(abs, 'utf8') }); }
+    catch { return json({ markdown: '' }); }
+  }
   const template = url.searchParams.get('template');
   if (template && (TEMPLATE_NAMES as readonly string[]).includes(template)) {
     return json({ markdown: await readTemplateFile(template as TemplateName) });
@@ -757,6 +820,7 @@ export const POST: RequestHandler = async ({ request }) => {
     category?: string;
     sheet?: string;
     date?: string;
+    nextDate?: string;
     phase?: string;
     principle?: string;
     means?: string;
@@ -778,20 +842,21 @@ export const POST: RequestHandler = async ({ request }) => {
   };
   if (body.type === 'save-slot-exercises') {
     if (body.explicit !== true) return json({ ok: false });
+    const date = String(body.date || '').trim();
     const session = String(body.session || '').trim();
     const seasonKey = String(body.season || '').trim();
-    if (!session || !seasonKey) return json({ error: 'Séance introuvable.' }, { status: 400 });
-    const season = (await catalog()).find(entry => entry.data.type === 'fccn-season:0' && (entry.dir === seasonKey || entry.data.id === seasonKey));
-    if (!season) return json({ error: 'Cette saison n’existe pas.' }, { status: 404 });
+    if ((!session && !date) || !seasonKey) return json({ error: 'Séance introuvable.' }, { status: 400 });
+    const season = (await catalog()).find(entry => entry.data.type === 'fccn-category:0' && (entry.dir === seasonKey || entry.data.id === seasonKey));
+    if (!season) return json({ error: 'Cette catégorie n’existe pas.' }, { status: 404 });
     const slots = Array.isArray(season.data.slots) ? season.data.slots as Slot[] : [];
     const exercises = idList(body.exercises);
     let found = false;
     for (const slot of slots) {
-      if (String(slot.session || '') !== session) continue;
+      if (date ? String(slot.date || '') !== date : String(slot.session || '') !== session) continue;
       slot.exercises = exercises;
       found = true;
     }
-    if (!found) slots.push({ date: '', session, exercises });
+    if (!found) return json({ error: 'Cette date n’existe pas.' }, { status: 404 });
     season.data.slots = slots;
     await writeFile(path.join(season.absDir, 'index.json'), JSON.stringify(season.data, null, 2) + '\n');
     return json({ ok: true });
@@ -831,20 +896,21 @@ export const POST: RequestHandler = async ({ request }) => {
     return json({ error: 'Cette séance n’existe pas.' }, { status: 404 });
   }
   if (body.type === 'season') {
-    const title = String(body.name || '').trim();
-    const folder = folderSlug(title);
-    const issue = folder ? directoryIssue(folder, 'répertoire') : 'Indique un nom.';
+    const markdown = String(body.markdown || '');
+    const title = markdown.trim() ? markdownTitle(markdown) : String(body.name || '').trim();
+    const folder = freeSlug(title, await listDirNames(seasonRoot));
+    const issue = title ? directoryIssue(folder, 'répertoire') : 'Le texte commence par un titre.';
     if (issue) return json({ error: issue }, { status: 400 });
     const dir = path.join(seasonRoot, folder);
-    if (await exists(dir)) return json({ error: 'Cette saison existe déjà.' }, { status: 409 });
     await mkdir(dir, { recursive: true });
     const id = crypto.randomUUID();
     await writeFile(path.join(dir, 'index.json'), JSON.stringify({
       type: 'fccn-season:0',
       id,
-      slots: []
+      categories: []
     }, null, 2) + '\n');
-    await writeFile(path.join(dir, 'content.md'), await markdownFrom('season', { name: title }));
+    const text = markdown.trim() ? markdown.replace(/\r\n/g, '\n').replace(/\n+$/, '') + '\n' : await markdownFrom('season', { name: title });
+    await writeFile(path.join(dir, 'content.md'), text);
     return json({ id: `${SEASONS_DIR}/${folder}`, name: title });
   }
   if (body.type === 'delete-season') {
@@ -894,15 +960,15 @@ export const POST: RequestHandler = async ({ request }) => {
   if (body.type === 'slot') {
     const season = String(body.season || '').trim();
     const parts = season.split('/');
-    if (parts.length !== 2 || parts[0] !== SEASONS_DIR || parts.some(part => directoryIssue(part, 'répertoire'))) {
-      return json({ error: 'Saison invalide.' }, { status: 400 });
+    if (parts.length !== 3 || parts[0] !== SEASONS_DIR || parts.some(part => directoryIssue(part, 'répertoire'))) {
+      return json({ error: 'Catégorie invalide.' }, { status: 400 });
     }
     const date = String(body.date || '').trim();
     const session = String(body.session || '').trim();
-    if (!date || !session) return json({ error: 'Indique la date et la séance.' }, { status: 400 });
+    if (!date || !session) return json({ error: 'Indique la date et le principe.' }, { status: 400 });
     const entries = await catalog();
-    const found = entries.find(entry => entry.dir === season && entry.data.type === 'fccn-season:0');
-    if (!found) return json({ error: 'Cette saison n’existe pas.' }, { status: 404 });
+    const found = entries.find(entry => entry.dir === season && entry.data.type === 'fccn-category:0');
+    if (!found) return json({ error: 'Cette catégorie n’existe pas.' }, { status: 404 });
     if (!themeSession(entries, session)) {
       return json({ error: 'Cette séance n’existe pas.' }, { status: 400 });
     }
@@ -913,12 +979,59 @@ export const POST: RequestHandler = async ({ request }) => {
     await writeFile(path.join(found.absDir, 'index.json'), JSON.stringify(found.data, null, 2) + '\n');
     return json({ id: season });
   }
+  if (body.type === 'update-slot') {
+    const season = String(body.season || '').trim();
+    const from = String(body.date || '').trim();
+    const nextDate = String(body.nextDate || '').trim();
+    const session = String(body.session || '').trim();
+    const parts = season.split('/');
+    if (parts.length !== 3 || parts[0] !== SEASONS_DIR || !from) return json({ error: 'Catégorie invalide.' }, { status: 400 });
+    const entries = await catalog();
+    const found = entries.find(entry => entry.dir === season && entry.data.type === 'fccn-category:0');
+    if (!found) return json({ error: 'Cette catégorie n’existe pas.' }, { status: 404 });
+    const slots = Array.isArray(found.data.slots) ? found.data.slots as Slot[] : [];
+    const slot = slots.find(item => item.date === from);
+    if (!slot) return json({ error: 'Cette date n’existe pas.' }, { status: 404 });
+    if (nextDate && nextDate !== from && slots.some(item => item.date === nextDate)) return json({ error: 'Cette date existe déjà.' }, { status: 409 });
+    if (session && session !== String(slot.session || '')) {
+      if (!themeSession(entries, session)) return json({ error: 'Ce principe n’existe pas.' }, { status: 400 });
+      slot.session = session;
+      slot.exercises = [];
+    }
+    if (nextDate) slot.date = nextDate;
+    found.data.slots = slots;
+    await writeFile(path.join(found.absDir, 'index.json'), JSON.stringify(found.data, null, 2) + '\n');
+    return json({ ok: true, date: slot.date });
+  }
+  if (body.type === 'category-create') {
+    const seasonKey = String(body.season || '').trim();
+    const markdown = String(body.markdown || '');
+    const title = markdown.trim() ? markdownTitle(markdown) : String(body.name || '').trim();
+    const seasonDir = seasonAbs(seasonKey);
+    if (!seasonDir || seasonKey.split('/').length !== 2) return json({ error: 'Saison invalide.' }, { status: 400 });
+    const folder = freeSlug(title, await listDirNames(seasonDir));
+    const issue = title ? directoryIssue(folder, 'répertoire') : 'Le texte commence par un titre.';
+    if (issue) return json({ error: issue }, { status: 400 });
+    const dir = path.join(seasonDir, folder);
+    const entries = await catalog();
+    const seasonEntry = entries.find(entry => entry.dir === seasonKey && entry.data.type === 'fccn-season:0');
+    if (!seasonEntry) return json({ error: 'Cette saison n’existe pas.' }, { status: 404 });
+    const id = crypto.randomUUID();
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'index.json'), JSON.stringify({ type: 'fccn-category:0', id, slots: [] }, null, 2) + '\n');
+    const text = markdown.trim() ? markdown.replace(/\r\n/g, '\n').replace(/\n+$/, '') + '\n' : await markdownFrom('season', { name: title });
+    await writeFile(path.join(dir, 'content.md'), text);
+    const categories = idList(seasonEntry.data.categories);
+    seasonEntry.data.categories = [...categories, id];
+    await writeFile(path.join(seasonEntry.absDir, 'index.json'), JSON.stringify(seasonEntry.data, null, 2) + '\n');
+    return json({ id: folder, name: title });
+  }
   if (body.type === 'coach') {
     const name = String(body.name || '').trim();
     const index = await readIndex();
     const { type, coach: _coach, ...rest } = index;
     await writeFile(file, JSON.stringify({
-      type: typeof type === 'string' && type ? type : 'fccn-workspace:0',
+      type: typeof type === 'string' && type ? type : 'fccn-workspace:1',
       coach: name,
       ...rest
     }, null, 2) + '\n');
@@ -997,7 +1110,7 @@ export const POST: RequestHandler = async ({ request }) => {
     if (body.explicit !== true) return json({ ok: false });
     const id = String(body.id || '').trim();
     const entries = await catalog();
-    const season = entries.find(entry => entry.data.type === 'fccn-season:0' && entry.dir.split('/').length === 2 && entry.dir.startsWith(`${SEASONS_DIR}/`) && (entry.dir === id || entry.dir.split('/')[1] === id || entry.data.id === id));
+    const season = entries.find(entry => (entry.data.type === 'fccn-season:0' && entry.dir.split('/').length === 2 || entry.data.type === 'fccn-category:0' && entry.dir.split('/').length === 3) && entry.dir.startsWith(`${SEASONS_DIR}/`) && (entry.dir === id || entry.dir.split('/').pop() === id || entry.data.id === id));
     if (!season) return json({ error: 'Cette saison n’existe pas.' }, { status: 404 });
     const text = String(body.markdown || '').replace(/\r\n/g, '\n').replace(/\n+$/, '') + '\n';
     await writeFile(path.join(season.absDir, 'content.md'), text);
@@ -1009,7 +1122,7 @@ export const POST: RequestHandler = async ({ request }) => {
     if (body.explicit !== true) return json({ ok: false });
     const id = String(body.id || '').trim();
     const entries = await catalog();
-    const theme = entries.find(entry => entry.data.type === 'fccn-theme:0' && entry.dir.split('/').length === 2 && entry.dir.startsWith(`${THEMES_DIR}/`) && (entry.dir.split('/')[1] === id || entry.data.id === id));
+    const theme = entries.find(entry => entry.data.type === 'fccn-phase:0' && entry.dir.split('/').length === 2 && entry.dir.startsWith(`${THEMES_DIR}/`) && (entry.dir.split('/')[1] === id || entry.data.id === id));
     if (!theme) return json({ error: 'Ce thème n’existe pas.' }, { status: 404 });
     const text = String(body.markdown || '').replace(/\r\n/g, '\n').replace(/\n+$/, '') + '\n';
     await writeFile(path.join(theme.absDir, 'content.md'), text);
@@ -1018,18 +1131,19 @@ export const POST: RequestHandler = async ({ request }) => {
     return json({ ok: true, folder: path.basename(next) });
   }
   if (body.type === 'theme') {
-    const id = String(body.id || '').trim();
-    const issue = directoryIssue(id, 'répertoire');
+    const markdown = String(body.markdown || '');
+    const name = markdown.trim() ? markdownTitle(markdown) : String(body.name || '').trim();
+    const id = markdown.trim() ? freeSlug(name, await listDirNames(themesRoot)) : String(body.id || '').trim();
+    const issue = name ? directoryIssue(id, 'répertoire') : 'Le texte commence par un titre.';
     if (issue) return json({ error: issue }, { status: 400 });
-    const name = String(body.name || '').trim();
-    if (!name) return json({ error: 'Indique un nom.' }, { status: 400 });
     const dir = path.join(themesRoot, id);
     if (await exists(dir)) return json({ error: 'Ce répertoire existe déjà.' }, { status: 409 });
     const listed = themesOf(await catalog()).map(themeKey);
     await mkdir(dir, { recursive: true });
     const themeId = crypto.randomUUID();
-    await writeFile(path.join(dir, 'index.json'), JSON.stringify(orderThemeIndex({ type: 'fccn-theme:0', id: themeId, sessions: [] }), null, 2) + '\n');
-    await writeFile(path.join(dir, 'content.md'), await markdownFrom('theme', { name }));
+    await writeFile(path.join(dir, 'index.json'), JSON.stringify(orderThemeIndex({ type: 'fccn-phase:0', id: themeId, sessions: [] }), null, 2) + '\n');
+    const text = markdown.trim() ? markdown.replace(/\r\n/g, '\n').replace(/\n+$/, '') + '\n' : await markdownFrom('theme', { name });
+    await writeFile(path.join(dir, 'content.md'), text);
     await writeThemeOrder([...listed, themeId]);
     return json({ id, name });
   }
@@ -1054,27 +1168,30 @@ export const POST: RequestHandler = async ({ request }) => {
   }
   if (body.type === 'session') {
     const theme = String(body.theme || '').trim();
-    const id = String(body.id || '').trim();
+    const markdown = String(body.markdown || '');
+    const name = markdown.trim() ? markdownTitle(markdown) : String(body.name || '').trim();
     const themeIssue = directoryIssue(theme, 'répertoire');
-    const issue = directoryIssue(id, 'répertoire');
-    if (themeIssue || issue) return json({ error: themeIssue || issue }, { status: 400 });
-    const name = String(body.name || '').trim();
-    if (!name) return json({ error: 'Indique un nom.' }, { status: 400 });
+    if (themeIssue) return json({ error: themeIssue }, { status: 400 });
+    if (!name) return json({ error: 'Le texte commence par un titre.' }, { status: 400 });
     const themeDir = path.join(themesRoot, theme);
-    if (!(await exists(path.join(themeDir, 'index.json')))) return json({ error: 'Ce thème n’existe pas.' }, { status: 404 });
+    if (!(await exists(path.join(themeDir, 'index.json')))) return json({ error: 'Cette phase n’existe pas.' }, { status: 404 });
+    const id = markdown.trim() ? freeSlug(name, await listDirNames(themeDir)) : String(body.id || '').trim();
+    const issue = directoryIssue(id, 'répertoire');
+    if (issue) return json({ error: issue }, { status: 400 });
     const dir = path.join(themeDir, id);
     if (await exists(dir)) return json({ error: 'Ce répertoire existe déjà.' }, { status: 409 });
     const listed = themesOf(await catalog()).find(item => item.id === theme)?.sessions.map(session => session.id) || [];
     await mkdir(dir, { recursive: true });
     const sessionId = crypto.randomUUID();
     await writeFile(path.join(dir, 'index.json'), JSON.stringify(orderSessionIndex({
-      type: 'fccn-session:0',
+      type: 'fccn-principle:0',
       id: sessionId,
       exercises: []
     }), null, 2) + '\n');
-    await writeFile(path.join(dir, 'content.md'), await markdownFrom('session', { name }));
+    const text = markdown.trim() ? markdown.replace(/\r\n/g, '\n').replace(/\n+$/, '') + '\n' : await markdownFrom('session', { name });
+    await writeFile(path.join(dir, 'content.md'), text);
     await writeSessionOrder(themeDir, [...listed, sessionId]);
-    return json({ id: sessionId, name });
+    return json({ id: sessionId, name, folder: id });
   }
   if (body.type === 'library') {
     const kind = String(body.kind || '').trim();
@@ -1118,7 +1235,7 @@ export const PUT: RequestHandler = async () => {
   const current = await readIndex();
   const coach = coachName(current.coach);
   const { type: _type, coach: _coach, ...rest } = current;
-  const next = { type: 'fccn-workspace:0', ...(coach ? { coach } : {}), ...rest };
+  const next = { type: 'fccn-workspace:1', ...(coach ? { coach } : {}), ...rest };
   await mkdir(root, { recursive: true });
   await writeFile(file, JSON.stringify(next, null, 2) + '\n');
   return json({ ...next, folder: path.basename(root), categories: await readCategories() });

@@ -51,7 +51,7 @@ assert.match(cone.materials[0], /translate\(0\.500 1\.080\)/);
 assert.match(cone.materials[0], /#f59e0b/);
 assert.match(legend.materials[1], /id="m\d+ball"/);
 const ballIcon = sheetLegend({
-  balls: [{ svg: readFileSync(path.resolve('data/elements/objects/ball.svg'), 'utf8') }]
+  balls: [{ svg: readFileSync(path.resolve('data/components/equipment/ball.svg'), 'utf8') }]
 }).materials[0];
 const panels = ballIcon.match(/id="(m\d+)ball-panels"/)?.[1];
 assert.ok(panels);

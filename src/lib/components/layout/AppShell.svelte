@@ -1,8 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import logo from '$lib/assets/logo.png';
-  import { Button, ButtonGroup, Navbar, NavBrand } from 'flowbite-svelte';
-  import { RefreshOutline } from 'flowbite-svelte-icons';
+  import { Button, Navbar, NavBrand } from 'flowbite-svelte';
   import { onMount } from 'svelte';
   import { readSettings, replaceSettings, settingsOpen, settingsAsk, settingsPage } from '$lib/schema/viewStyles';
   import { folderLabel, needsPermission, pickWorkspace, refreshWorkspace, resumeWorkspace, showHome, workspaceOpen } from '$lib/workspace/state';
@@ -14,6 +13,7 @@
 
   const DARK = 'fctactics_ui_dark';
   let choosing = $state(false);
+  let full = $state(false);
 
   function toggleDark() {
     const dark = document.documentElement.classList.toggle('dark');
@@ -23,7 +23,15 @@
 
   onMount(() => {
     uiDark.set(document.documentElement.classList.contains('dark'));
+    const sync = () => { full = Boolean(document.fullscreenElement); };
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
   });
+
+  function toggleFull() {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void document.documentElement.requestFullscreen();
+  }
 
   async function refresh() {
     const dirty = editorsDirty();
@@ -80,32 +88,9 @@
       </span>
     </NavBrand>
     <div class="ms-auto flex items-center gap-2">
-      {#if $workspaceOpen}
-        <ButtonGroup>
-          <Button color="alternative" disabled={choosing} onclick={changeFolder} title="Espace de travail">
-            <span class="max-w-56 truncate">{$folderLabel || 'Sans nom'}</span>
-          </Button>
-          <Button color="alternative" aria-label="Actualiser" title="Actualiser" onclick={() => { void refresh(); }}>
-            <RefreshOutline class="h-4 w-4" />
-          </Button>
-        </ButtonGroup>
-      {/if}
-      {#if $settingsOpen}
-        <button type="button" class="inline-flex h-8 w-8 items-center justify-center rounded-base p-2 text-sm text-body hover:bg-neutral-secondary-soft hover:text-heading focus:ring-2 focus:ring-neutral-tertiary focus:outline-none" aria-label="Réglages" title="Réglages" onclick={() => settingsPage.set(true)}>
-          <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.3 4.3a1.7 1.7 0 0 1 3.4 0 1.7 1.7 0 0 0 2.5 1 1.7 1.7 0 0 1 2.3 2.3 1.7 1.7 0 0 0 1 2.5 1.7 1.7 0 0 1 0 3.4 1.7 1.7 0 0 0-1 2.5 1.7 1.7 0 0 1-2.3 2.3 1.7 1.7 0 0 0-2.5 1 1.7 1.7 0 0 1-3.4 0 1.7 1.7 0 0 0-2.5-1 1.7 1.7 0 0 1-2.3-2.3 1.7 1.7 0 0 0-1-2.5 1.7 1.7 0 0 1 0-3.4 1.7 1.7 0 0 0 1-2.5 1.7 1.7 0 0 1 2.3-2.3 1.7 1.7 0 0 0 2.5-1Z"/>
-            <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="2"/>
-          </svg>
-        </button>
-      {/if}
-      <button type="button" class="inline-flex h-8 w-8 items-center justify-center rounded-base p-2 text-sm text-body hover:bg-neutral-secondary-soft hover:text-heading focus:ring-2 focus:ring-neutral-tertiary focus:outline-none" aria-label="Dark mode" onclick={toggleDark}>
-        <svg class="hidden h-4 w-4 dark:block" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-          <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 5V3m0 18v-2M7.05 7.05 5.636 5.636m12.728 12.728L16.95 16.95M5 12H3m18 0h-2M7.05 16.95l-1.414 1.414M18.364 5.636 16.95 7.05M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"></path>
-        </svg>
-        <svg class="block h-4 w-4 dark:hidden" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-          <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 21a9 9 0 0 1-.5-17.986V3c-.354.966-.5 1.911-.5 3a9 9 0 0 0 9 9c.239 0 .254.018.488 0A9.004 9.004 0 0 1 12 21Z"></path>
-        </svg>
-      </button>
+      <Button color="alternative" onclick={() => settingsPage.set(true)}>Réglages</Button>
+      <Button color="alternative" onclick={toggleFull}>{full ? 'Fenêtré' : 'Plein écran'}</Button>
+      <Button color="alternative" onclick={toggleDark}>{$uiDark ? 'Mode clair' : 'Mode sombre'}</Button>
     </div>
   </Navbar>
   {/if}

@@ -143,8 +143,8 @@ export interface PreparedExport {
 export type ExportReport = (done: number, total: number, label: string) => void;
 
 /** Prépare le fichier sans le télécharger. */
-export async function prepareExport(name: string, format: string, report?: ExportReport, orientation: PrintOrientation = 'landscape'): Promise<PreparedExport> {
-  const count = exportExerciseCount();
+export async function prepareExport(name: string, format: string, report?: ExportReport, orientation: PrintOrientation = 'landscape', only?: readonly string[]): Promise<PreparedExport> {
+  const count = exportExerciseCount(only);
   if (format === 'html') {
     const total = count + 2;
     report?.(0, total, 'Lecture du modèle');
@@ -155,7 +155,7 @@ export async function prepareExport(name: string, format: string, report?: Expor
     };
     const ctx = await buildExportContext((index, exercise) => {
       report?.(1 + index, total, `Schéma · ${exercise}`);
-    });
+    }, only);
     report?.(total - 1, total, 'Mise en page');
     const html = renderHtml(template, ctx, logos, orientation);
     report?.(total, total, 'Prêt');
@@ -175,7 +175,7 @@ export async function prepareExport(name: string, format: string, report?: Expor
     const total = count + pictures + 2;
     const ctx = await buildExportContext((index, exercise) => {
       report?.(1 + index, total, `Schéma · ${exercise}`);
-    });
+    }, only);
     const images: (Uint8Array | null)[] = [];
     const legends: LegendPng[] = [];
     for (let i = 0; i < pictures; i++) {

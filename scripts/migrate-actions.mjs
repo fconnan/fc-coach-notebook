@@ -242,8 +242,8 @@ function convert(source) {
 }
 
 const targets = [
-  ...filesIn('data/themes', name => name === 'schema.yaml'),
-  ...filesIn('data/elements/samples', name => name.endsWith('.yaml') || name.endsWith('.yml'))
+  ...filesIn('data/library', name => name === 'schema.yaml'),
+  ...filesIn('data/components/samples', name => name.endsWith('.yaml') || name.endsWith('.yml'))
 ];
 let changed = 0;
 for (const file of targets) {

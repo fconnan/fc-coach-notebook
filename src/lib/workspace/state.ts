@@ -29,7 +29,7 @@ import {
   type TrainerInfo
 } from './model';
 import { canonicalIso, frenchDateOrder, longFrenchDate } from './calendar';
-import { applyExerciseDocument, exerciseFolder, folderSlug, isUuidFolder, markdownTitle, orderByIds, orderSessionIndex, orderThemeIndex, parseExerciseDocument, splitExerciseRecord } from './exerciseFile';
+import { applyExerciseDocument, exerciseFolder, folderSlug, freeSlug, isUuidFolder, markdownTitle, orderByIds, orderSessionIndex, orderThemeIndex, parseExerciseDocument, splitExerciseRecord } from './exerciseFile';
 import { fillTemplate, readTemplate, type TemplateName } from './templates';
 import {
   coachName,
@@ -44,18 +44,22 @@ import {
   SEASONS_DIR,
   THEMES_DIR,
   REPERTOIRE_TYPE,
+  PHASE_TYPE,
+  CATEGORY_TYPE as SEASON_CATEGORY_TYPE,
+  findCategory,
   elementRel,
   withElementPrefix,
   themeKey,
   type LibraryFileKind,
   type LibraryItem,
   type SeasonInfo,
+  type CategoryInfo as SeasonCategory,
   type SeasonPlayer,
   type ThemeInfo,
   type WorkspaceArea,
   type WorkspaceDoor
 } from './catalog';
-import { armAddress, bindAddress, followAddress, parseAddress, publishAddress, type AddressTarget } from './address';
+import { armAddress, bindAddress, currentAddress, followAddress, parseAddress, publishAddress, type AddressTarget } from './address';
 import { confirmLeaveEditors } from './editorLeave';
 
 const HANDLE_KEY = 'workspace_dir';
@@ -114,6 +118,7 @@ export const navArea = writable<WorkspaceArea | ''>('');
 export const navItem = writable('');
 export const navChild = writable('');
 export const navLeaf = writable('');
+export const navPlayer = writable('');
 
 let root: Dir | null = null;
 let ready = false;
@@ -324,7 +329,10 @@ function showPortrait(url: string) {
 }
 
 function openSeasonId(): string {
-  return get(navArea) === 'seasons' ? get(navItem) : '';
+  if (get(navArea) !== 'seasons') return '';
+  const seasonId = get(navItem);
+  const category = findCategory(get(seasons).find(item => item.id === seasonId), get(navChild));
+  return category ? `${seasonId}/${category.id}` : seasonId;
 }
 
 let workspaceCoach = '';
@@ -391,9 +399,10 @@ export async function playerPortraitUrl(playerId: string): Promise<string> {
 async function storePortrait(file: File, playerId = ''): Promise<string | null> {
   const seasonId = playerId ? openSeasonId() : '';
   if (playerId) {
-    const season = get(seasons).find(item => item.id === seasonId);
-    if (!season) return 'Ouvre une saison.';
-    if (!season.players.some(player => player.id === playerId)) return 'Ouvre un joueur.';
+    const season = get(seasons).find(item => item.id === get(navItem));
+    const category = findCategory(season, get(navChild));
+    if (!category) return 'Ouvre une catégorie.';
+    if (!category.players.some(player => player.id === playerId)) return 'Ouvre un joueur.';
   }
   if (!file.type.startsWith('image/')) return 'Choisis une image.';
   if (file.size > 2 * 1024 * 1024) return 'Image trop lourde.';
@@ -454,9 +463,25 @@ export function commitCoachName(name: string) {
   coachWrite = run.catch(() => undefined);
 }
 
+const SOURCE_KEY = 'fctactics_workspace_source';
+
+function storedSource(): 'server' | 'local' {
+  try {
+    return localStorage.getItem(SOURCE_KEY) === 'local' ? 'local' : 'server';
+  } catch {
+    return 'server';
+  }
+}
+
+export const workspaceSource = writable<'server' | 'local'>(storedSource());
+
+export function chooseWorkspaceSource(source: 'server' | 'local') {
+  workspaceSource.set(source);
+  try { localStorage.setItem(SOURCE_KEY, source); } catch { /* quota */ }
+}
+
 function usesSharedDisk(): boolean {
-  const opened = root?.name || get(folderLabel);
-  return !opened || opened === 'data';
+  return get(workspaceSource) !== 'local';
 }
 
 type SharedDisk = {
@@ -477,7 +502,7 @@ type QuickView = {
 };
 
 async function readSharedView(pathname: string): Promise<QuickView | null> {
-  if (!import.meta.env.DEV || !usesSharedDisk()) return null;
+  if (!usesSharedDisk()) return null;
   try {
     const response = await fetch(`/api/workspace?view=${encodeURIComponent(pathname)}`);
     if (!response.ok) return null;
@@ -494,9 +519,12 @@ function viewReady(target: AddressTarget | null, view: QuickView): boolean {
   if (target.door === 'season') {
     if (!view.seasons) return false;
     if (!target.child) return true;
-    const season = view.seasons.find(item => item.uuid === target.item || item.id === target.item);
-    if (season?.players.some(player => player.id === target.child)) return true;
-    return Boolean(view.session?.seance);
+    const season = view.seasons.find(item => item.uuid === target.item || item.id === target.item || item.id.endsWith(`/${target.item}`));
+    const category = findCategory(season, target.child);
+    if (!category) return Boolean(season);
+    if (target.player) return true;
+    if (!target.exercise) return true;
+    return Boolean(view.session?.seance) || category.slots.some(slot => slot.date === target.exercise);
   }
   if (target.door === 'repertoire') return Boolean(view.themes) && (!target.child || Boolean(view.session?.seance));
   return false;
@@ -529,25 +557,34 @@ function applyQuickView(target: AddressTarget | null, view: QuickView) {
     return;
   }
   if (target.door === 'season') {
-    const season = get(seasons).find(item => item.uuid === target.item || item.id === target.item);
+    const season = get(seasons).find(item => item.uuid === target.item || item.id === target.item || item.id.endsWith(`/${target.item}`))
+      || get(seasons).find(item => item.categories.some(category => category.uuid === target.item));
+    const category = findCategory(season, target.child) || season?.categories.find(item => item.uuid === target.item) || null;
     navItem.set(season?.id || '');
-    navChild.set(target.child);
-    if (!target.item || !target.child) {
+    navChild.set(category?.id || '');
+    navPlayer.set(target.player || '');
+    if (!target.item || !category) {
+      navLeaf.set('');
       screen.set('home');
       return;
     }
-    if (season?.players.some(player => player.id === target.child)) {
-      const player = season.players.find(item => item.id === target.child);
+    if (target.player) {
+      const player = category.players.find(item => item.id === target.player);
       navLeaf.set(target.exercise && player?.evaluations.includes(target.exercise) ? target.exercise : '');
       screen.set('home');
       return;
     }
-    navLeaf.set('');
-    if (!view.session?.seance) return;
-    applySeance(view.session.seance, target.child, target.exercise, view.session.paths);
-    rememberTheme(target.child, view.session.theme ? { name: view.session.theme.name || '', markdown: view.session.theme.markdown || '' } : undefined);
-    applySeasonView(target.child, season);
-    screen.set(target.exercise && get(pages).some(page => page.id === target.exercise) ? 'exercise' : 'seance');
+    const slot = category.slots.find(item => item.date === target.exercise);
+    if (!slot || !view.session?.seance) {
+      navLeaf.set(slot ? target.exercise : '');
+      screen.set('home');
+      return;
+    }
+    navLeaf.set(target.exercise);
+    applySeance(view.session.seance, slot.session, '', view.session.paths);
+    rememberTheme(slot.session, view.session.theme ? { name: view.session.theme.name || '', markdown: view.session.theme.markdown || '' } : undefined);
+    applySeasonView(slot.session, category, target.exercise);
+    screen.set('seance');
     return;
   }
   if (target.door === 'repertoire') {
@@ -573,7 +610,7 @@ function applyQuickView(target: AddressTarget | null, view: QuickView) {
 }
 
 async function readSharedDisk(): Promise<SharedDisk | null> {
-  if (!import.meta.env.DEV || !usesSharedDisk()) return null;
+  if (!usesSharedDisk()) return null;
   try {
     const response = await fetch('/api/workspace');
     if (!response.ok) return null;
@@ -584,7 +621,7 @@ async function readSharedDisk(): Promise<SharedDisk | null> {
 }
 
 async function readSharedSeance(categoryId: string, seanceId: string): Promise<{ seance: SeanceFile; paths: Record<string, string>; theme: { name: string; markdown: string } } | null> {
-  if (!import.meta.env.DEV || !usesSharedDisk()) return null;
+  if (!usesSharedDisk()) return null;
   try {
     const response = await fetch(`/api/workspace?category=${encodeURIComponent(categoryId)}&seance=${encodeURIComponent(seanceId)}`);
     if (!response.ok) return null;
@@ -601,7 +638,7 @@ async function readSharedSeance(categoryId: string, seanceId: string): Promise<{
 }
 
 async function readSharedSeances(id: string): Promise<SeanceRef[] | null> {
-  if (!import.meta.env.DEV || !usesSharedDisk()) return null;
+  if (!usesSharedDisk()) return null;
   try {
     const response = await fetch(`/api/workspace?category=${encodeURIComponent(id)}`);
     if (!response.ok) return null;
@@ -618,7 +655,7 @@ async function postShared(body: unknown): Promise<string | null> {
 }
 
 async function postJson<T>(body: unknown): Promise<{ data?: T; error?: string }> {
-  if (!import.meta.env.DEV) return { error: 'Le dossier n’est pas accessible.' };
+  if (!usesSharedDisk()) return { error: 'Le dossier n’est pas accessible.' };
   try {
     const response = await fetch('/api/workspace', {
       method: 'POST',
@@ -725,9 +762,13 @@ export async function saveSessionMarkdown(markdown: string): Promise<boolean> {
   })));
   seasons.update(list => list.map(season => ({
     ...season,
-    slots: season.slots.map(slot => slot.session === id ? { ...slot, sessionName: title || slot.sessionName } : slot)
+    categories: season.categories.map(category => ({
+      ...category,
+      slots: category.slots.map(slot => slot.session === id ? { ...slot, sessionName: title || slot.sessionName } : slot)
+    }))
   })));
   if (theme && previous && folder && folder !== previous) shiftPaths(`${THEMES_DIR}/${theme.id}/${previous}/`, `${THEMES_DIR}/${theme.id}/${folder}/`);
+  publishAddress('replace');
   return true;
 }
 
@@ -800,56 +841,114 @@ export async function saveSeasonMarkdown(markdown: string): Promise<boolean> {
   persistCursor();
   if (folder !== current) void refreshPortrait();
   await reloadBrowse();
+  publishAddress('replace');
   return true;
 }
 
-function rememberSlotExercises(seasonId: string, sessionId: string, ids: string[]) {
+export async function saveCategoryMarkdown(markdown: string): Promise<boolean> {
+  const season = get(seasons).find(item => item.id === get(navItem));
+  const category = findCategory(season, get(navChild));
+  if (!season || !category) return false;
+  const text = `${markdown.replace(/\r\n/g, '\n').replace(/\n+$/, '')}\n`;
+  const categoryPath = `${season.id}/${category.id}`;
+  const handleOk = Boolean(root) && await ensureAccess(false);
+  let folder = category.id;
+  if (handleOk && root) {
+    const parent = await under(root, season.id.split('/'));
+    await writeText(await under(root, categoryPath.split('/')), 'content.md', text);
+    folder = await renameDir(parent, category.id, markdownTitle(text));
+  } else if (usesSharedDisk()) {
+    try {
+      const response = await fetch('/api/workspace', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'save-season-markdown', explicit: true, id: categoryPath, markdown: text })
+      });
+      if (!response.ok) return false;
+      const data = await response.json().catch(() => ({})) as { folder?: string };
+      folder = data.folder || category.id;
+    } catch {
+      return false;
+    }
+  } else {
+    return false;
+  }
+  if (get(navChild) === category.id) navChild.set(folder);
+  persistCursor();
+  await reloadBrowse();
+  publishAddress('replace');
+  return true;
+}
+
+export async function loadFolderMarkdown(rel: string): Promise<string> {
+  const parts = rel.split('/').filter(Boolean);
+  if (root && await ensureAccess(false)) {
+    try { return (await readText(await under(root, parts), 'content.md')) || ''; }
+    catch { return ''; }
+  }
+  if (!usesSharedDisk()) return '';
+  try {
+    const response = await fetch(`/api/workspace?markdown=${encodeURIComponent(parts.join('/'))}`);
+    if (!response.ok) return '';
+    const data = await response.json() as { markdown?: string };
+    return data.markdown || '';
+  } catch {
+    return '';
+  }
+}
+
+function rememberSlotExercises(seasonId: string, categoryId: string, date: string, ids: string[]) {
   seasons.update(list => list.map(season => {
     if (season.id !== seasonId && season.uuid !== seasonId) return season;
-    let found = false;
-    const slots = season.slots.map(slot => {
-      if (slot.session !== sessionId) return slot;
-      found = true;
-      return { ...slot, exercises: ids };
-    });
-    if (!found) slots.push({ date: '', session: sessionId, sessionName: get(seanceHeader).name, exercises: ids });
-    return { ...season, slots };
+    return {
+      ...season,
+      categories: season.categories.map(category => {
+        if (category.id !== categoryId && category.uuid !== categoryId) return category;
+        return {
+          ...category,
+          slots: category.slots.map(slot => slot.date === date ? { ...slot, exercises: ids } : slot)
+        };
+      })
+    };
   }));
 }
 
-async function writeHandleSlotExercises(workspace: Dir, seasonId: string, sessionId: string, ids: string[]): Promise<string | null> {
+async function writeHandleSlotExercises(workspace: Dir, seasonId: string, date: string, ids: string[]): Promise<string | null> {
   const nodes: IndexNode[] = [];
   await collectIndexes(workspace, [], nodes);
-  const season = nodes.find(node => node.data.type === SEASON_TYPE && (node.segments.join('/') === seasonId || node.data.id === seasonId));
-  if (!season) return 'Cette saison n’existe pas.';
+  const season = nodes.find(node => node.data.type === SEASON_CATEGORY_TYPE && (node.segments.join('/') === seasonId || node.data.id === seasonId));
+  if (!season) return 'Cette catégorie n’existe pas.';
   const slots = season.data.slots || [];
   let found = false;
   for (const slot of slots) {
-    if (String(slot.session || '') !== sessionId) continue;
+    if (String(slot.date || '') !== date) continue;
     slot.exercises = ids;
     found = true;
   }
-  if (!found) slots.push({ date: '', session: sessionId, exercises: ids });
+  if (!found) return 'Cette date n’existe pas.';
   season.data.slots = slots;
   await writeJson(await dirAt(workspace, season.segments), 'index.json', season.data);
   return null;
 }
 
 export async function saveSeasonExercises(ids: string[]): Promise<string | null> {
-  const seasonId = get(navItem);
-  const sessionId = get(navChild);
-  if (get(navArea) !== 'seasons' || !seasonId || !sessionId) return 'Cette saison n’est pas ouverte.';
+  const seasonId = openSeasonId();
+  const date = get(navLeaf);
+  if (get(navArea) !== 'seasons' || !seasonId || !date) return 'Cette séance n’est pas ouverte.';
   const handleOk = Boolean(root) && await ensureAccess(false);
   if (handleOk && root) {
-    const error = await writeHandleSlotExercises(root, seasonId, sessionId, ids);
+    const error = await writeHandleSlotExercises(root, seasonId, date, ids);
     if (error) return error;
   } else if (usesSharedDisk()) {
-    const error = await postShared({ type: 'save-slot-exercises', explicit: true, season: seasonId, session: sessionId, exercises: ids });
+    const season = get(seasons).find(item => item.id === get(navItem));
+    const category = findCategory(season, get(navChild));
+    const slot = category?.slots.find(item => item.date === date);
+    const error = await postShared({ type: 'save-slot-exercises', explicit: true, season: seasonId, session: slot?.session || '', date, exercises: ids });
     if (error) return error;
   } else {
     return 'Le dossier n’est pas accessible.';
   }
-  rememberSlotExercises(seasonId, sessionId, ids);
+  rememberSlotExercises(get(navItem), get(navChild), date, ids);
   seasonSelection.set(ids);
   return null;
 }
@@ -1020,6 +1119,8 @@ type IndexNode = {
     exercises?: string[];
     sessions?: string[];
     themes?: string[];
+    phases?: string[];
+    categories?: string[];
   };
 };
 
@@ -1035,7 +1136,7 @@ async function collectIndexes(dir: Dir, segments: string[], out: IndexNode[], de
       const data = await readJson<IndexNode['data']>(dir, 'index.json');
       if (!data) continue;
       let title = '';
-      if ((data.type === SEANCE_TYPE || data.type === 'fccn-theme:0' || data.type === SEASON_TYPE) && !data.name?.trim()) title = markdownTitle((await readText(dir, 'content.md')) || '');
+      if ((data.type === SEANCE_TYPE || data.type === PHASE_TYPE || data.type === SEASON_TYPE || data.type === SEASON_CATEGORY_TYPE) && !data.name?.trim()) title = markdownTitle((await readText(dir, 'content.md')) || '');
       out.push({ segments: segments.slice(), data, title });
     }
   }
@@ -1050,12 +1151,15 @@ async function dirAt(start: Dir, segments: string[]): Promise<Dir> {
 async function listLibrary(dir: Dir): Promise<LibraryItem[]> {
   const out: LibraryItem[] = [];
   let library: Dir;
-  try { library = await under(dir, ['elements']); } catch { return out; }
+  try { library = await under(dir, ['components']); } catch {
+    try { library = await under(dir, ['elements']); } catch { return out; }
+  }
+  const rootName = library.name || 'components';
   async function walk(handle: Dir, prefix: string[]) {
     for await (const [name, child] of handle.entries()) {
       if (name.startsWith('.')) continue;
       const next = [...prefix, name];
-      const itemPath = ['elements', ...next].join('/');
+      const itemPath = [rootName, ...next].join('/');
       if (child.kind === 'directory') {
         out.push({ path: itemPath, name, kind: 'folder' });
         await walk(child as Dir, next);
@@ -1100,25 +1204,42 @@ async function readHandleBrowse(dir: Dir) {
   const seasonNodes = nodes.filter(node => node.data.type === SEASON_TYPE && node.segments[0] === SEASONS_DIR && node.segments.length === 2);
   const seasonList: SeasonInfo[] = await Promise.all(seasonNodes.map(async node => {
     const folder = node.segments[1];
-    const slots = (node.data.slots || []).map(slot => {
-      const sessionId = String(slot.session || '');
-      const session = nodes.find(item => item.data.type === SEANCE_TYPE && item.data.id === sessionId);
+    const categoryNodes = nodes.filter(item => item.data.type === SEASON_CATEGORY_TYPE && item.segments[0] === SEASONS_DIR && item.segments[1] === folder && item.segments.length === 3);
+    const categories: SeasonCategory[] = await Promise.all(categoryNodes.map(async cat => {
+      const slots = (cat.data.slots || []).map(slot => {
+        const sessionId = String(slot.session || '');
+        const session = nodes.find(item => item.data.type === SEANCE_TYPE && item.data.id === sessionId);
+        return {
+          date: slot.date || '',
+          session: sessionId,
+          sessionName: sessionNameOf(session, sessionId),
+          exercises: Array.isArray(slot.exercises) ? slot.exercises.filter(id => id !== '') : undefined
+        };
+      });
+      const categoryDir = await dirAt(dir, cat.segments);
+      const markdown = (await readText(categoryDir, 'content.md')) || '';
       return {
-        date: slot.date || '',
-        session: sessionId,
-        sessionName: sessionNameOf(session, sessionId),
-        exercises: Array.isArray(slot.exercises) ? slot.exercises.filter(id => id !== '') : undefined
+        id: cat.segments[2] || '',
+        uuid: cat.data.id || '',
+        name: cat.title || cat.data.name || cat.segments[2] || '',
+        markdown,
+        players: await readPlayers(categoryDir, seasonPlayerNames(markdown)),
+        slots
       };
+    }));
+    const order = node.data.categories || [];
+    categories.sort((a, b) => {
+      const left = order.indexOf(a.uuid || '');
+      const right = order.indexOf(b.uuid || '');
+      return (left < 0 ? 999 : left) - (right < 0 ? 999 : right) || a.name.localeCompare(b.name, 'fr');
     });
     const seasonDir = await dirAt(dir, node.segments);
-    const markdown = (await readText(seasonDir, 'content.md')) || '';
     return {
       id: node.segments.join('/'),
       uuid: node.data.id || '',
       name: node.title || node.data.name || folder,
-      markdown,
-      players: await readPlayers(seasonDir, seasonPlayerNames(markdown)),
-      slots
+      markdown: (await readText(seasonDir, 'content.md')) || '',
+      categories
     };
   }));
   seasonList.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
@@ -1129,7 +1250,7 @@ async function readHandleBrowse(dir: Dir) {
 
 function themesOf(nodes: IndexNode[]): ThemeInfo[] {
   const repertoire = nodes.find(node => node.data.type === REPERTOIRE_TYPE && node.segments.join('/') === THEMES_DIR);
-  const list = nodes.filter(node => node.data.type === 'fccn-theme:0' && node.segments[0] === THEMES_DIR && node.segments.length === 2).map(node => {
+  const list = nodes.filter(node => node.data.type === PHASE_TYPE && node.segments[0] === THEMES_DIR && node.segments.length === 2).map(node => {
     const id = node.segments[1];
     const sessions = nodes
       .filter(item => item.data.type === SEANCE_TYPE && item.segments[0] === THEMES_DIR && item.segments[1] === id && item.segments.length === 3)
@@ -1142,13 +1263,14 @@ function themesOf(nodes: IndexNode[]): ThemeInfo[] {
       }));
     return { id, name: node.title || node.data.name || id, uuid: node.data.id || '', sessions: orderByIds(sessions, node.data.sessions) };
   }).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
-  return orderByIds(list, repertoire?.data.themes, themeKey);
+  return orderByIds(list, repertoire?.data.phases ?? repertoire?.data.themes, themeKey);
 }
 
 async function writeThemeOrder(workspace: Dir, keys: string[]) {
   const dir = await under(workspace, [THEMES_DIR], true);
   const current = await readJson<Record<string, unknown>>(dir, 'index.json');
-  await writeJson(dir, 'index.json', { type: REPERTOIRE_TYPE, ...current, themes: keys });
+  const { themes: _dropped, phases: _phases, ...rest } = current || {};
+  await writeJson(dir, 'index.json', { type: REPERTOIRE_TYPE, ...rest, phases: keys });
 }
 
 async function writeSessionOrder(themeDir: Dir, keys: string[]) {
@@ -1156,7 +1278,7 @@ async function writeSessionOrder(themeDir: Dir, keys: string[]) {
   await writeJson(themeDir, 'index.json', orderThemeIndex({ ...current, sessions: keys }));
 }
 
-function seasonsFor(_nodes: IndexNode[], _categoryId: string, _categoryUuid: string) {
+function seasonsFor(_nodes: IndexNode[], _categoryId: string, _categoryUuid: string): Array<{ data: { slots?: Array<{ date?: string; session?: string }> } }> {
   return [];
 }
 
@@ -1270,8 +1392,11 @@ async function writeExerciseFolders(dir: Dir, exercises: Page[], prefix: string)
   for (const page of exercises) {
     let folder = folders.get(page.id);
     if (!folder) {
-      if (directoryNameIssue(page.id, 'répertoire')) continue;
-      folder = page.id;
+      const named = page.name?.trim() ? freeSlug(page.name, used) : '';
+      folder = named && !directoryNameIssue(named) ? named : page.id;
+      if (directoryNameIssue(folder, 'répertoire')) continue;
+      used.add(folder);
+      folders.set(page.id, folder);
     }
     const desired = page.name?.trim() ? exerciseFolder(page.name) : '';
     if (desired && desired !== folder && await hasDirectory(dir, desired)) {
@@ -1365,6 +1490,7 @@ export async function showHome() {
   navItem.set('');
   navChild.set('');
   navLeaf.set('');
+  navPlayer.set('');
   screen.set('home');
   finishCoach();
   persistCursor();
@@ -1376,6 +1502,7 @@ export async function openDoor(door: WorkspaceDoor) {
   navItem.set('');
   navChild.set('');
   navLeaf.set('');
+  navPlayer.set('');
   navArea.set(door === 'season' ? 'seasons' : door === 'repertoire' ? 'themes' : door === 'elements' ? 'elements' : '');
   screen.set('home');
   finishCoach();
@@ -1389,6 +1516,7 @@ export async function openArea(area: WorkspaceArea | '') {
   navItem.set('');
   navChild.set('');
   navLeaf.set('');
+  navPlayer.set('');
   screen.set('home');
   finishCoach();
   persistCursor();
@@ -1401,6 +1529,7 @@ export async function openNavItem(id: string) {
   navItem.set(id);
   navChild.set('');
   navLeaf.set('');
+  navPlayer.set('');
   const area = get(navArea);
   if (area === 'categories' && id) {
     await showCategory(id);
@@ -1426,6 +1555,7 @@ export async function closeEvaluation() {
 export async function openNavChild(id: string) {
   if (!(await releaseExercise())) return;
   navLeaf.set('');
+  navPlayer.set('');
   navChild.set(id);
   const area = get(navArea);
   if (!id) {
@@ -1443,12 +1573,11 @@ export async function openNavChild(id: string) {
   }
   if (area === 'seasons') {
     const season = get(seasons).find(item => item.id === get(navItem));
-    if (season?.players.some(player => player.id === id)) {
+    if (findCategory(season, id)) {
       screen.set('home');
       persistCursor();
       return;
     }
-    await openSeasonSession(id);
     return;
   }
   screen.set('home');
@@ -1461,18 +1590,27 @@ async function openThemeSession(file: string) {
   await loadSessionScreen(file);
 }
 
-async function openSeasonSession(file: string) {
+export async function openSeasonDate(date: string) {
   const season = get(seasons).find(item => item.id === get(navItem));
-  if (!season?.slots.some(slot => slot.session === file)) return;
-  await loadSessionScreen(file, season);
+  const category = findCategory(season, get(navChild));
+  const slot = category?.slots.find(item => item.date === date);
+  if (!category || !slot) return;
+  navPlayer.set('');
+  navLeaf.set(date);
+  await loadSessionScreen(slot.session, category);
 }
 
-function applySeasonView(file: string, season: SeasonInfo | undefined) {
-  if (!season) {
+async function openSeasonSession(file: string) {
+  await openSeasonDate(file);
+}
+
+function applySeasonView(file: string, category: SeasonCategory | undefined, date = '') {
+  if (!category) {
     seasonSelection.set(null);
     return;
   }
-  const chosen = season.slots.find(slot => slot.session === file && Array.isArray(slot.exercises));
+  const when = date || get(navLeaf);
+  const chosen = category.slots.find(slot => slot.date === when && slot.session === file && Array.isArray(slot.exercises));
   seasonSelection.set(chosen?.exercises ?? []);
 }
 
@@ -1484,13 +1622,13 @@ function rememberTheme(file: string, theme?: { name: string; markdown: string })
   });
 }
 
-async function loadSessionScreen(file: string, season?: SeasonInfo) {
-  const categoryId = season ? 'themes' : (get(categoryInfo)?.id || 'themes');
+async function loadSessionScreen(file: string, category?: SeasonCategory) {
+  const categoryId = category ? 'themes' : (get(categoryInfo)?.id || 'themes');
   const known = get(exercisePaths);
   const openPages = get(pages);
   const pathsReady = openPages.length > 0 && openPages.every(page => page.id && known[page.id]);
   if (file === get(seanceFile) && get(seanceHeader).id && pathsReady) {
-    applySeasonView(file, season);
+    applySeasonView(file, category);
     screen.set('seance');
     persistCursor();
     return;
@@ -1500,7 +1638,7 @@ async function loadSessionScreen(file: string, season?: SeasonInfo) {
   if (!loaded) return;
   applySeance(loaded.seance, file, undefined, loaded.paths);
   rememberTheme(file, loaded.theme);
-  applySeasonView(file, season);
+  applySeasonView(file, category);
   screen.set('seance');
   await saveSnapshot();
   persistCursor();
@@ -1540,6 +1678,40 @@ export async function showExercise(id: string) {
   screen.set('exercise');
   if (get(pages).some(page => page.id === id)) currentPageId.set(id);
   persistCursor();
+}
+
+const RETURN_KEY = 'fctactics_return';
+
+export function rememberReturn(path: string) {
+  try { sessionStorage.setItem(RETURN_KEY, path); } catch { /* quota */ }
+}
+
+export function consumeReturn(): string {
+  try {
+    const value = sessionStorage.getItem(RETURN_KEY) || '';
+    sessionStorage.removeItem(RETURN_KEY);
+    return value;
+  } catch {
+    return '';
+  }
+}
+
+export async function openLibraryPractice(id: string) {
+  const header = get(seanceHeader);
+  const theme = get(themes).find(item => item.sessions.some(session => session.id === header.id));
+  const session = theme?.sessions.find(item => item.id === header.id);
+  if (!theme || !session) {
+    await showExercise(id);
+    return;
+  }
+  rememberReturn(currentAddress());
+  navDoor.set('repertoire');
+  navArea.set('themes');
+  navItem.set(theme.id);
+  navChild.set(session.id);
+  navLeaf.set('');
+  navPlayer.set('');
+  await showExercise(id);
 }
 
 export async function renameCategory(id: string, name: string): Promise<string | null> {
@@ -1675,29 +1847,66 @@ async function reloadBrowse() {
   if (root && await ensureAccess(true)) await readHandleBrowse(root);
 }
 
-export async function createSeason(name: string): Promise<string | null> {
-  const label = name.trim();
-  const folder = folderSlug(label);
-  const issue = folder ? directoryNameIssue(folder) : 'Indique un nom.';
+function titledMarkdown(source: string): { text: string; label: string } | null {
+  const text = `${source.replace(/\r\n/g, '\n').replace(/\n+$/, '')}\n`;
+  const label = markdownTitle(text);
+  return label ? { text, label } : null;
+}
+
+export async function createSeason(source: string): Promise<string | null> {
+  const titled = titledMarkdown(source.trim().startsWith('#') ? source : `# ${source.trim()}\n`);
+  if (!titled) return 'Le texte commence par un titre.';
+  const folder = freeSlug(titled.label, get(seasons).map(item => item.id.split('/')[1] || ''));
+  const issue = directoryNameIssue(folder);
   if (issue) return issue;
   const id = `${SEASONS_DIR}/${folder}`;
-  if (get(seasons).some(item => item.id === id)) return 'Cette saison existe déjà.';
   const doc = {
     type: SEASON_TYPE,
     id: crypto.randomUUID(),
-    slots: [] as unknown[]
+    categories: [] as string[]
   };
   if (root && await ensureAccess(true)) {
     const dir = await under(root, [SEASONS_DIR, folder], true);
-    if (await readJson(dir, 'index.json')) return 'Cette saison existe déjà.';
     await writeJson(dir, 'index.json', doc);
-    await writeText(dir, 'content.md', await markdownFrom('season', { name: label }));
+    await writeText(dir, 'content.md', titled.text);
+    await reloadBrowse();
+    navItem.set(id);
   } else {
-    const error = await postShared({ type: 'season', name: label });
-    if (error) return error;
+    const sent = await postJson<{ id?: string }>({ type: 'season', markdown: titled.text });
+    if (sent.error) return sent.error;
+    await reloadBrowse();
+    navItem.set(sent.data?.id || id);
   }
-  await reloadBrowse();
-  navItem.set(id);
+  persistCursor();
+  return null;
+}
+
+export async function createSeasonCategory(source: string): Promise<string | null> {
+  const season = get(seasons).find(item => item.id === get(navItem));
+  if (!season) return 'Ouvre une saison.';
+  const titled = titledMarkdown(source.trim().startsWith('#') ? source : `# ${source.trim()}\n`);
+  if (!titled) return 'Le texte commence par un titre.';
+  const folder = freeSlug(titled.label, season.categories.map(category => category.id));
+  const issue = directoryNameIssue(folder);
+  if (issue) return issue;
+  if (root && await ensureAccess(true)) {
+    const parent = await under(root, season.id.split('/'), true);
+    const dir = await childDir(parent, folder, true);
+    const id = crypto.randomUUID();
+    await writeJson(dir, 'index.json', { type: SEASON_CATEGORY_TYPE, id, slots: [] });
+    await writeText(dir, 'content.md', titled.text);
+    const index = await readJson<Record<string, unknown>>(parent, 'index.json');
+    const categories = Array.isArray(index?.categories) ? [...index.categories as string[]] : [];
+    categories.push(id);
+    await writeJson(parent, 'index.json', { ...index, type: SEASON_TYPE, categories });
+    await reloadBrowse();
+    navChild.set(folder);
+  } else {
+    const sent = await postJson<{ id?: string }>({ type: 'category-create', season: season.id, markdown: titled.text });
+    if (sent.error) return sent.error;
+    await reloadBrowse();
+    navChild.set(sent.data?.id || folder);
+  }
   persistCursor();
   return null;
 }
@@ -1736,10 +1945,14 @@ async function dropHandleSeasonRefs(workspace: Dir, sessions: Set<string>, exerc
   const folders: Dir[] = [];
   for await (const [, handle] of dir.entries()) if (handle.kind === 'directory') folders.push(handle as Dir);
   for (const folder of folders) {
-    const data = await readJson<Record<string, unknown>>(folder, 'index.json');
-    if (data?.type !== SEASON_TYPE || !Array.isArray(data.slots)) continue;
-    const slots = pruneSlots(data.slots as Array<{ session?: unknown; exercises?: unknown }>, sessions, exercises);
-    if (slots) await writeJson(folder, 'index.json', { ...data, slots });
+    for await (const [, handle] of folder.entries()) {
+      if (handle.kind !== 'directory') continue;
+      const child = handle as Dir;
+      const data = await readJson<Record<string, unknown>>(child, 'index.json');
+      if (data?.type !== SEASON_CATEGORY_TYPE || !Array.isArray(data.slots)) continue;
+      const slots = pruneSlots(data.slots as Array<{ session?: unknown; exercises?: unknown }>, sessions, exercises);
+      if (slots) await writeJson(child, 'index.json', { ...data, slots });
+    }
   }
 }
 
@@ -1830,25 +2043,60 @@ export async function deleteLibraryItem(file: string): Promise<string | null> {
 }
 
 export async function createSlot(date: string, session: string): Promise<string | null> {
-  const seasonId = get(navItem);
-  const season = get(seasons).find(item => item.id === seasonId);
-  if (!season) return 'Ouvre une saison.';
+  const season = get(seasons).find(item => item.id === get(navItem));
+  const category = findCategory(season, get(navChild));
+  if (!category || !season) return 'Ouvre une catégorie.';
   const when = date.trim();
-  if (!when || !session) return 'Indique la date et la séance.';
-  if (season.slots.some(slot => slot.date === when)) return 'Cette date existe déjà.';
+  if (!when || !session) return 'Indique la date et le principe.';
+  if (category.slots.some(slot => slot.date === when)) return 'Cette date existe déjà.';
+  const categoryPath = `${season.id}/${category.id}`;
   if (root && await ensureAccess(true)) {
-    const dir = await under(root, seasonId.split('/'));
+    const dir = await under(root, categoryPath.split('/'));
     const data = await readJson<Record<string, unknown>>(dir, 'index.json');
-    if (!data) return 'Cette saison n’existe pas.';
+    if (!data) return 'Cette catégorie n’existe pas.';
     const slots = Array.isArray(data.slots) ? [...data.slots as object[]] : [];
     slots.push({ date: when, session });
     data.slots = slots;
     await writeJson(dir, 'index.json', data);
   } else {
-    const error = await postShared({ type: 'slot', season: seasonId, date: when, session });
+    const error = await postShared({ type: 'slot', season: categoryPath, date: when, session });
     if (error) return error;
   }
   await reloadBrowse();
+  return null;
+}
+
+export async function updateSlot(date: string, session: string): Promise<string | null> {
+  const season = get(seasons).find(item => item.id === get(navItem));
+  const category = findCategory(season, get(navChild));
+  const from = get(navLeaf);
+  if (!season || !category || !from) return 'Ouvre une date.';
+  const when = date.trim();
+  if (!when || !session) return 'Indique la date et le principe.';
+  const current = category.slots.find(slot => slot.date === from);
+  if (!current) return 'Cette date n’existe pas.';
+  if (when !== from && category.slots.some(slot => slot.date === when)) return 'Cette date existe déjà.';
+  const categoryPath = `${season.id}/${category.id}`;
+  if (root && await ensureAccess(true)) {
+    const dir = await under(root, categoryPath.split('/'));
+    const data = await readJson<Record<string, unknown>>(dir, 'index.json');
+    const slots = Array.isArray(data?.slots) ? data.slots as { date?: string; session?: string; exercises?: string[] }[] : null;
+    const slot = slots?.find(item => item.date === from);
+    if (!data || !slot) return 'Cette date n’existe pas.';
+    if (when !== from && slots!.some(item => item.date === when)) return 'Cette date existe déjà.';
+    if (session !== String(slot.session || '')) {
+      slot.session = session;
+      slot.exercises = [];
+    }
+    slot.date = when;
+    await writeJson(dir, 'index.json', data);
+  } else {
+    const error = await postShared({ type: 'update-slot', season: categoryPath, date: from, nextDate: when, session });
+    if (error) return error;
+  }
+  await reloadBrowse();
+  await openSeasonDate(when);
+  publishAddress('replace');
   return null;
 }
 
@@ -1887,15 +2135,16 @@ export function loadEvaluation(playerId: string, date: string): Promise<string> 
 
 export async function renamePlayer(playerId: string, name: string): Promise<string | null> {
   const seasonId = openSeasonId();
-  const season = get(seasons).find(item => item.id === seasonId);
-  if (!season) return 'Ouvre une saison.';
-  const current = season.players.find(player => player.id === playerId);
+  const season = get(seasons).find(item => item.id === get(navItem));
+  const category = findCategory(season, get(navChild));
+  if (!category) return 'Ouvre une catégorie.';
+  const current = category.players.find(player => player.id === playerId);
   if (!current) return 'Ce joueur n’existe pas.';
   const label = name.trim();
   const folder = folderSlug(label);
   if (!folder) return 'Indique un nom.';
   if (label === current.name) return null;
-  if (folder !== playerId && season.players.some(player => player.id === folder)) return 'Ce joueur existe déjà.';
+  if (folder !== playerId && category.players.some(player => player.id === folder)) return 'Ce joueur existe déjà.';
   if (root && await ensureAccess(true)) {
     const dir = await under(root, seasonId.split('/'));
     const markdown = await readText(dir, 'content.md');
@@ -1915,12 +2164,15 @@ export async function renamePlayer(playerId: string, name: string): Promise<stri
     const error = await postShared({ type: 'rename-player', season: seasonId, player: playerId, name: label });
     if (error) return error;
   }
-  seasons.update(list => list.map(item => item.id === seasonId ? {
+  seasons.update(list => list.map(item => item.id !== get(navItem) ? item : {
     ...item,
-    players: item.players.map(player => player.id === playerId ? { ...player, id: folder, name: label } : player)
-  } : item));
-  if (get(navChild) === playerId && folder !== playerId) {
-    navChild.set(folder);
+    categories: item.categories.map(category => category.id !== get(navChild) ? category : {
+      ...category,
+      players: category.players.map(player => player.id === playerId ? { ...player, id: folder, name: label } : player)
+    })
+  }));
+  if (get(navPlayer) === playerId && folder !== playerId) {
+    navPlayer.set(folder);
     persistCursor();
   }
   await reloadBrowse();
@@ -1950,7 +2202,7 @@ export async function savePlayerMarkdown(playerId: string, markdown: string): Pr
 
 export async function createEvaluation(playerId: string, date: string): Promise<string | null> {
   const seasonId = openSeasonId();
-  const player = get(seasons).find(item => item.id === seasonId)?.players.find(item => item.id === playerId);
+  const player = findCategory(get(seasons).find(item => item.id === get(navItem)), get(navChild))?.players.find(item => item.id === playerId);
   if (!player) return 'Ouvre un joueur.';
   const when = canonicalIso(date);
   if (!when) return 'Date invalide.';
@@ -1995,49 +2247,41 @@ export async function saveEvaluation(playerId: string, date: string, markdown: s
   return { date: nextDate };
 }
 
-export async function createTheme(dirName: string, displayName: string): Promise<string | null> {
-  const issue = directoryNameIssue(dirName);
+export async function createTheme(markdown: string): Promise<string | null> {
+  const titled = titledMarkdown(markdown);
+  if (!titled) return 'Le texte commence par un titre.';
+  const id = freeSlug(titled.label, get(themes).map(theme => theme.id));
+  const issue = directoryNameIssue(id);
   if (issue) return issue;
-  const label = displayName.trim();
-  if (!label) return 'Indique un nom.';
-  const id = dirName.trim();
-  if (get(themes).some(item => item.id === id)) return 'Ce répertoire existe déjà.';
   if (root && await ensureAccess(true)) {
     const parent = await under(root, [THEMES_DIR], true);
-    try {
-      await parent.getDirectoryHandle(id);
-      return 'Ce répertoire existe déjà.';
-    } catch { /* le répertoire n'existe pas */ }
     const folder = await childDir(parent, id, true);
     const themeId = crypto.randomUUID();
-    await writeJson(folder, 'index.json', orderThemeIndex({ type: 'fccn-theme:0', id: themeId, sessions: [] }));
-    await writeText(folder, 'content.md', await markdownFrom('theme', { name: label }));
+    await writeJson(folder, 'index.json', orderThemeIndex({ type: PHASE_TYPE, id: themeId, sessions: [] }));
+    await writeText(folder, 'content.md', titled.text);
     await writeThemeOrder(root, [...get(themes).map(themeKey), themeId]);
+    await reloadBrowse();
+    navItem.set(id);
   } else {
-    const error = await postShared({ type: 'theme', id, name: label });
-    if (error) return error;
+    const sent = await postJson<{ id?: string }>({ type: 'theme', markdown: titled.text });
+    if (sent.error) return sent.error;
+    await reloadBrowse();
+    navItem.set(sent.data?.id || id);
   }
-  await reloadBrowse();
-  navItem.set(id);
   persistCursor();
   return null;
 }
 
-export async function createThemeSession(dirName: string, displayName: string): Promise<string | null> {
+export async function createThemeSession(markdown: string): Promise<string | null> {
   const theme = get(themes).find(item => item.id === get(navItem));
-  if (!theme) return 'Ouvre un thème.';
-  const issue = directoryNameIssue(dirName);
+  if (!theme) return 'Ouvre une phase.';
+  const titled = titledMarkdown(markdown);
+  if (!titled) return 'Le texte commence par un titre.';
+  const folder = freeSlug(titled.label, theme.sessions.map(item => item.folder));
+  const issue = directoryNameIssue(folder);
   if (issue) return issue;
-  const label = displayName.trim();
-  if (!label) return 'Indique un nom.';
-  const folder = dirName.trim();
-  if (theme.sessions.some(item => item.folder === folder)) return 'Ce répertoire existe déjà.';
   if (root && await ensureAccess(true)) {
     const themeDir = await under(root, [THEMES_DIR, theme.id]);
-    try {
-      await themeDir.getDirectoryHandle(folder);
-      return 'Ce répertoire existe déjà.';
-    } catch { /* le répertoire n'existe pas */ }
     const sessionDir = await childDir(themeDir, folder, true);
     const sessionId = crypto.randomUUID();
     await writeJson(sessionDir, 'index.json', orderSessionIndex({
@@ -2045,10 +2289,10 @@ export async function createThemeSession(dirName: string, displayName: string): 
       id: sessionId,
       exercises: []
     }));
-    await writeText(sessionDir, 'content.md', await markdownFrom('session', { name: label }));
+    await writeText(sessionDir, 'content.md', titled.text);
     await writeSessionOrder(themeDir, [...theme.sessions.map(item => item.id), sessionId]);
   } else {
-    const error = await postShared({ type: 'session', theme: theme.id, id: folder, name: label });
+    const error = await postShared({ type: 'session', theme: theme.id, markdown: titled.text });
     if (error) return error;
   }
   await reloadBrowse();
@@ -2127,7 +2371,7 @@ export async function createLibraryFolder(folderName: string): Promise<string | 
   const rel = [parent.rel, name].filter(Boolean).join('/');
   if (libraryTaken(rel)) return 'Ce dossier existe déjà.';
   if (root && await ensureAccess(true)) {
-    await under(root, ['elements', ...rel.split('/')], true);
+    await under(root, ['components', ...rel.split('/')], true);
   } else {
     const error = await postShared({ type: 'library', dir: parent.rel, name, kind: 'folder' });
     if (error) return error;
@@ -2151,7 +2395,7 @@ export async function createLibraryItem(fileName: string, kind: Extract<LibraryF
   if (libraryTaken(rel)) return 'Ce fichier existe déjà.';
   const yaml = 'version: fccn-schema:1\n';
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 2 2">\n</svg>\n';
-  libraryDraft.set({ path: ['elements', rel].join('/'), kind, source: kind === 'yaml' ? yaml : svg });
+  libraryDraft.set({ path: ['components', rel].join('/'), kind, source: kind === 'yaml' ? yaml : svg });
   return null;
 }
 
@@ -2166,23 +2410,17 @@ export function rememberLibraryFile(file: string) {
   if (get(libraryDraft)?.path === file) libraryDraft.set(null);
 }
 
-export async function createExercise(dirName: string, displayName: string): Promise<string | null> {
-  const issue = directoryNameIssue(dirName);
-  if (issue) return issue;
-  const label = displayName.trim();
-  if (!label) return 'Indique un nom.';
-  const id = dirName.trim();
-  if (!get(seanceHeader).id || !get(seanceFile)) return 'Ouvre une séance.';
-  if (get(pages).some(page => page.id === id)) return 'Ce répertoire existe déjà.';
-  const page = blankExercise(label);
-  const drafted = parseExerciseDocument(fillTemplate(await readTemplate('exercise'), { name: label }));
-  page.name = drafted.name || label;
-  page.drill = { ...(page.drill || {}), ...drafted.drill, kind: drafted.drill.kind || label };
+export async function createExercise(markdown: string): Promise<string | null> {
+  const titled = titledMarkdown(markdown);
+  if (!titled) return 'Le texte commence par un titre.';
+  if (!get(seanceHeader).id || !get(seanceFile)) return 'Ouvre un principe.';
+  const drafted = parseExerciseDocument(titled.text);
+  const page = blankExercise(titled.label);
+  page.name = titled.label;
+  page.drill = { ...(page.drill || {}), ...drafted.drill, kind: drafted.drill.kind || titled.label };
   page.markdownContent = drafted.markdownContent;
-  page.id = id;
-  page.name = label;
   pages.update(list => [...list, page]);
-  currentPageId.set(id);
+  currentPageId.set(page.id);
   isDirty.set(true);
   await saveOpenSeance();
   return null;
@@ -2212,6 +2450,7 @@ export async function pickWorkspace(askTemplate = false): Promise<boolean> {
     if ((err as DOMException)?.name === 'AbortError') return false;
     throw err;
   }
+  chooseWorkspaceSource('local');
   return adoptWorkspace(handle, true);
 }
 
@@ -2356,8 +2595,8 @@ export async function restoreWorkspace(): Promise<boolean> {
   }
   const saved = cursor();
   if (saved?.folderName) folderLabel.set(saved.folderName);
-  const sharedLikely = !saved?.folderName || saved.folderName === 'data';
-  const wantsView = sharedLikely && target !== null && (target.door === '' || target.door === 'season' || target.door === 'repertoire');
+  const local = get(workspaceSource) === 'local';
+  const wantsView = !local && target !== null && (target.door === '' || target.door === 'season' || target.door === 'repertoire');
   const viewPromise = wantsView ? readSharedView(path) : Promise.resolve(null);
   let painted = false;
   try {
@@ -2369,7 +2608,7 @@ export async function restoreWorkspace(): Promise<boolean> {
       restoring.set(false);
     }
     const handle = await handlePromise;
-    if (!sharedLikely && handle && await within(permitted(handle, false), 800, false)) {
+    if (local && handle && await within(permitted(handle, false), 800, false)) {
       try {
         if (await adoptWorkspace(handle, false)) return true;
       } catch (err) {
@@ -2478,22 +2717,26 @@ export async function attachTemplate(bytes: Uint8Array) {
 
 function publicItem(area: WorkspaceArea | '', item: string): string {
   if (!item) return '';
-  if (area === 'themes') return get(themes).find(theme => theme.id === item)?.uuid || item;
-  if (area === 'categories') return get(categories).find(category => category.id === item)?.uuid || item;
-  if (area === 'seasons') return get(seasons).find(season => season.id === item)?.uuid || item;
+  if (area === 'seasons') return item.split('/').filter(Boolean).pop() || item;
   return item;
 }
 
 function publicChild(area: WorkspaceArea | '', child: string): string {
   if (!child) return '';
-  if (area === 'categories' && get(seanceFile)) return get(seanceHeader).id || child;
+  if (area === 'themes') {
+    const theme = get(themes).find(entry => entry.id === get(navItem));
+    return theme?.sessions.find(session => session.id === child)?.folder || child;
+  }
   return child;
 }
 
 function resolveItem(area: WorkspaceArea | '', token: string): string {
   if (area === 'themes') return get(themes).find(theme => theme.uuid === token || theme.id === token)?.id || token;
-  if (area === 'categories') return get(categories).find(category => category.uuid === token || category.id === token)?.id || token;
-  if (area === 'seasons') return get(seasons).find(season => season.uuid === token || season.id === token)?.id || token;
+  if (area === 'seasons') {
+    const direct = get(seasons).find(season => season.uuid === token || season.id === token || season.id.endsWith(`/${token}`));
+    if (direct) return direct.id;
+    return get(seasons).find(season => season.categories.some(category => category.uuid === token))?.id || token;
+  }
   return token;
 }
 
@@ -2502,11 +2745,15 @@ function resolveChild(area: WorkspaceArea | '', item: string, token: string): st
     const theme = get(themes).find(entry => entry.id === item);
     return theme?.sessions.find(session => session.id === token || session.folder === token)?.id || token;
   }
+  if (area === 'seasons') {
+    const season = get(seasons).find(entry => entry.id === item);
+    return findCategory(season, token)?.id || token;
+  }
   return token;
 }
 
 function missingItem(area: WorkspaceArea | '', item: string): string {
-  if (area === 'themes' && !get(themes).some(theme => theme.id === item)) return 'Ce thème n’existe plus.';
+  if (area === 'themes' && !get(themes).some(theme => theme.id === item)) return 'Cette phase n’existe plus.';
   if (area === 'seasons' && !get(seasons).some(season => season.id === item)) return 'Cette saison n’existe plus.';
   if (area === 'elements' && item && !get(libraryItems).some(entry => elementRel(entry.path) === item) && elementRel(get(libraryDraft)?.path || '') !== item) return 'Cet élément n’existe plus.';
   return '';
@@ -2515,12 +2762,13 @@ function missingItem(area: WorkspaceArea | '', item: string): string {
 function missingChild(area: WorkspaceArea | '', item: string, child: string): string {
   if (area === 'themes') {
     const theme = get(themes).find(entry => entry.id === item);
-    if (!theme?.sessions.some(session => session.id === child)) return `Cette séance n’existe plus dans le thème « ${theme?.name || item} ».`;
+    if (!theme?.sessions.some(session => session.id === child)) return `Ce principe n’existe plus dans la phase « ${theme?.name || item} ».`;
   }
   if (area === 'seasons') {
     const season = get(seasons).find(entry => entry.id === item);
-    if (season?.players.some(player => player.id === child)) return '';
-    if (!season?.slots.some(slot => slot.session === child)) return `Cette séance ne fait plus partie du planning de la saison « ${season?.name || item} ».`;
+    if (findCategory(season, child)) return '';
+    if (season?.categories.some(category => category.slots.some(slot => slot.session === child))) return '';
+    return `Cette catégorie n’existe plus dans la saison « ${season?.name || item} ».`;
   }
   return '';
 }
@@ -2575,32 +2823,57 @@ async function goToAddress(target: AddressTarget) {
   const pathsReady = (target.area !== 'themes' && target.area !== 'seasons') || (openPages.length > 0 && openPages.every(page => page.id && knownPaths[page.id]));
   const childOpen = pathsReady && get(navChild) === child && (get(screen) === 'seance' || get(screen) === 'exercise' || target.area === 'elements');
   if (!childOpen) await openNavChild(child);
-  const openedSeason = target.area === 'seasons' ? get(seasons).find(entry => entry.id === item) : undefined;
-  const openedPlayer = openedSeason?.players.find(entry => entry.id === child);
-  if (openedPlayer) {
-    const date = target.exercise;
-    if (date && !openedPlayer.evaluations.includes(date)) {
-      navLeaf.set('');
-      missingPage.set(`Cette évaluation ne fait plus partie du suivi de ${openedPlayer.name}.`);
+  if (target.area === 'seasons') {
+    const openedSeason = get(seasons).find(entry => entry.id === item);
+    const category = findCategory(openedSeason, child) || openedSeason?.categories.find(entry => entry.uuid === target.item) || null;
+    if (category && get(navChild) !== category.id) navChild.set(category.id);
+    navPlayer.set(target.player || '');
+    if (target.player) {
+      const player = category?.players.find(entry => entry.id === target.player);
+      if (!player) {
+        missingPage.set('Ce joueur n’existe plus.');
+        return;
+      }
+      const date = target.exercise;
+      if (date && !player.evaluations.includes(date)) {
+        navLeaf.set('');
+        missingPage.set(`Cette évaluation ne fait plus partie du suivi de ${player.name}.`);
+        return;
+      }
+      navLeaf.set(date);
+      screen.set('home');
       return;
     }
-    navLeaf.set(date);
+    const dated = category?.slots.find(slot => slot.date === target.exercise);
+    const legacy = dated ? null : category?.slots.find(slot => slot.session === target.child || slot.session === child);
+    const slot = dated || legacy;
+    if (target.exercise && !slot && !legacy) {
+      missingPage.set(`Cette date ne fait plus partie du calendrier de « ${category?.name || 'la catégorie'} ».`);
+      return;
+    }
+    if (slot) await openSeasonDate(slot.date);
     return;
   }
-  if (target.exercise && !get(pages).some(page => page.id === target.exercise)) {
+  const practice = target.exercise;
+  const knownPractice = !practice || get(pages).some(page => page.id === practice) || Object.values(get(exercisePaths)).some(file => file.endsWith(`/${practice}`));
+  if (practice && !knownPractice) {
     if (get(screen) === 'exercise') await showSeanceScreen();
     missingPage.set(`Cet exercice n’existe plus dans la séance « ${get(seanceHeader).name || 'Séance'} ».`);
     return;
   }
-  if (target.exercise && (get(screen) !== 'exercise' || get(currentPageId) !== target.exercise)) await showExercise(target.exercise);
-  else if (!target.exercise && get(screen) === 'exercise') await showSeanceScreen();
+  const page = get(pages).find(entry => entry.id === practice || (get(exercisePaths)[entry.id] || '').endsWith(`/${practice}`));
+  if (page && (get(screen) !== 'exercise' || get(currentPageId) !== page.id)) await showExercise(page.id);
+  else if (!practice && get(screen) === 'exercise') await showSeanceScreen();
 }
 
 function evaluationStem(area: WorkspaceArea | ''): string {
-  if (get(screen) === 'exercise') return get(currentPageId);
+  if (area === 'themes' && get(screen) === 'exercise') {
+    const id = get(currentPageId);
+    const file = get(exercisePaths)[id] || '';
+    return file.split('/').filter(Boolean).pop() || id;
+  }
   if (area !== 'seasons') return '';
-  const season = get(seasons).find(item => item.id === get(navItem));
-  if (!season?.players.some(player => player.id === get(navChild))) return '';
+  if (get(navPlayer)) return get(navLeaf);
   return get(navLeaf);
 }
 
@@ -2613,6 +2886,7 @@ bindAddress(
       area,
       item: publicItem(area, get(navItem)),
       child: publicChild(area, get(navChild)),
+      player: area === 'seasons' ? get(navPlayer) : '',
       exercise: evaluationStem(area)
     };
   },

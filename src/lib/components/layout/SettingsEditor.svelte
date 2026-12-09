@@ -21,8 +21,12 @@
     type ToolbarCategory
   } from '$lib/schema/viewStyles';
   import { attachViewChrome, detachViewChrome, setViewFill, uiDark } from '$lib/schema/chrome';
-  import EditorFrame from './EditorFrame.svelte';
-  import { registerEditorGate, confirmLeaveEditors, type EditorGate } from '$lib/workspace/editorLeave';
+import EditorFrame from './EditorFrame.svelte';
+import ElementGallery from './ElementGallery.svelte';
+import { registerEditorGate, confirmLeaveEditors, confirmRefreshLoss, editorsDirty, permitUnload, type EditorGate } from '$lib/workspace/editorLeave';
+import { elementRel, familyLabel, type LibraryItem } from '$lib/workspace/catalog';
+import { chooseWorkspaceSource, folderLabel, libraryItems, openDoor, openNavItem, pickWorkspace, refreshWorkspace, workspaceSource } from '$lib/workspace/state';
+import { Button } from 'flowbite-svelte';
   import SchemaInspector from './SchemaInspector.svelte';
   import ToolbarPane from './ToolbarPane.svelte';
 
@@ -46,9 +50,46 @@
   }
 
   let view = $state<SettingsView>(storedView());
+  let section = $state<'affichage' | 'repertoire' | 'composants'>('affichage');
+  let family = $state('');
   let filled = $state(false);
   let host = $state<HTMLDivElement | null>(null);
   let yamlEditor: { getValue(): string; setValue(value: string): void; layout(): void; dispose(): void; getModel(): { dispose(): void } | null } | null = null;
+
+  async function reloadWorkspace() {
+    const dirtyEditors = editorsDirty();
+    if (dirtyEditors && !(await confirmRefreshLoss())) return;
+    if (dirtyEditors) {
+      permitUnload();
+      location.reload();
+      return;
+    }
+    await refreshWorkspace();
+  }
+
+  function componentItems(): LibraryItem[] {
+    const prefix = family ? `components/${family}` : 'components';
+    return $libraryItems.filter(item => {
+      const rel = elementRel(item.path);
+      const parent = rel.split('/').slice(0, -1).join('/');
+      return parent === prefix;
+    });
+  }
+
+  async function openComponent(item: LibraryItem) {
+    const folder = item.path.split('/').filter(Boolean).pop() || item.name;
+    if (item.kind === 'folder' && !family) {
+      family = folder;
+      return;
+    }
+    if (item.kind === 'folder') {
+      family = folder;
+      return;
+    }
+    settingsPage.set(false);
+    await openDoor('elements');
+    await openNavItem(elementRel(item.path));
+  }
 
   function showPane(next: SettingsView) {
     view = next;
@@ -353,6 +394,33 @@
 </script>
 
 <div class="desk">
+  <div class="mb-3 flex flex-wrap gap-2">
+    <Button color={section === 'affichage' ? 'brand' : 'alternative'} onclick={() => { section = 'affichage'; }}>Affichage</Button>
+    <Button color={section === 'repertoire' ? 'brand' : 'alternative'} onclick={() => { section = 'repertoire'; }}>Répertoire</Button>
+    <Button color={section === 'composants' ? 'brand' : 'alternative'} onclick={() => { section = 'composants'; family = ''; }}>Composants</Button>
+  </div>
+  {#if section === 'repertoire'}
+    <div class="flex flex-col gap-3 rounded-xl border border-default-medium bg-white p-6 dark:bg-neutral-primary">
+      <p class="text-sm text-body">Source actuelle : {$workspaceSource === 'local' ? `dossier local ${$folderLabel}` : 'serveur'}.</p>
+      <div class="flex flex-wrap gap-2">
+        <Button color="alternative" onclick={() => { chooseWorkspaceSource('server'); void reloadWorkspace(); }}>Serveur</Button>
+        <Button color="alternative" onclick={() => { void pickWorkspace(false); }}>Choisir un dossier</Button>
+        <Button color="alternative" onclick={() => { void reloadWorkspace(); }}>Actualiser</Button>
+      </div>
+    </div>
+  {:else if section === 'composants'}
+    <div class="rounded-xl border border-default-medium bg-white p-6 dark:bg-neutral-primary">
+      <div class="mb-4 flex items-center gap-2">
+        {#if family}
+          <Button color="alternative" size="sm" onclick={() => { family = ''; }}>Composants</Button>
+          <span class="text-sm">{familyLabel(family)}</span>
+        {:else}
+          <span class="text-sm">Familles</span>
+        {/if}
+      </div>
+      <ElementGallery items={(family ? componentItems() : $libraryItems.filter(item => item.kind === 'folder' && item.path.split('/').length === 2)).map(item => ({ ...item, name: family ? item.name : familyLabel(item.name) }))} onopen={openComponent} ondelete={() => {}} />
+    </div>
+  {:else}
   <EditorFrame
     caption="Réglages"
     unsaved={dirty}
@@ -391,6 +459,7 @@
       {/if}
     {/snippet}
   </EditorFrame>
+  {/if}
 </div>
 
 <style>

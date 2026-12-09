@@ -4,8 +4,9 @@ import path from 'node:path';
 import { parse } from 'yaml';
 import { formatSettings, readSettings } from '$lib/schema/viewStyles';
 import type { RequestHandler } from './$types';
+import { dataRoot } from '$lib/server/dataRoot';
 
-const file = path.resolve('data', 'settings.yaml');
+const file = path.join(dataRoot(), 'settings.yaml');
 
 export const GET: RequestHandler = async ({ url }) => {
   try {

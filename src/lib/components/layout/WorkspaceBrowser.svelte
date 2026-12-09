@@ -16,18 +16,19 @@
   import {
     seasons, themes, libraryItems, libraryDraft, screen,
     exercisePaths,
-    navDoor, navArea, navItem, navChild, navLeaf, missingPage,
-    showHome, createCategory, openDoor, openArea, openNavItem, openNavChild, openEvaluation, createSeance,
-    createSeason, createSlot, createTheme, createThemeSession, createLibraryFolder, createLibraryItem,
+    navDoor, navArea, navItem, navChild, navLeaf, navPlayer, missingPage,
+    showHome, createCategory, openDoor, openArea, openNavItem, openNavChild, openEvaluation, openSeasonDate, createSeance,
+    createSeason, createSeasonCategory, createSlot, createTheme, createThemeSession, createLibraryFolder, createLibraryItem,
     reorderThemes, reorderThemeSessions,
     commitCoachName, refreshPortrait, savePortrait, portraitUrl, trainer,
-    renamePlayer, loadEvaluation, saveEvaluation, saveSeasonMarkdown,
+    renamePlayer, loadEvaluation, saveEvaluation, saveSeasonMarkdown, saveCategoryMarkdown, saveThemeMarkdown, loadFolderMarkdown,
     deleteSeason, deleteTheme, deleteThemeSession, deleteLibraryItem,
     playerPortraitUrl, savePlayerPortrait
   } from '$lib/workspace/state';
   import EvaluationCharts from './EvaluationCharts.svelte';
   import EvaluationTrend from './EvaluationTrend.svelte';
   import RawMarkdown from './RawMarkdown.svelte';
+  import MarkdownDialog from './MarkdownDialog.svelte';
   import SplitPane from './SplitPane.svelte';
   import PortraitCard from './PortraitCard.svelte';
   import QuietIconButton from './QuietIconButton.svelte';
@@ -37,7 +38,7 @@
   import { renderMarkdown } from '$lib/workspace/markdownHtml';
   import { BarsOutline, PenOutline, PlusOutline } from 'flowbite-svelte-icons';
   import {
-    WORKSPACE_DOORS, elementRel,
+    THEMES_DIR, WORKSPACE_DOORS, elementRel, findCategory,
     type LibraryItem, type SeasonInfo, type ThemeInfo, type ThemeSessionInfo, type WorkspaceArea, type WorkspaceDoor
   } from '$lib/workspace/catalog';
   import { WEEKDAYS, longFrenchDate, monthGrid, monthLabel, shiftMonth, todayParts } from '$lib/workspace/calendar';
@@ -129,7 +130,7 @@
 
   function plannedIn(sessions: ThemeSessionInfo[]) {
     const ids = new Set(sessions.map(session => session.id));
-    const count = $seasons.reduce((sum, season) => sum + season.slots.filter(slot => ids.has(slot.session)).length, 0);
+    const count = $seasons.reduce((sum, season) => sum + season.categories.reduce((inner, category) => inner + category.slots.filter(slot => ids.has(slot.session)).length, 0), 0);
     return `${plural(count, 'séance planifiée', 'séances planifiées')} dans les saisons`;
   }
 
@@ -139,25 +140,25 @@
       subject: 'La saison',
       name: season.name,
       deleted: 'supprimée',
+      note: 'Les procédés restent disponibles dans la bibliothèque.',
       items: [
-        plural(season.players.length, 'joueur', 'joueurs'),
-        plural(season.players.reduce((sum, player) => sum + player.evaluations.length, 0), 'évaluation', 'évaluations'),
-        plural(season.slots.length, 'séance planifiée', 'séances planifiées')
+        plural(season.categories.length, 'catégorie', 'catégories'),
+        plural(season.categories.reduce((sum, category) => sum + category.players.length, 0), 'joueur', 'joueurs'),
+        plural(season.categories.reduce((sum, category) => sum + category.slots.length, 0), 'séance planifiée', 'séances planifiées')
       ],
-      note: 'Les séances restent disponibles dans les thèmes.',
       run: () => deleteSeason(season.id)
     };
   }
 
   function askDeleteTheme(theme: ThemeInfo) {
     deleteRequest = {
-      title: 'Supprimer le thème',
-      subject: 'Le thème',
+      title: 'Supprimer la phase',
+      subject: 'La phase',
       name: theme.name,
       deleted: 'supprimé',
       items: [
-        plural(theme.sessions.length, 'séance', 'séances'),
-        plural(theme.sessions.reduce((sum, session) => sum + session.exercises, 0), 'exercice', 'exercices'),
+        plural(theme.sessions.length, 'principe', 'principes'),
+        plural(theme.sessions.reduce((sum, session) => sum + session.exercises, 0), 'procédé', 'procédés'),
         plannedIn(theme.sessions)
       ],
       run: () => deleteTheme(theme.id)
@@ -166,11 +167,11 @@
 
   function askDeleteSession(theme: ThemeInfo, session: ThemeSessionInfo) {
     deleteRequest = {
-      title: 'Supprimer la séance',
-      subject: 'La séance',
+      title: 'Supprimer le principe',
+      subject: 'Le principe',
       name: session.name,
       deleted: 'supprimée',
-      items: [plural(session.exercises, 'exercice', 'exercices'), plannedIn([session])],
+      items: [plural(session.exercises, 'procédé', 'procédés'), plannedIn([session])],
       run: () => deleteThemeSession(theme.id, session.id)
     };
   }
@@ -236,6 +237,7 @@
   }
 
   const openedSeason = $derived($seasons.find(season => season.id === $navItem) ?? null);
+  const openedCategory = $derived(findCategory(openedSeason, $navChild));
   const openedTheme = $derived($themes.find(theme => theme.id === $navItem) ?? null);
   const elementHere = $derived.by(() => {
     const found = $libraryItems.find(item => elementRel(item.path) === $navItem);
@@ -257,16 +259,19 @@
     id: session.id,
     label: `${theme.name} — ${session.name || session.folder}`
   }))));
-  const showingBoard = $derived($screen === 'seance' && ($navArea === 'themes' || $navArea === 'seasons') && Boolean($navChild));
+  const showingBoard = $derived($screen === 'seance' && (
+    ($navArea === 'themes' && Boolean($navChild)) ||
+    ($navArea === 'seasons' && Boolean($navLeaf) && !$navPlayer)
+  ));
   const visibleSeasons = $derived($seasons.filter(season => matches(query, season.name)));
-  const currentPlayer = $derived((openedSeason?.players || []).find(player => player.id === $navChild) ?? null);
-  const visiblePlayers = $derived(openedSeason?.players || []);
+  const currentPlayer = $derived((openedCategory?.players || []).find(player => player.id === $navPlayer) ?? null);
+  const visiblePlayers = $derived(openedCategory?.players || []);
   const evaluationLive = $derived(
     evaluationNew || editorToken === `${currentPlayer?.id || ''}:${$navLeaf}`
       ? evaluationDraft
       : (evaluationTexts[$navLeaf] || '')
   );
-  const slotsByDate = $derived(new Map((openedSeason?.slots || []).map(slot => [slot.date, slot])));
+  const slotsByDate = $derived(new Map((openedCategory?.slots || []).map(slot => [slot.date, slot])));
   const calendarDays = $derived(monthGrid(calendarYear, calendarMonth));
   const calendarTitle = $derived(monthLabel(calendarYear, calendarMonth));
   const todayIso = $derived(todayParts().iso);
@@ -314,7 +319,7 @@
   });
 
   $effect(() => {
-    const ids = (openedSeason?.players || []).map(player => player.id);
+    const ids = (openedCategory?.players || []).map(player => player.id);
     let stop = false;
     const owned: string[] = [];
     void Promise.all(ids.map(async id => [id, await playerPortraitUrl(id)] as const)).then(pairs => {
@@ -357,7 +362,8 @@
   }
 
   function openPlayer(id: string) {
-    void openNavChild(id);
+    navPlayer.set(id);
+    navLeaf.set('');
   }
 
   $effect(() => {
@@ -553,10 +559,10 @@
 
   const door = $derived(WORKSPACE_DOORS.find(item => item.id === $navDoor) ?? null);
   const dialogTitle = $derived(dialog === 'category' ? 'Nouvelle catégorie'
-    : dialog === 'seance' || dialog === 'session' ? 'Nouvelle séance'
+    : dialog === 'seance' || dialog === 'session' ? 'Nouveau principe'
     : dialog === 'season' ? 'Nouvelle saison'
     : dialog === 'slot' ? 'Nouveau créneau'
-    : dialog === 'theme' ? 'Nouveau thème'
+    : dialog === 'theme' ? 'Nouvelle phase'
     : 'Ajouter');
 
   const doorArt: Record<WorkspaceDoor, string> = {
@@ -568,6 +574,36 @@
   function closeDialog() {
     dialog = null;
     entryOpen = false;
+  }
+
+  let mdOpen = $state(false);
+  let mdTitle = $state('');
+  let mdValue = $state('');
+  let mdSave = $state<(markdown: string) => Promise<string | void>>(async () => {});
+
+  function openMarkdown(title: string, value: string, save: (markdown: string) => Promise<string | null>) {
+    mdTitle = title;
+    mdValue = value;
+    mdSave = async (markdown) => (await save(markdown)) || undefined;
+    mdOpen = true;
+  }
+
+  async function saveSeasonMarkdownText(markdown: string): Promise<string | null> {
+    return (await saveSeasonMarkdown(markdown)) ? null : 'Enregistrement impossible.';
+  }
+
+  async function saveCategoryMarkdownText(markdown: string): Promise<string | null> {
+    return (await saveCategoryMarkdown(markdown)) ? null : 'Enregistrement impossible.';
+  }
+
+  async function editPhase() {
+    if (!openedTheme) return;
+    const id = openedTheme.id;
+    const name = openedTheme.name;
+    const markdown = await loadFolderMarkdown(`${THEMES_DIR}/${id}`);
+    openMarkdown('Modifier la phase', markdown || `# ${name}\n`, async (text) => (
+      (await saveThemeMarkdown(id, text)) ? null : 'Enregistrement impossible.'
+    ));
   }
 
   function openDialog(kind: NonNullable<typeof dialog>, date = '') {
@@ -589,11 +625,9 @@
 
   async function confirmDialog() {
     if (dialog === 'category') {
-      const id = entryName.trim();
-      dialogError = (await createCategory(entryName, plainName)) || '';
+      dialogError = (await createSeasonCategory(plainName || entryName)) || '';
       if (dialogError) return;
       closeDialog();
-      await openNavItem(id);
       return;
     }
     if (dialog === 'seance') {
@@ -613,14 +647,14 @@
     }
     if (dialog === 'theme') {
       const id = entryName.trim();
-      dialogError = (await createTheme(entryName, plainName)) || '';
+      dialogError = (await createTheme(`# ${plainName || entryName}\n`)) || '';
       if (dialogError) return;
       closeDialog();
       await openNavItem(id);
       return;
     }
     if (dialog === 'session') {
-      dialogError = (await createThemeSession(entryName, plainName)) || '';
+      dialogError = (await createThemeSession(`# ${plainName || entryName}\n`)) || '';
       if (!dialogError) closeDialog();
       return;
     }
@@ -698,7 +732,7 @@
   {:else if !$navDoor}
     <PortraitCard class="mb-6" photo={$portraitUrl} name={$trainer.name} onphoto={onCoachPhoto} onname={commitCoachName} onerror={reportPhoto} />
     {@render photoBanner('mb-6')}
-    <div class="mb-6 grid gap-3 sm:grid-cols-3">
+    <div class="mb-6 grid gap-3 sm:grid-cols-2">
       {#each WORKSPACE_DOORS as item (item.id)}
         <div class="flex min-w-0 flex-col">
           {@render panelTitle(item.label)}
@@ -718,9 +752,9 @@
       {/each}
     </div>
   {:else if $navArea === 'seasons' && !openedSeason}
-    {@render panelTitle('Saisons')}
+    {@render panelTitle('Séances')}
     <Card size="xl" class="p-6">
-      <SearchTable bind:query placeholder="Rechercher une saison" addLabel="Ajouter une saison" onadd={() => openDialog('season')}>
+      <SearchTable bind:query placeholder="Rechercher une saison" addLabel="Ajouter une saison" onadd={() => openMarkdown('Ajouter une saison', '# \n', createSeason)}>
         <TableHead>
           <TableHeadCell>Nom</TableHeadCell>
           <TableHeadCell class="w-px"><span class="sr-only">Actions</span></TableHeadCell>
@@ -737,7 +771,28 @@
         </TableBody>
       </SearchTable>
     </Card>
-  {:else if openedSeason && currentPlayer && ($navLeaf || evaluationNew)}
+  {:else if openedSeason && !openedCategory}
+    <div class="mb-3 flex items-center gap-1">
+      <Heading tag="h2" class="text-xl">{openedSeason.name}</Heading>
+      <QuietIconButton label="Modifier" onclick={() => openMarkdown('Modifier la saison', openedSeason?.markdown || `# ${openedSeason?.name || ''}\n`, saveSeasonMarkdownText)}><PenOutline size="sm" /></QuietIconButton>
+    </div>
+    <Card size="xl" class="p-6">
+      <SearchTable bind:query placeholder="Rechercher une catégorie" addLabel="Ajouter une catégorie" onadd={() => openMarkdown('Ajouter une catégorie', '# \n', createSeasonCategory)}>
+        <TableHead>
+          <TableHeadCell>Nom</TableHeadCell>
+        </TableHead>
+        <TableBody>
+          {#each openedSeason.categories as category (category.id)}
+            <TableBodyRow class="cursor-pointer" onclick={() => openNavChild(category.id)}>
+              <TableBodyCell>{category.name}</TableBodyCell>
+            </TableBodyRow>
+          {:else}
+            <TableBodyRow><TableBodyCell>{emptyText('Aucune catégorie')}</TableBodyCell></TableBodyRow>
+          {/each}
+        </TableBody>
+      </SearchTable>
+    </Card>
+  {:else if openedCategory && currentPlayer && ($navLeaf || evaluationNew)}
     <div class="eval-split flex flex-col gap-4">
       {@render photoBanner('shrink-0')}
       <SplitPane view="evaluation" stack class="min-h-0 flex-1">
@@ -809,14 +864,14 @@
       {/snippet}
       </SplitPane>
     </div>
-  {:else if openedSeason && currentPlayer}
+  {:else if openedCategory && currentPlayer}
     <PortraitCard class="mb-6" photo={playerPhoto} name={currentPlayer.name} onphoto={onPlayerPhoto} onname={(value) => renamePlayer(currentPlayer.id, value)} onerror={reportPhoto} />
     {@render photoBanner('mb-6')}
     {@render panelTitle('Évaluations', startEvaluation, 'Ajouter une évaluation')}
     <Card size="xl" class="p-6">
       <EvaluationTrend
         rows={(currentPlayer.evaluations || []).map(date => ({ date, markdown: evaluationTexts[date] || '' }))}
-        season={openedSeason.uuid || openedSeason.id}
+        season={openedCategory ? `${openedSeason?.id || ''}/${openedCategory.id}` : ''}
         player={currentPlayer.id}
         marker={skillsMarker}
         onopen={openEvaluation}
@@ -836,19 +891,17 @@
     <Card size="xl" class="season-editor overflow-hidden p-0">
       <RawMarkdown bind:value={seasonDraft} uri="file:///season/content.md" />
     </Card>
-  {:else if openedSeason}
-    <Heading tag="h2" class="mb-3 text-xl">{openedSeason.name}</Heading>
+  {:else if openedCategory}
+    <div class="mb-3 flex items-center gap-1">
+      <Heading tag="h2" class="text-xl">{openedCategory.name}</Heading>
+      <QuietIconButton label="Modifier" onclick={() => openMarkdown('Modifier la catégorie', openedCategory?.markdown || `# ${openedCategory?.name || ''}\n`, saveCategoryMarkdownText)}><PenOutline size="sm" /></QuietIconButton>
+    </div>
     <div class="mb-3 flex items-center gap-1">
       <ButtonGroup size="sm" aria-label="Contenu de la saison">
         <Button size="sm" color={seasonView === 'players' ? 'brand' : 'alternative'} onclick={() => showSeasonView('players')}>Joueurs</Button>
-        <Button size="sm" color={seasonView === 'sessions' ? 'brand' : 'alternative'} onclick={() => showSeasonView('sessions')}>Séances</Button>
+        <Button size="sm" color={seasonView === 'sessions' ? 'brand' : 'alternative'} onclick={() => showSeasonView('sessions')}>Calendrier</Button>
       </ButtonGroup>
     </div>
-    {#if seasonView === 'players'}
-      <Button size="sm" color="alternative" class="mb-3 gap-2" onclick={editSeason}>
-        <PenOutline size="sm" />Modifier la liste des joueurs
-      </Button>
-    {/if}
     {#if seasonView === 'sessions'}
       <Card size="xl" class="p-6">
         <div class="mb-4 flex flex-wrap items-center gap-2">
@@ -876,7 +929,7 @@
                 <div class="relative min-h-24 border-default-medium bg-white p-1 dark:bg-neutral-primary {col < 6 && rightIn ? 'border-r' : ''} {!lastRow && belowIn ? 'border-b' : ''} {cell.iso === todayIso ? 'z-10 ring-2 ring-inset ring-primary-700' : ''} {slot ? '' : 'cursor-pointer'}" onclick={() => { if (!slot) openDialog('slot', cell.iso); }}>
                   <div class="text-sm">{cell.day}</div>
                   {#if slot}
-                    <button type="button" class="mt-1 w-full cursor-pointer rounded px-1 py-0.5 text-left text-xs hover:underline" onclick={() => openNavChild(slot.session)}>{slot.sessionName}</button>
+                    <button type="button" class="mt-1 w-full cursor-pointer rounded px-1 py-0.5 text-left text-xs hover:underline" onclick={() => openSeasonDate(slot.date)}>{slot.sessionName}</button>
                   {/if}
                 </div>
               {:else}
@@ -908,10 +961,10 @@
       </Card>
     {/if}
   {:else if $navArea === 'themes' && !openedTheme}
-    {@render panelTitle('Thèmes de séances')}
+    {@render panelTitle('Phases')}
     <Card size="xl" class="p-6">
     {@render orderAlert()}
-    <SearchTable bind:query placeholder="Rechercher un thème" addLabel="Ajouter un thème" onadd={() => openDialog('theme')}>
+    <SearchTable bind:query placeholder="Rechercher une phase" addLabel="Ajouter une phase" onadd={() => openMarkdown('Ajouter une phase', '# \n', createTheme)}>
       <TableHead>
         <TableHeadCell class="w-24">Ordre</TableHeadCell>
         <TableHeadCell>Nom</TableHeadCell>
@@ -935,21 +988,22 @@
             <TableBodyCell class="py-0"><RowActions ondelete={() => askDeleteTheme(theme)} /></TableBodyCell>
           </TableBodyRow>
         {:else}
-          <TableBodyRow><TableBodyCell colspan={3}>{emptyText('Aucun thème')}</TableBodyCell></TableBodyRow>
+          <TableBodyRow><TableBodyCell colspan={3}>{emptyText('Aucune phase')}</TableBodyCell></TableBodyRow>
         {/each}
       </TableBody>
     </SearchTable>
     </Card>
   {:else if openedTheme}
-    {@render panelTitle(openedTheme.name)}
+    <div class="mb-3 flex items-center gap-1">
+      <Heading tag="h2" class="text-xl">{openedTheme.name}</Heading>
+      <QuietIconButton label="Modifier" onclick={() => { void editPhase(); }}><PenOutline size="sm" /></QuietIconButton>
+    </div>
     <Card size="xl" class="p-6">
       {@render orderAlert()}
-      <SearchTable bind:query placeholder="Rechercher une séance" addLabel="Ajouter une séance" onadd={() => openDialog('session')}>
+      <SearchTable bind:query placeholder="Rechercher un principe" addLabel="Ajouter un principe" onadd={() => openMarkdown('Ajouter un principe', '# \n', createThemeSession)}>
         <TableHead>
           <TableHeadCell class="w-24">Ordre</TableHeadCell>
           <TableHeadCell>Nom</TableHeadCell>
-          <TableHeadCell>Public</TableHeadCell>
-          <TableHeadCell>Phase</TableHeadCell>
           <TableHeadCell class="w-px"><span class="sr-only">Actions</span></TableHeadCell>
         </TableHead>
         <TableBody>
@@ -967,12 +1021,10 @@
                 <span class="inline-flex cursor-grab items-center gap-2"><BarsOutline class="h-4 w-4 text-gray-400" />{sessionIds.indexOf(session.id) + 1}</span>
               </TableBodyCell>
               <TableBodyCell>{session.name}</TableBodyCell>
-              <TableBodyCell>{session.audience}</TableBodyCell>
-              <TableBodyCell>{session.phase}</TableBodyCell>
               <TableBodyCell class="py-0"><RowActions ondelete={() => askDeleteSession(openedTheme, session)} /></TableBodyCell>
             </TableBodyRow>
           {:else}
-            <TableBodyRow><TableBodyCell colspan={5}>{emptyText('Aucune séance')}</TableBodyCell></TableBodyRow>
+            <TableBodyRow><TableBodyCell colspan={3}>{emptyText('Aucun principe')}</TableBodyCell></TableBodyRow>
           {/each}
         </TableBody>
       </SearchTable>
@@ -1009,6 +1061,8 @@
 </div>
 
 <svelte:window onkeydown={(e) => { if (entryOpen && e.key === 'Escape') closeDialog(); }} />
+
+<MarkdownDialog title={mdTitle} value={mdValue} bind:open={mdOpen} onsave={mdSave} />
 
 <Modal title={dialogTitle} bind:open={entryOpen} size="md">
   <form id="entry-form" class="space-y-3" onsubmit={(e) => { e.preventDefault(); void confirmDialog(); }}>

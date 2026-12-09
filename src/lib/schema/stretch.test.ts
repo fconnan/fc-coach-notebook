@@ -4,8 +4,8 @@ import { readSchema } from './layout';
 import { layoutAxis, parseStretch, stretchSvg } from './stretch';
 import { readSvg } from './svg';
 
-const ladder = readSvg(readFileSync(new URL('../../../data/elements/objects/ladder.svg', import.meta.url), 'utf8'));
-const doc = readSchema(readFileSync(new URL('../../../data/elements/objects/object.ladder.yaml', import.meta.url), 'utf8'));
+const ladder = readSvg(readFileSync(new URL('../../../data/components/equipment/ladder.svg', import.meta.url), 'utf8'));
+const doc = readSchema(readFileSync(new URL('../../../data/components/equipment/object.ladder.yaml', import.meta.url), 'utf8'));
 const asset = { markup: ladder.markup, viewBox: ladder.viewBox, stretch: { x: doc['stretch-x'], y: doc['stretch-y'] } };
 
 function lines(markup: string): number[] {
@@ -71,8 +71,8 @@ const wave = stretchSvg({
 assert.equal(wave.markup.match(/<path\b/g)?.length, 9);
 assert.match(wave.markup, /points="9,-0.32 10,0 9,0.32"/);
 
-const goalFile = readSvg(readFileSync(new URL('../../../data/elements/objects/goal.svg', import.meta.url), 'utf8'));
-const goalDoc = readSchema(readFileSync(new URL('../../../data/elements/objects/object.goal.yaml', import.meta.url), 'utf8'));
+const goalFile = readSvg(readFileSync(new URL('../../../data/components/equipment/goal.svg', import.meta.url), 'utf8'));
+const goalDoc = readSchema(readFileSync(new URL('../../../data/components/equipment/object.goal.yaml', import.meta.url), 'utf8'));
 const goal = stretchSvg(
   { markup: goalFile.markup, viewBox: goalFile.viewBox, stretch: { x: goalDoc['stretch-x'], y: goalDoc['stretch-y'] } },
   7.32,

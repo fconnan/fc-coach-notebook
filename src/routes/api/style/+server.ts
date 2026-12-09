@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { RequestHandler } from './$types';
+import { dataRoot } from '$lib/server/dataRoot';
 
-const root = path.resolve('data');
+const root = dataRoot();
 
 /** Feuille nommée par `style` dans data/index.json. Un nom inconnu retombe sur default.css. */
 export const GET: RequestHandler = async () => {

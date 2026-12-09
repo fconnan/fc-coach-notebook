@@ -3,10 +3,10 @@
   import { page } from '$app/stores';
   import { currentPage } from '$lib/stores/workspace';
   import {
-    breadcrumbEpoch, catalogReady, libraryItems, navArea, navChild, navDoor, navItem, navLeaf, restoring, screen, seanceHeader, seasons, themes,
-    closeEvaluation, openArea, openDoor, openEvaluation, openNavChild, openNavItem, showHome, showSeanceScreen
+    breadcrumbEpoch, catalogReady, libraryItems, navArea, navChild, navDoor, navItem, navLeaf, navPlayer, restoring, screen, seanceHeader, seasons, themes,
+    closeEvaluation, openArea, openDoor, openEvaluation, openNavChild, openNavItem, openSeasonDate, showHome, showSeanceScreen
   } from '$lib/workspace/state';
-  import { WORKSPACE_DOORS, elementRel, type WorkspaceArea, type WorkspaceDoor } from '$lib/workspace/catalog';
+  import { WORKSPACE_DOORS, elementRel, findCategory, type WorkspaceArea, type WorkspaceDoor } from '$lib/workspace/catalog';
   import { currentAddress, parseAddress } from '$lib/workspace/address';
 import { longFrenchDate } from '$lib/workspace/calendar';
   import { addBookmark, bookmarks, removeBookmark } from '$lib/stores/bookmarks';
@@ -32,17 +32,13 @@ import { longFrenchDate } from '$lib/workspace/calendar';
 
   const openedTheme = $derived($themes.find(theme => theme.id === $navItem) ?? null);
   const openedSeason = $derived($seasons.find(season => season.id === $navItem) ?? null);
+  const openedCategory = $derived(findCategory(openedSeason, $navChild));
+  const seasonChoices = $derived((openedCategory?.slots || []).map(slot => ({
+    value: slot.date,
+    label: `${longFrenchDate(slot.date)} · ${slot.sessionName}`
+  })));
   const openedDoorId = $derived($navDoor || ($restoring ? (parseAddress($page.url.pathname)?.door || '') : ''));
   const door = $derived(WORKSPACE_DOORS.find(item => item.id === openedDoorId) ?? null);
-  const seasonChoices = $derived.by(() => {
-    const dates = new Map<string, { dates: string[]; name: string }>();
-    for (const slot of openedSeason?.slots || []) {
-      const entry = dates.get(slot.session) ?? { dates: [], name: slot.sessionName };
-      if (slot.date) entry.dates.push(slot.date);
-      dates.set(slot.session, entry);
-    }
-    return [...dates].map(([value, entry]) => ({ value, label: `${entry.dates.join(', ')} · ${entry.name}` }));
-  });
   function fieldValue(event: Event): string {
     const target = event.currentTarget;
     return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
@@ -74,8 +70,8 @@ import { longFrenchDate } from '$lib/workspace/calendar';
       const labels = address.door === 'elements'
         ? ['Élément']
         : address.door === 'season'
-          ? ['Saison', 'Séance', 'Évaluation']
-          : ['Thème', 'Séance', 'Schéma'];
+          ? ['Saison', 'Catégorie', 'Date']
+          : ['Phase', 'Principe', 'Procédé'];
       const crumbs = address.door === 'elements'
         ? (address.item ? [address.item] : [])
         : [address.item, address.child, address.exercise].filter(Boolean);
@@ -110,15 +106,24 @@ import { longFrenchDate } from '$lib/workspace/calendar';
         change: (value) => { void openNavItem(value); }
       }, () => openNavItem(''), `Revenir à ${door.label}`);
     }
-    const seasonPlayer = openedSeason?.players.find(player => player.id === $navChild);
-    if ($navArea === 'seasons' && seasonPlayer && openedSeason) {
+    const seasonPlayer = openedCategory?.players.find(player => player.id === $navPlayer);
+    if ($navArea === 'seasons' && $navChild && openedCategory) {
+      add({
+        key: 'category',
+        label: 'Catégorie',
+        value: openedCategory.id,
+        choices: (openedSeason?.categories || []).map(item => ({ value: item.id, label: item.name })),
+        change: (value) => { void openNavChild(value); }
+      }, () => openNavChild(''), `Revenir à ${openedSeason?.name || 'Saison'}`);
+    }
+    if ($navArea === 'seasons' && seasonPlayer && openedCategory) {
       add({
         key: 'player',
         label: 'Joueur',
         value: seasonPlayer.id,
-        choices: openedSeason.players.map(player => ({ value: player.id, label: player.name })),
-        change: (value) => { void openNavChild(value); }
-      }, () => openNavChild(''), `Revenir à ${openedSeason.name}`);
+        choices: openedCategory.players.map(player => ({ value: player.id, label: player.name })),
+        change: (value) => { navPlayer.set(value); navLeaf.set(''); }
+      }, () => { navPlayer.set(''); navLeaf.set(''); }, `Revenir à ${openedCategory.name}`);
       if ($navLeaf) {
         add({
           key: 'evaluation',
@@ -128,19 +133,19 @@ import { longFrenchDate } from '$lib/workspace/calendar';
           change: (value) => openEvaluation(value)
         }, () => closeEvaluation(), `Revenir à ${seasonPlayer.name}`);
       }
-    } else if ($navArea === 'seasons' && $navChild) {
+    } else if ($navArea === 'seasons' && $navLeaf && openedCategory) {
       add({
-        key: 'session',
-        label: 'Séance',
-        value: $navChild,
+        key: 'date',
+        label: 'Date',
+        value: $navLeaf,
         choices: seasonChoices,
-        change: (value) => { void openNavChild(value); }
-      }, () => openNavChild(''), `Revenir à ${openedSeason?.name || 'Saison'}`);
+        change: (value) => { void openSeasonDate(value); }
+      }, () => { navLeaf.set(''); }, `Revenir à ${openedCategory.name}`);
     }
     if ($navArea === 'themes' && $navItem) {
       add({
         key: 'theme',
-        label: 'Thème',
+        label: 'Phase',
         value: $navItem,
         choices: $themes.map(theme => ({ value: theme.id, label: theme.name })),
         change: (value) => { void openNavItem(value); }
@@ -149,16 +154,16 @@ import { longFrenchDate } from '$lib/workspace/calendar';
     if ($navArea === 'themes' && $navChild) {
       add({
         key: 'session',
-        label: 'Séance',
+        label: 'Principe',
         value: $navChild,
         choices: (openedTheme?.sessions || []).map(session => ({ value: session.id, label: session.name || session.folder })),
         change: (value) => { void openNavChild(value); }
-      }, () => openNavChild(''), `Revenir à ${openedTheme?.name || 'Thème'}`);
+      }, () => openNavChild(''), `Revenir à ${openedTheme?.name || 'Phase'}`);
     }
     if ($screen === 'exercise' && $currentPage) {
       add({
         key: 'exercise',
-        label: 'Schéma',
+        label: 'Procédé',
         text: $currentPage.name || 'Schéma'
       }, () => showSeanceScreen(), `Revenir à ${$seanceHeader.name || 'Séance'}`);
     }

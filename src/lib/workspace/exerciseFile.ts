@@ -26,6 +26,16 @@ export function folderSlug(name: string): string {
     .replace(/^-|-$/g, '');
 }
 
+/** Dossier libre : le stem du titre, puis `titre-2` si le stem est déjà pris. */
+export function freeSlug(title: string, taken: Iterable<string>): string {
+  const base = folderSlug(title) || 'sans-titre';
+  const used = new Set(taken);
+  if (!used.has(base)) return base;
+  let n = 2;
+  while (used.has(`${base}-${n}`)) n += 1;
+  return `${base}-${n}`;
+}
+
 export function exerciseFolder(name: string): string {
   return folderSlug(name) || 'exercice';
 }
@@ -37,6 +47,7 @@ const FIELDS = [
   ['Aire', 'area'],
   ['Effectif', 'headcount'],
   ['Matériels', 'equipment'],
+  ['Difficulté', 'difficulty'],
   ['Déplacement', 'moving'],
   ['Conduite', 'dribbling'],
   ['Tir ou passe', 'finishing']
@@ -51,6 +62,7 @@ export interface ExerciseText {
     area: string;
     headcount: string;
     equipment: string;
+    difficulty: string;
     moving: string;
     dribbling: string;
     finishing: string;
@@ -59,7 +71,7 @@ export interface ExerciseText {
 }
 
 function emptyDrill(): ExerciseText['drill'] {
-  return { kind: '', method: '', duration: '', area: '', headcount: '', equipment: '', moving: '', dribbling: '', finishing: '' };
+  return { kind: '', method: '', duration: '', area: '', headcount: '', equipment: '', difficulty: '', moving: '', dribbling: '', finishing: '' };
 }
 
 export function exerciseDocument(text: ExerciseText): string {

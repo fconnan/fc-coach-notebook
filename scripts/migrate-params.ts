@@ -134,7 +134,7 @@ async function walk(dir: string, out: string[]) {
   }
 }
 
-const roots = [path.resolve('data/elements'), path.resolve('data/themes')];
+const roots = [path.resolve('data/components'), path.resolve('data/library')];
 let changed = 0;
 for (const root of roots) {
   const files: string[] = [];

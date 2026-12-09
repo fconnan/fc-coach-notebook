@@ -83,7 +83,7 @@ function parts(value: string): string[] {
 function score(exerciseDir: string, schemaDir: string): [number, number] | null {
   const ex = parts(exerciseDir);
   const sc = parts(schemaDir);
-  const global = sc[0] === 'elements';
+  const global = sc[0] === 'components' || sc[0] === 'elements';
   let shared = 0;
   while (shared < ex.length && shared < sc.length && ex[shared] === sc[shared]) shared += 1;
   const insideExercise = shared === ex.length;

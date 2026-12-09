@@ -14,8 +14,8 @@ async function yamlFiles(dir: string, out: string[]) {
 }
 
 const files: string[] = [];
-await yamlFiles(path.resolve('data/elements'), files);
-await yamlFiles(path.resolve('data/themes'), files);
+await yamlFiles(path.resolve('data/components'), files);
+await yamlFiles(path.resolve('data/library'), files);
 for (const file of files) readSchema(await readFile(file, 'utf8'));
 
 const library = await loadLibrary(path.resolve('data'));

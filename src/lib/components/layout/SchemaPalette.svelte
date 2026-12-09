@@ -77,7 +77,7 @@
 </script>
 
 <aside class="palette">
-  <div class="head"><span>Éléments</span></div>
+    <div class="head"><span>Composants</span></div>
   <div class="body" onscroll={hideCard}>
     {#if !drawOnly && $settings.toolbar.length}
       {#each $settings.toolbar as category, index (`${category.name}:${index}`)}

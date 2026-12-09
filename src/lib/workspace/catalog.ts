@@ -5,9 +5,9 @@ export type WorkspaceDoor = 'repertoire' | 'season' | 'elements';
 
 export const WORKSPACE_AREAS: { id: WorkspaceArea; label: string }[] = [
   { id: 'categories', label: 'Catégories' },
-  { id: 'elements', label: 'Éléments' },
-  { id: 'seasons', label: 'Saisons' },
-  { id: 'themes', label: 'Thèmes' }
+  { id: 'elements', label: 'Composants' },
+  { id: 'seasons', label: 'Séances' },
+  { id: 'themes', label: 'Bibliothèque' }
 ];
 
 export const WORKSPACE_DOORS: {
@@ -18,24 +18,16 @@ export const WORKSPACE_DOORS: {
 }[] = [
   {
     id: 'repertoire',
-    label: 'Thèmes',
-    line: 'Bibliothèque d\'exercices regroupés par thèmes.',
+    label: 'Bibliothèque',
+    line: 'Vos procédés, rangés par phase et par principe de jeu.',
     children: []
   },
   {
     id: 'season',
-    label: 'Saisons',
-    line: 'Planning des séances d\'entraînement et des évaluations des joueurs.',
+    label: 'Séances',
+    line: 'Planifier les séances de vos catégories et suivre vos joueurs.',
     children: [
-      { id: 'seasons', label: 'Saisons' }
-    ]
-  },
-  {
-    id: 'elements',
-    label: 'Éléments',
-    line: 'Objets, terrains et compositions de base pour les schémas.',
-    children: [
-      { id: 'elements', label: 'Éléments' }
+      { id: 'seasons', label: 'Séances' }
     ]
   }
 ];
@@ -107,13 +99,26 @@ export interface SeasonPlayer {
   evaluations: string[];
 }
 
-export interface SeasonInfo {
+export interface CategoryInfo {
   id: string;
   uuid?: string;
   name: string;
   markdown: string;
   players: SeasonPlayer[];
   slots: SeasonSlot[];
+}
+
+export interface SeasonInfo {
+  id: string;
+  uuid?: string;
+  name: string;
+  markdown: string;
+  categories: CategoryInfo[];
+}
+
+export function findCategory(season: SeasonInfo | null | undefined, token: string): CategoryInfo | null {
+  if (!season || !token) return null;
+  return season.categories.find(category => category.id === token || category.uuid === token) || null;
 }
 
 export interface ThemeSessionInfo {
@@ -147,10 +152,33 @@ export interface ThemeInfo {
   sessions: ThemeSessionInfo[];
 }
 
-export const REPERTOIRE_TYPE = 'fccn-repertoire:0';
+export const REPERTOIRE_TYPE = 'fccn-library:0';
+export const PHASE_TYPE = 'fccn-phase:0';
+export const PRINCIPLE_TYPE = 'fccn-principle:0';
+export const PRACTICE_TYPE = 'fccn-practice:0';
+export const SEASON_TYPE = 'fccn-season:0';
+export const CATEGORY_TYPE = 'fccn-category:0';
 
-/** Dossier des thèmes dans l'espace de travail (`data/themes`). */
-export const THEMES_DIR = 'themes';
+/** Dossier de la bibliothèque (`data/library`). */
+export const THEMES_DIR = 'library';
+
+/** Dossier des composants de schéma (`data/components`). */
+export const COMPONENTS_DIR = 'components';
+
+export const COMPONENT_FAMILIES: { id: string; label: string }[] = [
+  { id: 'pitches', label: 'Terrains' },
+  { id: 'players', label: 'Joueurs' },
+  { id: 'equipment', label: 'Matériel' },
+  { id: 'setups', label: 'Dispositifs' },
+  { id: 'zones', label: 'Zones' },
+  { id: 'arrows', label: 'Tracés' },
+  { id: 'formations', label: 'Compositions' },
+  { id: 'samples', label: 'Exemples' }
+];
+
+export function familyLabel(folder: string): string {
+  return COMPONENT_FAMILIES.find(family => family.id === folder)?.label || folder;
+}
 
 /** Dossier des saisons dans l'espace de travail (`data/seasons/<titre>`). */
 export const SEASONS_DIR = 'seasons';

@@ -34,6 +34,11 @@ export const win32 = posix.win32;`
 
 export default defineConfig({
 	plugins: [tailwindcss(), sveltekit(), pathBrowserifyEsm],
+	server: {
+		watch: {
+			ignored: ['**/.git/**', '**/node_modules/**', '**/test-results/**', '**/data.bak-*/**']
+		}
+	},
 	resolve: {
 		alias: [
 			{ find: /^monaco-editor\/(.*)/, replacement: `${monacoRoot}/$1` }

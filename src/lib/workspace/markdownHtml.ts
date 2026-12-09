@@ -64,6 +64,7 @@ export function exerciseHtml(page: Page): string {
       area: drill.area || '',
       headcount: drill.headcount || '',
       equipment: drill.equipment || '',
+      difficulty: drill.difficulty || '',
       moving: drill.moving || '',
       dribbling: drill.dribbling || '',
       finishing: drill.finishing || ''

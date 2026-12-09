@@ -1,17 +1,19 @@
 import { json } from '@sveltejs/kit';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { dataRoot } from '$lib/server/dataRoot';
 import type { RequestHandler } from './$types';
 
-const root = path.resolve('data');
+const root = dataRoot();
 
 function elementFile(file: string): string | null {
   const parts = file.split('/').filter(Boolean);
-  if (parts[0] !== 'elements' || parts.length < 2) return null;
+  if (parts[0] === 'elements') parts[0] = 'components';
+  if (parts[0] !== 'components' || parts.length < 2) return null;
   if (parts.some(part => part === '.' || part === '..')) return null;
   if (!/\.(ya?ml|svg)$/i.test(parts[parts.length - 1] || '')) return null;
   const abs = path.resolve(root, ...parts);
-  const home = path.resolve(root, 'elements');
+  const home = path.resolve(root, 'components');
   if (abs !== home && !abs.startsWith(home + path.sep)) return null;
   return abs;
 }

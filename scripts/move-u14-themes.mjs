@@ -4,10 +4,10 @@ import { randomUUID } from 'node:crypto';
 
 const data = path.resolve('data');
 const source = path.join(data, 'categories', 'U14G', 'seances');
-const themesRoot = path.join(data, 'themes');
+const themesRoot = path.join(data, 'library');
 
 if (fs.existsSync(themesRoot)) {
-  console.error('data/themes existe déjà.');
+  console.error('data/library existe déjà.');
   process.exit(1);
 }
 

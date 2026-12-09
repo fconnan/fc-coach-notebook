@@ -1,8 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { tick } from 'svelte';
-  import { get } from 'svelte/store';
-  import { pageWide, setPageWide, sideLock } from '$lib/schema/chrome';
+  import { sideLock } from '$lib/schema/chrome';
   import SplitPane from './SplitPane.svelte';
 
   let {
@@ -70,14 +69,6 @@
     if (schema && !yaml) return;
     sideLock.set(null);
     onschema?.();
-  }
-
-  function pressWide() {
-    const back = !filled && get(pageWide);
-    void redistribute(() => {
-      if (filled) onfill?.();
-      setPageWide(!back);
-    });
   }
 
   function pressFill() {
@@ -162,11 +153,6 @@
       {#if schema && palette}{@render palette()}{/if}
       {#if schema && properties}{@render properties()}{/if}
       <span class="sep"></span>
-      <button type="button" class="pane" aria-pressed={!filled && $pageWide} aria-label="Élargi" title="Élargi" onclick={pressWide}>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <path d="M9 12H3M3 12l3-3M3 12l3 3M15 12h6M21 12l-3-3M21 12l-3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </button>
       <button type="button" class="pane" aria-pressed={filled} aria-label="Agrandi" title="Agrandi" onclick={pressFill}>
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
           <path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>

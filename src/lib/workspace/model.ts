@@ -6,10 +6,10 @@ import {
 
 export const ODS_NAME = 'classeur-fff-ligue-bretagne.ods';
 export const PRODUCT = 'fc-coach-notebook';
-export const WORKSPACE_TYPE = 'fccn-workspace:0';
+export const WORKSPACE_TYPE = 'fccn-workspace:1';
 export const CATEGORY_TYPE = 'fccn-category:0';
-export const SEANCE_TYPE = 'fccn-session:0';
-export const EXERCISE_TYPE = 'fccn-exercise:0';
+export const SEANCE_TYPE = 'fccn-principle:0';
+export const EXERCISE_TYPE = 'fccn-practice:0';
 
 export const PHASES = [
   'Conserver-progresser',

@@ -2,8 +2,9 @@ import { json } from '@sveltejs/kit';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { RequestHandler } from './$types';
+import { dataRoot } from '$lib/server/dataRoot';
 
-const root = path.resolve('data', 'templates');
+const root = path.join(dataRoot(), 'templates');
 
 function inside(file: string): string | null {
   const abs = path.resolve(root, file);

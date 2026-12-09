@@ -3,14 +3,15 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { RequestHandler } from './$types';
 import { COACH_IMAGE, PLAYER_IMAGE, PLAYERS_DIR, SEASONS_DIR } from '$lib/workspace/catalog';
+import { dataRoot } from '$lib/server/dataRoot';
 
-const root = path.resolve('data');
+const root = dataRoot();
 const LIMIT = 2 * 1024 * 1024;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function seasonAbs(id: string): string | null {
   const parts = id.split('/').filter(Boolean);
-  if (parts.length !== 2 || parts[0] !== SEASONS_DIR) return null;
+  if ((parts.length !== 2 && parts.length !== 3) || parts[0] !== SEASONS_DIR) return null;
   if (parts.some(part => part === '.' || part === '..')) return null;
   return path.join(root, ...parts);
 }
