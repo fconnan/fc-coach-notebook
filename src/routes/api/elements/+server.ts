@@ -1,7 +1,9 @@
 import { json } from '@sveltejs/kit';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { ACCOUNT_COOKIE } from '$lib/server/auth';
 import { dataRoot } from '$lib/server/dataRoot';
+import { requireAdmin } from '$lib/server/profiles';
 import type { RequestHandler } from './$types';
 
 const root = dataRoot();
@@ -31,7 +33,12 @@ export const GET: RequestHandler = async ({ url, fetch }) => {
   return json({ source, library });
 };
 
-export const PUT: RequestHandler = async ({ request }) => {
+export const PUT: RequestHandler = async ({ request, cookies }) => {
+  try { await requireAdmin(cookies.get(ACCOUNT_COOKIE)); }
+  catch (error) {
+    const message = error instanceof Error ? error.message : 'Réservé à l’administrateur';
+    return json({ error: message }, { status: 403 });
+  }
   const body = await request.json() as { file?: string; source?: string; create?: boolean };
   const file = elementFile(String(body.file || ''));
   if (!file) return json({ error: 'Chemin invalide.' }, { status: 400 });

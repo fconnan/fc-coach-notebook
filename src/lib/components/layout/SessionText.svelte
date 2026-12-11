@@ -1,15 +1,16 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { onMount } from 'svelte';
   import { navArea, navItem, navLeaf, seanceHeader, seasons, sessionTheme, themes, saveSessionMarkdown, updateSlot } from '$lib/workspace/state';
   import { fillTemplate, readTemplate } from '$lib/workspace/templates';
   import { longFrenchDate } from '$lib/workspace/calendar';
   import { renderMarkdown } from '$lib/workspace/markdownHtml';
-  import { Alert, Button, Card, Heading, Input, Label, Modal, Select } from 'flowbite-svelte';
-  import { PenOutline } from 'flowbite-svelte-icons';
-  import MarkdownDialog from './MarkdownDialog.svelte';
-  import QuietIconButton from './QuietIconButton.svelte';
+import { Alert, Button, Card, Heading, Input, Label, Modal, Select } from 'flowbite-svelte';
+import MarkdownDialog from './MarkdownDialog.svelte';
 
-  let { editable = true }: { editable?: boolean } = $props();
+export type SessionActions = { edit: () => void; changeSlot: () => void };
+
+let { registerActions, toolbar }: { registerActions?: (actions: SessionActions) => void; toolbar?: Snippet } = $props();
 
   let textOpen = $state(false);
   let slotOpen = $state(false);
@@ -39,7 +40,7 @@
   });
 
   onMount(() => {
-    void readTemplate('session').then(text => { template = text; });
+    void readTemplate('principle').then(text => { template = text; });
   });
 
   function startEdit() {
@@ -58,29 +59,33 @@
     slotOpen = true;
   }
 
-  async function saveSlot() {
-    slotError = (await updateSlot(slotDate, slotSession)) || '';
-    if (!slotError) slotOpen = false;
-  }
+async function saveSlot() {
+  slotError = (await updateSlot(slotDate, slotSession)) || '';
+  if (!slotError) slotOpen = false;
+}
+
+$effect(() => {
+  registerActions?.({ edit: startEdit, changeSlot: openSlot });
+});
 </script>
 
 {#if planning && $navLeaf}
-  <div class="mb-3 flex flex-wrap items-center gap-3">
+  <div class="mb-3 flex items-center justify-between gap-2">
     <Heading tag="h2" class="text-xl">{longFrenchDate($navLeaf)}</Heading>
-    <Button size="sm" color="alternative" onclick={openSlot}>Changer la date ou le principe</Button>
+    {#if toolbar}{@render toolbar()}{/if}
+  </div>
+  <Heading tag="h2" class="text-xl">Phase</Heading>
+{:else}
+  <div class="flex items-center justify-between gap-2">
+    <Heading tag="h2" class="text-xl">Phase</Heading>
+    {#if toolbar}{@render toolbar()}{/if}
   </div>
 {/if}
-
 <Card size="xl" class="mb-4 p-6">
   <div class="session-md">{@html renderMarkdown(themeMarkdown)}</div>
 </Card>
 
-<Heading tag="h2" class="inline-flex items-center gap-1 text-xl">
-  Principe
-  {#if editable}
-    <QuietIconButton label="Modifier" onclick={startEdit}><PenOutline size="sm" /></QuietIconButton>
-  {/if}
-</Heading>
+<Heading tag="h2" class="text-xl">Principe</Heading>
 <Card size="xl" class="p-6">
   <div class="session-md">{@html renderMarkdown(shown)}</div>
 </Card>

@@ -15,7 +15,6 @@
     PREVIEW_PIXELS,
     readSettings,
     replaceSettings,
-    settingsPage,
     type AppSettings,
     type PitchStyle,
     type ToolbarCategory
@@ -25,10 +24,13 @@ import EditorFrame from './EditorFrame.svelte';
 import ElementGallery from './ElementGallery.svelte';
 import { registerEditorGate, confirmLeaveEditors, confirmRefreshLoss, editorsDirty, permitUnload, type EditorGate } from '$lib/workspace/editorLeave';
 import { elementRel, familyLabel, type LibraryItem } from '$lib/workspace/catalog';
-import { chooseWorkspaceSource, folderLabel, libraryItems, openDoor, openNavItem, pickWorkspace, refreshWorkspace, workspaceSource } from '$lib/workspace/state';
-import { Button } from 'flowbite-svelte';
+import { chooseWorkspaceSource, folderLabel, hideSettings, libraryItems, openDoor, openNavItem, pickWorkspace, refreshWorkspace, workspaceSource } from '$lib/workspace/state';
+import { accountAdmin, avatarInk, canEdit, coachInitial, createCoach, DEFAULT_AVATAR_COLOR, deleteCoach, directory, updateCoach, type CoachCard } from '$lib/workspace/profiles';
+import { Alert, Button, Helper, Input, Label, Modal, P, Table, TableBody, TableBodyCell, TableBodyRow, TableHead, TableHeadCell, TabItem, Tabs } from 'flowbite-svelte';
+import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline, LayersOutline, PlusOutline, TrashBinOutline, UsersGroupOutline } from 'flowbite-svelte-icons';
   import SchemaInspector from './SchemaInspector.svelte';
   import ToolbarPane from './ToolbarPane.svelte';
+  import CoachMenu from './CoachMenu.svelte';
 
   let yaml = $state('');
   let yamlDisk = $state('');
@@ -50,11 +52,27 @@ import { Button } from 'flowbite-svelte';
   }
 
   let view = $state<SettingsView>(storedView());
-  let section = $state<'affichage' | 'repertoire' | 'composants'>('affichage');
   let family = $state('');
   let filled = $state(false);
   let host = $state<HTMLDivElement | null>(null);
   let yamlEditor: { getValue(): string; setValue(value: string): void; layout(): void; dispose(): void; getModel(): { dispose(): void } | null } | null = null;
+  let coachOpen = $state(false);
+  let coachSlug = $state('');
+  let coachName = $state('');
+  let coachError = $state('');
+  let coachBusy = $state(false);
+  let editOpen = $state(false);
+  let editId = $state('');
+  let editSlug = $state('');
+  let editName = $state('');
+  let editPassword = $state('');
+  let editColor = $state(DEFAULT_AVATAR_COLOR);
+  let editAdmin = $state(false);
+  let editError = $state('');
+  let editBusy = $state(false);
+  let deleteOpen = $state(false);
+  let deleteTarget = $state<CoachCard | null>(null);
+  let deleteError = $state('');
 
   async function reloadWorkspace() {
     const dirtyEditors = editorsDirty();
@@ -65,6 +83,81 @@ import { Button } from 'flowbite-svelte';
       return;
     }
     await refreshWorkspace();
+  }
+
+  function openCreateCoach() {
+    coachSlug = '';
+    coachName = '';
+    coachError = '';
+    coachOpen = true;
+  }
+
+  async function submitCreateCoach() {
+    coachBusy = true;
+    coachError = '';
+    try {
+      const error = await createCoach(coachSlug.trim(), coachName.trim());
+      if (error) {
+        coachError = error;
+        return;
+      }
+      coachOpen = false;
+      await refreshWorkspace();
+    } finally {
+      coachBusy = false;
+    }
+  }
+
+  function openEditCoach(person: CoachCard) {
+    editId = person.id;
+    editSlug = person.id;
+    editName = person.name;
+    editPassword = '';
+    editColor = person.color || DEFAULT_AVATAR_COLOR;
+    editAdmin = person.admin;
+    editError = '';
+    editOpen = true;
+  }
+
+  async function submitEditCoach() {
+    editBusy = true;
+    editError = '';
+    try {
+      const error = await updateCoach(editId, { slug: editSlug, name: editName.trim(), color: editColor, password: editPassword, admin: editAdmin });
+      if (error) {
+        editError = error;
+        return;
+      }
+      editOpen = false;
+      await refreshWorkspace();
+    } finally {
+      editBusy = false;
+    }
+  }
+
+  function openDeleteCoach(person: CoachCard) {
+    if ($directory.length < 2) return;
+    deleteTarget = person;
+    deleteError = '';
+    deleteOpen = true;
+  }
+
+  async function submitDeleteCoach() {
+    const person = deleteTarget;
+    if (!person) return;
+    editBusy = true;
+    deleteError = '';
+    try {
+      const error = await deleteCoach(person.id);
+      if (error) {
+        deleteError = error;
+        return;
+      }
+      deleteOpen = false;
+      await refreshWorkspace();
+    } finally {
+      editBusy = false;
+    }
   }
 
   function componentItems(): LibraryItem[] {
@@ -86,7 +179,7 @@ import { Button } from 'flowbite-svelte';
       family = folder;
       return;
     }
-    settingsPage.set(false);
+    hideSettings(false);
     await openDoor('elements');
     await openNavItem(elementRel(item.path));
   }
@@ -330,7 +423,7 @@ import { Button } from 'flowbite-svelte';
 
   async function close() {
     if (!(await confirmLeaveEditors(gate))) return;
-    settingsPage.set(false);
+    hideSettings();
   }
 
   const gate: EditorGate = { dirty: () => dirty, save, discard };
@@ -393,34 +486,13 @@ import { Button } from 'flowbite-svelte';
   });
 </script>
 
-<div class="desk">
-  <div class="mb-3 flex flex-wrap gap-2">
-    <Button color={section === 'affichage' ? 'brand' : 'alternative'} onclick={() => { section = 'affichage'; }}>Affichage</Button>
-    <Button color={section === 'repertoire' ? 'brand' : 'alternative'} onclick={() => { section = 'repertoire'; }}>Répertoire</Button>
-    <Button color={section === 'composants' ? 'brand' : 'alternative'} onclick={() => { section = 'composants'; family = ''; }}>Composants</Button>
-  </div>
-  {#if section === 'repertoire'}
-    <div class="flex flex-col gap-3 rounded-xl border border-default-medium bg-white p-6 dark:bg-neutral-primary">
-      <p class="text-sm text-body">Source actuelle : {$workspaceSource === 'local' ? `dossier local ${$folderLabel}` : 'serveur'}.</p>
-      <div class="flex flex-wrap gap-2">
-        <Button color="alternative" onclick={() => { chooseWorkspaceSource('server'); void reloadWorkspace(); }}>Serveur</Button>
-        <Button color="alternative" onclick={() => { void pickWorkspace(false); }}>Choisir un dossier</Button>
-        <Button color="alternative" onclick={() => { void reloadWorkspace(); }}>Actualiser</Button>
-      </div>
-    </div>
-  {:else if section === 'composants'}
-    <div class="rounded-xl border border-default-medium bg-white p-6 dark:bg-neutral-primary">
-      <div class="mb-4 flex items-center gap-2">
-        {#if family}
-          <Button color="alternative" size="sm" onclick={() => { family = ''; }}>Composants</Button>
-          <span class="text-sm">{familyLabel(family)}</span>
-        {:else}
-          <span class="text-sm">Familles</span>
-        {/if}
-      </div>
-      <ElementGallery items={(family ? componentItems() : $libraryItems.filter(item => item.kind === 'folder' && item.path.split('/').length === 2)).map(item => ({ ...item, name: family ? item.name : familyLabel(item.name) }))} onopen={openComponent} ondelete={() => {}} />
-    </div>
-  {:else}
+<div class="desk flex h-full min-h-0 flex-col">
+  <Tabs class="shrink-0" classes={{ content: 'mt-4 min-h-0 flex-1 overflow-auto bg-transparent p-0' }}>
+    <TabItem open>
+      {#snippet titleSlot()}
+        <span class="inline-flex items-center gap-2"><AdjustmentsHorizontalOutline class="h-4 w-4" />Affichage</span>
+      {/snippet}
+  <div class="h-full min-h-0">
   <EditorFrame
     caption="Réglages"
     unsaved={dirty}
@@ -433,7 +505,7 @@ import { Button } from 'flowbite-svelte';
     onschema={() => showPane(view === 'both' ? 'raw' : 'both')}
     onsave={() => { void save(); }}
     onclose={() => { void close(); }}
-    canSave={dirty && loaded}
+    canSave={dirty && loaded && $canEdit}
     {saving}
     {filled}
     onfill={toggleFill}
@@ -459,8 +531,122 @@ import { Button } from 'flowbite-svelte';
       {/if}
     {/snippet}
   </EditorFrame>
-  {/if}
+  </div>
+    </TabItem>
+    <TabItem>
+      {#snippet titleSlot()}
+        <span class="inline-flex items-center gap-2"><FolderOutline class="h-4 w-4" />Répertoire</span>
+      {/snippet}
+      <P size="sm">Source actuelle : {$workspaceSource === 'local' ? `dossier local ${$folderLabel}` : 'serveur'}.</P>
+      <div class="mt-4 flex flex-wrap gap-2">
+        <Button color="alternative" onclick={() => { chooseWorkspaceSource('server'); void reloadWorkspace(); }}>Serveur</Button>
+        <Button color="alternative" onclick={() => { void pickWorkspace(false); }}>Choisir un dossier</Button>
+        <Button color="alternative" onclick={() => { void reloadWorkspace(); }}>Actualiser</Button>
+      </div>
+    </TabItem>
+    <TabItem>
+      {#snippet titleSlot()}
+        <span class="inline-flex items-center gap-2"><LayersOutline class="h-4 w-4" />Composants</span>
+      {/snippet}
+      <div class="mb-4 flex items-center gap-2">
+        {#if family}
+          <Button color="alternative" size="sm" onclick={() => { family = ''; }}>Composants</Button>
+          <span class="text-sm">{familyLabel(family)}</span>
+        {:else}
+          <span class="text-sm">Familles</span>
+        {/if}
+      </div>
+      <ElementGallery items={(family ? componentItems() : $libraryItems.filter(item => item.kind === 'folder' && item.path.split('/').length === 2)).map(item => ({ ...item, name: family ? item.name : familyLabel(item.name) }))} onopen={openComponent} />
+    </TabItem>
+    {#if $accountAdmin}
+      <TabItem>
+        {#snippet titleSlot()}
+          <span class="inline-flex items-center gap-2"><UsersGroupOutline class="h-4 w-4" />Coachs</span>
+        {/snippet}
+        <P size="sm">Un coach rassemble sa saison et ses procédés. La connexion reprend son nom.</P>
+        <div class="mt-4 mb-3 flex justify-end gap-2">
+          <Button class="bar-icon" color="alternative" title="Nouveau" aria-label="Nouveau" onclick={openCreateCoach}><PlusOutline class="h-4 w-4" /></Button>
+        </div>
+        <Table>
+          <TableHead>
+            <TableHeadCell>Coach</TableHeadCell>
+            <TableHeadCell class="w-16"><span class="sr-only">Actions</span></TableHeadCell>
+          </TableHead>
+          <TableBody>
+            {#each $directory as person (person.id)}
+              <TableBodyRow>
+                <TableBodyCell class="font-medium">
+                  <span class="inline-flex items-center gap-2">
+                    <span class="inline-flex h-7 w-7 items-center justify-center overflow-hidden rounded-full text-xs font-semibold" style:background-color={person.color || DEFAULT_AVATAR_COLOR} style:color={avatarInk(person.color || DEFAULT_AVATAR_COLOR)}>
+                      {coachInitial(person.name)}
+                    </span>
+                    {person.name} <span class="font-normal text-body">({person.id})</span>
+                  </span>
+                </TableBodyCell>
+                <TableBodyCell class="text-end">
+                  <CoachMenu name={person.name} canDelete={$directory.length > 1} onEdit={() => openEditCoach(person)} onDelete={() => openDeleteCoach(person)} />
+                </TableBodyCell>
+              </TableBodyRow>
+            {/each}
+          </TableBody>
+        </Table>
+      </TabItem>
+    {/if}
+  </Tabs>
 </div>
+
+<Modal bind:open={coachOpen} title="Nouveau coach" size="md" outsideclose>
+  <Label>Identifiant
+    <Input class="mt-1" autocomplete="off" bind:value={coachSlug} placeholder="ex. marie" />
+  </Label>
+  <Label class="mt-4">Nom
+    <Input class="mt-1" autocomplete="off" bind:value={coachName} placeholder="Marie Dupont" />
+  </Label>
+  <Helper class="mt-2">Mot de passe initial : double initiale de l’identifiant (marie → mm).</Helper>
+  {#if coachError}<Alert color="red" class="mt-4">{coachError}</Alert>{/if}
+  <div class="mt-4 flex justify-end gap-2">
+    <Button class="bar-icon" color="alternative" title="Annuler" aria-label="Annuler" onclick={() => { coachOpen = false; }}><CloseOutline class="h-4 w-4" /></Button>
+    <Button class="bar-icon" title="Créer" aria-label="Créer" disabled={coachBusy || !coachSlug.trim()} onclick={() => { void submitCreateCoach(); }}><PlusOutline class="h-4 w-4" /></Button>
+  </div>
+</Modal>
+
+<Modal bind:open={editOpen} title="Modifier le coach" size="md" outsideclose>
+  <Label>Identifiant
+    <Input class="mt-1" autocomplete="off" spellcheck="false" bind:value={editSlug} aria-label="Identifiant du coach" />
+  </Label>
+  <Helper class="mt-2">Dossier data/users/{editSlug.trim().toLocaleLowerCase('fr') || '…'}. Le changer renomme ce dossier. Minuscules, chiffres et tirets.</Helper>
+  <Label class="mt-4">Nom
+    <Input class="mt-1" bind:value={editName} aria-label="Nom du coach" />
+  </Label>
+  <Label class="mt-4">Mot de passe
+    <Input class="mt-1" type="password" autocomplete="new-password" placeholder="inchangé" bind:value={editPassword} />
+  </Label>
+  <div class="mt-4 flex items-center gap-3">
+    <span class="inline-flex h-10 w-10 items-center justify-center rounded-full text-sm font-semibold" style:background-color={editColor} style:color={avatarInk(editColor)}>{coachInitial(editName)}</span>
+    <Label>Couleur
+      <input class="mt-1 block h-9 w-14 cursor-pointer bg-transparent p-0" type="color" bind:value={editColor} aria-label="Couleur de l’icône" />
+    </Label>
+  </div>
+  <Helper class="mt-2">La couleur s’affiche sur l’icône de connexion.</Helper>
+  <label class="mt-4 flex items-center gap-2 text-sm">
+    <input type="checkbox" bind:checked={editAdmin} />
+    Administrateur
+  </label>
+  {#if editError}<Alert color="red" class="mt-4">{editError}</Alert>{/if}
+  <div class="mt-4 flex justify-end gap-2">
+    <Button class="bar-icon" color="alternative" title="Annuler" aria-label="Annuler" onclick={() => { editOpen = false; }}><CloseOutline class="h-4 w-4" /></Button>
+    <Button class="bar-icon" title="Enregistrer" aria-label="Enregistrer" disabled={editBusy || !editName.trim() || !editSlug.trim()} onclick={() => { void submitEditCoach(); }}><CheckOutline class="h-4 w-4" /></Button>
+  </div>
+</Modal>
+
+<Modal bind:open={deleteOpen} title="Supprimer le coach" size="md" outsideclose>
+  <P>Supprimer le coach {deleteTarget?.name} ? Sa saison et ses procédés sont effacés.</P>
+  {#if deleteError}<Alert color="red" class="mt-4">{deleteError}</Alert>{/if}
+  <div class="mt-4 flex justify-end gap-2">
+    <Button class="bar-icon" color="alternative" title="Annuler" aria-label="Annuler" onclick={() => { deleteOpen = false; }}><CloseOutline class="h-4 w-4" /></Button>
+    <Button class="bar-icon" color="danger" title="Supprimer" aria-label="Supprimer" disabled={editBusy} onclick={() => { void submitDeleteCoach(); }}><TrashBinOutline class="h-4 w-4" /></Button>
+  </div>
+</Modal>
 
 <style>
   .desk { height: 100%; min-height: 0; }

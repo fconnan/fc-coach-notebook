@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { browser } from '$app/environment';
+  import { untrack } from 'svelte';
   import RawWait from './RawWait.svelte';
 
   let { value = $bindable(''), uri = 'file:///evaluation/content.md' } = $props<{ value: string; uri?: string }>();
@@ -7,10 +8,10 @@
   let host: HTMLDivElement | undefined = $state();
   let editorReady = $state(false);
 
-  onMount(() => {
+  $effect(() => {
     const node = host;
-    const started = value;
-    if (!node) return;
+    if (!browser || !node) return;
+    const started = untrack(() => value);
     let editor: { dispose: () => void; getModel: () => { dispose: () => void } | null } | null = null;
     let cancelled = false;
     void import('$lib/schema/monaco').then(monaco => {
@@ -24,6 +25,7 @@
       cancelled = true;
       editor?.getModel()?.dispose();
       editor?.dispose();
+      editorReady = false;
     };
   });
 </script>

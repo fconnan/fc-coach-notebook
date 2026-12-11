@@ -1,15 +1,33 @@
 <script lang="ts">
   import { createExercise } from '$lib/workspace/state';
-  import { Button } from 'flowbite-svelte';
+  import { fillTemplate, readTemplate } from '$lib/workspace/templates';
   import MarkdownDialog from './MarkdownDialog.svelte';
 
-  const starter = '# \n\n- Procédé : \n- Difficulté : 1/5\n';
-  let adding = $state(false);
+  let { open = $bindable(false) }: { open?: boolean } = $props();
+
+  let starter = $state('');
+  let ready = $state(false);
+
+  $effect(() => {
+    if (!open) {
+      ready = false;
+      return;
+    }
+    let stop = false;
+    void readTemplate('practice').then(text => {
+      if (stop) return;
+      const filled = fillTemplate(text, { name: '' }).replace(/\n+$/, '');
+      starter = `${filled || '# '}\n`;
+      ready = true;
+    });
+    return () => { stop = true; };
+  });
 
   async function save(markdown: string): Promise<string | void> {
     return (await createExercise(markdown)) || undefined;
   }
 </script>
 
-<Button size="sm" color="brand" class="shrink-0" onclick={() => { adding = true; }}>Ajouter un procédé</Button>
-<MarkdownDialog title="Nouveau procédé" value={starter} bind:open={adding} onsave={save} />
+{#if ready}
+  <MarkdownDialog title="Nouveau procédé" value={starter} bind:open onsave={save} />
+{/if}

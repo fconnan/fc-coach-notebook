@@ -34,6 +34,7 @@
 </script>
 
 <Modal
+  class="compact"
   title={request?.title}
   bind:open={() => Boolean(request), (open) => { if (!open) { request = null; error = ''; } }}
   size="md"

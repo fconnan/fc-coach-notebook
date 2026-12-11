@@ -5,7 +5,8 @@
   import { parse } from 'yaml';
   import { pivotTurn, readSchema } from '$lib/schema/layout';
   import { insertElement, insertLine, insertShape, pitchOfSource } from '$lib/schema/assist';
-  import { actionAimsPlayer, addAction, addVia, clearArg, cloneItem, ensureId, groupBlocksUngroup, groupChildRefs, groupHasBox, groupItems, groupSchema, inlineGroup, itemAt, itemOffset, moveKnot, movePoint, passAimsAt, readArg, readKnotTitle, readTitleAt, recenter, rekind, relocate, removeAction, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, retargetPass, setAngle, setArg, setSize, setTravel, shiftEnd, unbindEnd, ungroupItems, writeArg, writeArgToken, writeArrowStyle, writeEngine, writeKnotTitle, writeShape, writeStyle, writeTitle, type KnotRole } from '$lib/schema/edit';
+  import { actionAimsPlayer, addAction, addVia, appendBody, clearArg, cloneItem, ensureId, groupBlocksUngroup, groupChildRefs, groupHasBox, groupItems, groupSchema, inlineGroup, itemAnchor, itemAt, itemBody, itemOffset, moveKnot, movePoint, passAimsAt, raiseFront, readArg, readKnotTitle, readTitleAt, recenter, rekind, relocate, removeAction, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, retargetPass, setAngle, setArg, setSize, setTravel, shiftEnd, shiftItem, unbindEnd, ungroupItems, writeArg, writeArgToken, writeArrowStyle, writeEngine, writeKnotTitle, writeShape, writeStyle, writeTitle, type KnotRole } from '$lib/schema/edit';
+  import { genreHits } from '$lib/schema/items';
   import { refreshLibrary } from '$lib/schema/preview';
   import { directoryNameIssue } from '$lib/workspace/model';
   import { rememberLibraryFile } from '$lib/workspace/state';
@@ -26,11 +27,23 @@
   import type { ObjectTools } from './objectTools';
   import SchemaInspector from './SchemaInspector.svelte';
   import SchemaPalette from './SchemaPalette.svelte';
+  import { PaletteOutline, WindowOutline } from 'flowbite-svelte-icons';
   import DrawingStage from './DrawingStage.svelte';
   import LoadingIcon from './LoadingIcon.svelte';
   import RawWait from './RawWait.svelte';
   import SchemaPreview from './SchemaPreview.svelte';
   import EditorFrame from './EditorFrame.svelte';
+
+  export type SchemaViewControl = {
+    yaml: boolean;
+    palette: boolean;
+    properties: boolean;
+    filled: boolean;
+    toggleYaml: () => void;
+    togglePalette: () => void;
+    toggleProperties: () => void;
+    toggleFill: () => void;
+  };
   import SplitPane from './SplitPane.svelte';
   import { attachViewChrome, detachViewChrome, pageWide, setPageWide, setViewFill, sideLock, uiDark } from '$lib/schema/chrome';
   let {
@@ -42,12 +55,15 @@
     element = false,
     elementId = '',
     bare = false,
+    bar = true,
     pane = 'both' as 'raw' | 'schema' | 'both',
+    control = $bindable<SchemaViewControl | null>(null),
     chrome = '',
     caption = '',
     unsaved = false,
     status = '',
     saving = false,
+    canSave,
     onsave,
     onclose,
     onpane,
@@ -62,8 +78,11 @@
     elementId?: string;
     /** Édition d’un élément dans une boîte : Monaco et l’aperçu, sans les barres d’éléments, de propriétés et d’animation. */
     bare?: boolean;
+    /** Faux : la barre du schéma est retirée, ses actions passent par `control`. */
+    bar?: boolean;
     /** `raw` le YAML, `schema` le dessin, `both` les deux. */
     pane?: 'raw' | 'schema' | 'both';
+    control?: SchemaViewControl | null;
     /** Identité de la vue : son élargissement et son agrandissement lui restent. */
     chrome?: string;
     /** Nom du fichier, affiché dans la barre du schéma. */
@@ -73,11 +92,15 @@
     /** Message d’enregistrement, vide une fois le fichier écrit. */
     status?: string;
     saving?: boolean;
+    /** Si défini, remplace `unsaved` pour activer Sauver. */
+    canSave?: boolean;
     onsave?: () => void;
     onclose?: () => void;
     onpane?: (pane: 'raw' | 'schema' | 'both') => void;
     onchange: (text: string) => void;
   } = $props();
+
+  const saveEnabled = $derived(canSave === undefined ? unsaved : canSave);
 
   let viewPick = $state<'raw' | 'schema' | 'both' | null>(null);
   const shown = $derived(viewPick ?? pane);
@@ -101,12 +124,13 @@
   let knot = $state<{ ref: string; role: 'start' | 'via' | 'end'; index: number } | null>(null);
   let chosen = $state<string[]>([]);
   let previewApi = $state<{ ungroupFrame: (ref: string) => { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } } | null } | null>(null);
-  const storedPanels = browser ? readPanels() : { left: false, right: false, leftWidth: 240, rightWidth: 256 };
+  const storedPanels = browser ? readPanels() : { leftWidth: 240, rightWidth: 256 };
   /** Largeur du schéma en dessous de laquelle les barres latérales se réduisent. */
   const STAGE_MIN = 385;
   const SIDE_MIN = 160;
-  let leftFold = $state(storedPanels.left);
-  let rightFold = $state(storedPanels.right);
+  let phone = $state(browser && window.matchMedia('(max-width: 639px)').matches);
+  let leftFold = $state(true);
+  let rightFold = $state(true);
   let leftPref = $state(storedPanels.leftWidth);
   let rightPref = $state(storedPanels.rightWidth);
   let leftWidth = $state(storedPanels.leftWidth);
@@ -118,6 +142,11 @@
     const width = desk?.clientWidth ?? 0;
     if (width < 40) return;
     const lock = get(sideLock);
+    if (phone) {
+      leftWidth = 0;
+      rightWidth = rightFold ? 0 : rightPref;
+      return;
+    }
     let wantL = leftFold ? 0 : leftPref;
     let wantR = rightFold ? 0 : rightPref;
     if (lock?.left) wantL = Math.min(wantL, lock.left);
@@ -160,6 +189,7 @@
     const desk = deskEl;
     leftFold;
     rightFold;
+    phone;
     if (!desk) return;
     fitSides();
     const observer = new ResizeObserver(() => fitSides());
@@ -293,8 +323,8 @@
     animation = bar;
   }
 
-  function readPanels(): { left: boolean; right: boolean; leftWidth: number; rightWidth: number } {
-    const fallback = { left: false, right: false, leftWidth: 240, rightWidth: 256 };
+  function readPanels(): { leftWidth: number; rightWidth: number } {
+    const fallback = { leftWidth: 240, rightWidth: 256 };
     try {
       const raw = JSON.parse(sessionStorage.getItem('fctactics.schema.panels') || '');
       const width = (value: unknown, base: number) => {
@@ -302,8 +332,6 @@
         return Number.isFinite(next) && next >= 160 ? next : base;
       };
       return {
-        left: raw?.left === true,
-        right: raw?.right === true,
         leftWidth: width(raw?.leftWidth, fallback.leftWidth),
         rightWidth: width(raw?.rightWidth, fallback.rightWidth)
       };
@@ -319,6 +347,32 @@
     savePanels();
   }
 
+  function foldPalette() {
+    if (leftFold) return;
+    sideLock.set(null);
+    leftFold = true;
+    savePanels();
+  }
+
+  let paletteEl = $state<HTMLElement | null>(null);
+  let paletteButton = $state<HTMLButtonElement | null>(null);
+
+  function onDeskPointer(event: PointerEvent) {
+    if (!phone || leftFold) return;
+    const target = event.target;
+    if (!(target instanceof Node)) return;
+    if (paletteEl?.contains(target) || paletteButton?.contains(target)) return;
+    foldPalette();
+  }
+
+  $effect(() => {
+    if (!browser) return;
+    const query = window.matchMedia('(max-width: 639px)');
+    const apply = () => { phone = query.matches; };
+    query.addEventListener('change', apply);
+    return () => query.removeEventListener('change', apply);
+  });
+
   async function toggleFill() {
     const next = !filled;
     if (next) setPageWide(false);
@@ -326,6 +380,21 @@
     await tick();
     requestAnimationFrame(() => requestAnimationFrame(() => fitZoom?.()));
   }
+
+  $effect(() => {
+    if (bar) return;
+    const yamlOn = shown !== 'schema';
+    control = {
+      yaml: yamlOn,
+      palette: !leftFold,
+      properties: !rightFold,
+      filled,
+      toggleYaml: () => show(yamlOn ? 'schema' : 'both'),
+      togglePalette: () => togglePanel('left'),
+      toggleProperties: () => togglePanel('right'),
+      toggleFill: () => { void toggleFill(); }
+    };
+  });
 
   function savePanels() {
     if (!browser) return;
@@ -548,11 +617,33 @@
     titleItem(focus?.ref || picked || 'page', focus?.role ?? null, focus?.index ?? 0, text, dx, dy);
   }
 
+  function lastRootRef(text: string): string {
+    try {
+      const hits = genreHits(parse(text) as { items?: unknown[] });
+      return hits.at(-1)?.ref || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function selectDrawn(refs: string[]) {
+    const focus = refs[refs.length - 1] || '';
+    picked = focus;
+    chosen = refs.filter(Boolean);
+    if (focus) revealItem(focus, false);
+  }
+
   function insertTile(tile: ToolbarTile) {
     const entry = tile.entry;
     if (!entry) return;
     if (behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && entry.id === currentPitch) return;
-    assist(() => insertElement(source, entry, shownLibrary, look, tile.args));
+    const current = yamlEditor?.getValue() || source;
+    let next = insertElement(current, entry, shownLibrary, look, tile.args);
+    const ref = lastRootRef(next);
+    if (ref) next = raiseFront(next, ref, shownLibrary);
+    fault = '';
+    writeYaml(next);
+    if (ref) selectDrawn([ref]);
   }
 
   function groupSelection() {
@@ -984,7 +1075,7 @@
     if (!tile || !entry) return;
     picker = null;
     if (behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && entry.id === currentPitch) return;
-    assist(() => insertElement(source, entry, shownLibrary, look, tile.args));
+    insertTile(tile);
   }
 
   async function writeStyles(next: ShapeStyle[]) {
@@ -1196,17 +1287,17 @@
 
   function drawShape(kind: string) {
     try {
-      const next = kind === 'line' || kind === 'path'
+      let next = kind === 'line' || kind === 'path'
         ? insertLine(source, shownLibrary, look, kind === 'path' ? 'smooth' : 'line')
         : insertShape(source, kind, shownLibrary, look);
       const doc = parse(next) as { items?: unknown[] };
       const index = Math.max(0, (doc.items?.length || 1) - 1);
       const placed = kind === 'line' || kind === 'path' ? 'arrow.line' : kind;
       const ref = `items/${index}/${placed}`;
+      next = raiseFront(next, ref, shownLibrary);
       fault = '';
       writeYaml(next);
-      picked = ref;
-      revealItem(ref, false);
+      selectDrawn([ref]);
     } catch (err) {
       fault = err instanceof Error ? err.message : 'YAML illisible';
     }
@@ -1249,14 +1340,86 @@
     if (!created.length) return [];
     fault = '';
     writeYaml(current);
-    const focus = created[created.length - 1];
-    picked = focus;
-    revealItem(focus, false);
+    selectDrawn(created);
     return created;
   }
 
   function cloneDrawn(ref: string) {
     cloneRefs([ref]);
+  }
+
+  type ClipPiece = { body: string; dx: number; dy: number };
+  let clip: ClipPiece[] = [];
+
+  function selectionRefs(refs?: string[]): string[] {
+    if (refs?.length) return [...new Set(refs)].filter(Boolean);
+    if (chosen.length) return [...chosen];
+    return picked ? [picked] : [];
+  }
+
+  function copyDrawn(refs?: string[]) {
+    const current = yamlEditor?.getValue() || source;
+    const ordered = selectionRefs(refs).sort((a, b) => listIndex(a) - listIndex(b));
+    if (!ordered.length) return;
+    const base = itemAnchor(current, ordered[0]) || { x: 0, y: 0 };
+    const pieces: ClipPiece[] = [];
+    for (const ref of ordered) {
+      const body = itemBody(current, ref);
+      if (!body) continue;
+      const at = itemAnchor(current, ref) || base;
+      pieces.push({ body, dx: at.x - base.x, dy: at.y - base.y });
+    }
+    clip = pieces;
+  }
+
+  function pasteDrawn(): string[] {
+    if (!clip.length) return [];
+    let current = yamlEditor?.getValue() || source;
+    const origin = look && Number.isFinite(look.x) && Number.isFinite(look.y)
+      ? { x: look.x, y: look.y }
+      : null;
+    const created: string[] = [];
+    for (const piece of clip) {
+      const added = appendBody(current, piece.body);
+      if (!added) continue;
+      current = added.source;
+      const ref = added.ref;
+      if (origin) {
+        const from = itemAnchor(current, ref);
+        if (from) current = shiftItem(current, ref, origin.x + piece.dx - from.x, origin.y + piece.dy - from.y);
+        else current = movePoint(current, ref, origin.x + piece.dx, origin.y + piece.dy);
+      } else {
+        current = shiftItem(current, ref, 2, 2);
+      }
+      current = raiseFront(current, ref, shownLibrary);
+      created.push(ref);
+    }
+    if (!created.length) return [];
+    fault = '';
+    writeYaml(current);
+    selectDrawn(created);
+    return created;
+  }
+
+  function stampDrawn(refs: string[], at: { x: number; y: number }): string[] {
+    const ordered = selectionRefs(refs).sort((a, b) => listIndex(a) - listIndex(b));
+    if (!ordered.length) return [];
+    let current = yamlEditor?.getValue() || source;
+    const primary = (picked && ordered.includes(picked) ? picked : ordered[0]);
+    const base = itemAnchor(current, primary) || at;
+    const created: string[] = [];
+    for (const ref of ordered) {
+      const from = itemAnchor(current, ref) || base;
+      const to = { x: at.x + (from.x - base.x), y: at.y + (from.y - base.y) };
+      const cloned = cloneItem(current, ref, { atEnd: true, to });
+      if (!cloned) continue;
+      current = raiseFront(cloned.source, cloned.ref, shownLibrary);
+      created.push(cloned.ref);
+    }
+    if (!created.length) return [];
+    fault = '';
+    writeYaml(current);
+    return created;
   }
 
   function forgetDrawn(ref: string | string[]) {
@@ -1325,6 +1488,18 @@
     const mod = event.ctrlKey || event.metaKey;
     if (!mod) return;
     const key = event.key.toLowerCase();
+    if (key === 'c') {
+      if (!selectionRefs().length) return;
+      event.preventDefault();
+      copyDrawn();
+      return;
+    }
+    if (key === 'v') {
+      if (!clip.length) return;
+      event.preventDefault();
+      pasteDrawn();
+      return;
+    }
     const undo = key === 'z' && !event.shiftKey;
     const redo = key === 'y' || (key === 'z' && event.shiftKey);
     if (!undo && !redo) return;
@@ -1373,7 +1548,7 @@
 
 <svelte:window onkeydown={onPickerKey} />
 
-<div class="flex h-full min-h-0 flex-col" bind:this={root}>
+<div class="flex h-full min-h-0 flex-col" data-schema-edit bind:this={root}>
 {#if fault}<p class="fault">{fault}</p>{/if}
 {#snippet zoomButton()}
   {#if !fitHome}
@@ -1382,7 +1557,7 @@
 {/snippet}
 {#snippet board()}
   {#if loaded}
-    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:this={previewApi} bind:knot bind:chosen bind:fitHome bind:fitZoom bind:objectCenter pageTurn={pageTurn} pageTilt={pageTilt} bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onrecenter={recenterPage} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onparam={paramItem} onact={actItem} onrekind={rekindItem} onunbind={unbindItem} onball={ballItem} onmeet={meetItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} ontitle={titleItem} />
+    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:this={previewApi} bind:knot bind:chosen bind:fitHome bind:fitZoom bind:objectCenter pageTurn={pageTurn} pageTilt={pageTilt} bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onrecenter={recenterPage} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onstamp={stampDrawn} onparam={paramItem} onact={actItem} onrekind={rekindItem} onunbind={unbindItem} onball={ballItem} onmeet={meetItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} ontitle={titleItem} />
   {:else}
     <div class="flex h-full items-center justify-center text-body"><LoadingIcon /></div>
   {/if}
@@ -1411,6 +1586,7 @@
 {:else}
 <EditorFrame
   class="min-h-0 flex-1"
+  {bar}
   {caption}
   {unsaved}
   {status}
@@ -1420,7 +1596,7 @@
   onschema={() => show(shown === 'both' ? 'raw' : 'both')}
   {onsave}
   {onclose}
-  canSave={unsaved}
+  canSave={saveEnabled}
   {saving}
   {filled}
   onfill={toggleFill}
@@ -1452,23 +1628,40 @@
   </div>
   {/snippet}
   {#snippet right()}
-  <div class="desk" bind:this={deskEl}>
+  <div class="desk" bind:this={deskEl} onpointerdown={onDeskPointer}>
     <div class="columns">
-    {#if !leftFold && leftWidth > 0}
-      <div class="slot" style:width="{leftWidth}px">
-        <SchemaPalette library={shownLibrary} oninsert={insertTile} ondraw={drawShape} onsettings={() => settingsAsk.set(true)} />
-        <button type="button" class="grip" aria-label="Replier la palette" onpointerdown={(event) => startGrip(event, 'left')}></button>
+    {#if !leftFold && (phone || leftWidth > 0)}
+      <div class="slot" class:fly={phone} style:width={phone ? undefined : `${leftWidth}px`} bind:this={paletteEl}>
+        <SchemaPalette
+          library={shownLibrary}
+          oninsert={(tile) => { insertTile(tile); if (phone) foldPalette(); }}
+          ondraw={(kind) => { drawShape(kind); if (phone) foldPalette(); }}
+          onsettings={() => { settingsAsk.set(true); if (phone) foldPalette(); }}
+        />
+        {#if !phone}<button type="button" class="grip" aria-label="Replier la palette" onpointerdown={(event) => startGrip(event, 'left')}></button>{/if}
       </div>
     {/if}
+    <div class="stage-wrap">
     <DrawingStage class="schema-stage">
       {#snippet zoom()}
-        {@render zoomButton()}
+        {#if !bar}
+          <button type="button" class="pane" class:aside={phone && !leftFold} bind:this={paletteButton} aria-pressed={!leftFold} aria-label={leftFold ? 'Afficher la palette' : 'Masquer la palette'} title={leftFold ? 'Afficher la palette' : 'Masquer la palette'} onclick={() => togglePanel('left')}>
+            <PaletteOutline />
+          </button>
+          <span class="zoom-mid">{@render zoomButton()}</span>
+          <button type="button" class="pane edge" aria-pressed={!rightFold} aria-label={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} title={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} onclick={() => togglePanel('right')}>
+            <WindowOutline />
+          </button>
+        {:else}
+          {@render zoomButton()}
+        {/if}
       {/snippet}
       {#snippet bottom()}
         {#if animation}{@render animation()}{/if}
       {/snippet}
       {@render board()}
     </DrawingStage>
+    </div>
     {#if !rightFold && rightWidth > 0}
     <div class="slot" style:width="{rightWidth}px">
     <button type="button" class="grip edge-left" aria-label="Replier les propriétés" onpointerdown={(event) => startGrip(event, 'right')}></button>
@@ -1510,30 +1703,61 @@
     background: var(--color-neutral-primary);
   }
   .pane {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.85rem;
-    height: 1.85rem;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
+    box-sizing: border-box;
+    width: 2.25rem;
+    height: 2.25rem;
+    border: 1px solid var(--color-default-medium);
+    border-radius: 9999px;
+    background: var(--color-neutral-primary);
     padding: 0;
     color: var(--color-heading);
     box-shadow: none;
     cursor: pointer;
+    pointer-events: auto;
   }
-  .pane:hover { background: transparent; }
   .pane[aria-pressed="true"] {
-    background: transparent;
-    box-shadow: inset 0 0 0 1.5px var(--color-brand);
+    border-color: var(--color-brand);
+    background: var(--color-brand);
+    color: white;
+    box-shadow: none;
   }
-  .pane svg { width: 18px; height: 18px; flex: 0 0 auto; }
+  .pane svg { width: 1rem; height: 1rem; flex: 0 0 auto; }
   .columns {
+    position: relative;
     display: flex;
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
+  }
+  .stage-wrap {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  .stage-wrap :global(.zoom:has(.zoom-mid)) {
+    z-index: 8;
+    top: calc(1.35rem + 0.45rem);
+    left: calc(1.75rem + 0.45rem);
+    right: 0.55rem;
+    display: flex;
+    align-items: center;
+  }
+  .zoom-mid {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  .pane.edge { margin-left: auto; }
+  .pane.aside {
+    position: absolute;
+    left: calc(min(18rem, 86vw) - 1.75rem - 0.45rem);
   }
   .slot {
     position: relative;
@@ -1541,6 +1765,15 @@
     flex: 0 0 auto;
     min-width: 0;
     min-height: 0;
+  }
+  .slot.fly {
+    position: absolute;
+    z-index: 5;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(18rem, 86vw);
+    box-shadow: 0 8px 28px rgb(0 0 0 / 18%);
   }
   .grip {
     position: absolute;

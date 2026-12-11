@@ -368,9 +368,17 @@ function readPitches(value: unknown): PitchStyle[] | null {
 function readBlock(value: unknown): PropertyBlock | null {
   if (typeof value === 'string') return ID.test(value) ? { id: value } : null;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const keys = Object.keys(value);
+  const raw = value as Record<string, unknown>;
+  const keys = Object.keys(raw);
+  if (keys.includes('id')) {
+    if (typeof raw.id !== 'string' || !ID.test(raw.id)) return null;
+    if (keys.some(key => key !== 'id' && key !== 'title')) return null;
+    if (raw.title === undefined) return { id: raw.id };
+    if (typeof raw.title !== 'string' || !raw.title.trim()) return null;
+    return { id: raw.id, title: raw.title.trim() };
+  }
   if (keys.length !== 1 || !ID.test(keys[0])) return null;
-  const title = (value as Record<string, unknown>)[keys[0]];
+  const title = raw[keys[0]];
   if (typeof title !== 'string' || !title.trim()) return null;
   return { id: keys[0], title: title.trim() };
 }

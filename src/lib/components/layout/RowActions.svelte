@@ -1,27 +1,43 @@
 <script lang="ts">
-  import { Dropdown, DropdownItem } from 'flowbite-svelte';
-  import { DotsHorizontalOutline, TrashBinOutline } from 'flowbite-svelte-icons';
+  import type { Snippet } from 'svelte';
+import { ArrowDownOutline, ArrowUpOutline, PenOutline, TrashBinOutline } from 'flowbite-svelte-icons';
+import ActionMenu from './ActionMenu.svelte';
 
-  let { ondelete }: { ondelete: () => void } = $props();
-
-  const uid = $props.id();
-  const id = `row-actions-${uid}`;
-  let open = $state(false);
+let { ondelete, onedit, onup, ondown, children }: {
+  ondelete?: () => void;
+  onedit?: () => void;
+  onup?: () => void;
+  ondown?: () => void;
+  children?: Snippet;
+} = $props();
 </script>
 
-<div role="presentation" class="flex justify-end" onclick={(event) => event.stopPropagation()}>
-  <button
-    type="button"
-    {id}
-    class="cursor-pointer rounded-md p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-700 dark:hover:text-white"
-    aria-label="Actions"
-    title="Actions"
-  >
-    <DotsHorizontalOutline size="md" />
-  </button>
-  <Dropdown simple triggeredBy={`[id="${id}"]`} placement="bottom-end" class="w-40" bind:isOpen={open}>
-    <DropdownItem onclick={() => { open = false; ondelete(); }}>
-      <span class="flex items-center gap-2 text-red-600 dark:text-red-500"><TrashBinOutline size="sm" />Supprimer</span>
-    </DropdownItem>
-  </Dropdown>
-</div>
+{#if onedit || ondelete || onup || ondown || children}
+  <ActionMenu label="Actions">
+    {#if onedit}
+      <button type="button" role="menuitem" onclick={onedit}>
+        <PenOutline class="h-4 w-4 shrink-0" />
+        Modifier
+      </button>
+    {/if}
+    {#if onup}
+      <button type="button" role="menuitem" onclick={onup}>
+        <ArrowUpOutline class="h-4 w-4 shrink-0" />
+        Monter
+      </button>
+    {/if}
+    {#if ondown}
+      <button type="button" role="menuitem" onclick={ondown}>
+        <ArrowDownOutline class="h-4 w-4 shrink-0" />
+        Descendre
+      </button>
+    {/if}
+    {#if children}{@render children()}{/if}
+    {#if ondelete}
+      <button type="button" role="menuitem" data-danger onclick={ondelete}>
+        <TrashBinOutline class="h-4 w-4 shrink-0" />
+        Supprimer
+      </button>
+    {/if}
+  </ActionMenu>
+{/if}

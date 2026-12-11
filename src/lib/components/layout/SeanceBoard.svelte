@@ -3,20 +3,23 @@
   import { onMount } from 'svelte';
   import { confirmLeaveEditors, registerEditorGate, type EditorGate } from '$lib/workspace/editorLeave';
   import { pages } from '$lib/stores/workspace';
-  import { deleteExercise, exercisePaths, navArea, openLibraryPractice, seanceHeader, seasons, seasonSelection, showExercise, reorderExercises, saveSeasonExercises } from '$lib/workspace/state';
+  import { deleteExercise, editSeasonOnOpen, exercisePaths, navArea, navLeaf, openLibraryPractice, plannedUses, practiceAnchor, seanceHeader, seasonSelection, showExercise, reorderExercises, saveSeasonExercises } from '$lib/workspace/state';
+  import { canCopy, canEdit } from '$lib/workspace/profiles';
   import { exerciseHtml } from '$lib/workspace/markdownHtml';
   import { RowDrag } from '$lib/utils/rowDrag.svelte';
   import { matches } from '$lib/utils/search';
-  import { Alert, Button, ButtonGroup, Card, Heading, TableBody, TableBodyCell, TableBodyRow, TableHead, TableHeadCell } from 'flowbite-svelte';
-  import ExportMenu from './ExportMenu.svelte';
-  import { BarsOutline, PenOutline } from 'flowbite-svelte-icons';
-  import AddExerciseButton from './AddExerciseButton.svelte';
-  import ConfirmDelete, { plural, type DeleteRequest } from './ConfirmDelete.svelte';
-  import RowActions from './RowActions.svelte';
-  import QuietIconButton from './QuietIconButton.svelte';
-  import SchemaPreview from './SchemaPreview.svelte';
-  import SearchTable from './SearchTable.svelte';
-  import SessionText from './SessionText.svelte';
+  import { Alert, Button, Card, Heading, TableBody, TableBodyCell, TableBodyRow, TableHead, TableHeadCell } from 'flowbite-svelte';
+import ExportMenu, { type ExportMenuControl } from './ExportMenu.svelte';
+import { ArrowRightOutline, BarsOutline, FileCopyOutline, FileExportOutline, PenOutline, PlusOutline, TableColumnOutline, TrashBinOutline } from 'flowbite-svelte-icons';
+import ActionMenu from './ActionMenu.svelte';
+import AddExerciseButton from './AddExerciseButton.svelte';
+import ConfirmDelete, { plural, type DeleteRequest } from './ConfirmDelete.svelte';
+import DuplicatePracticeDialog from './DuplicatePracticeDialog.svelte';
+import RowActions from './RowActions.svelte';
+import SchemaPreview from './SchemaPreview.svelte';
+import SearchTable from './SearchTable.svelte';
+import SessionText, { type SessionActions } from './SessionText.svelte';
+  import MovePracticeDialog from './MovePracticeDialog.svelte';
 
   type View = 'table' | 'sheets';
   const VIEW_KEY = 'fctactics_session_view';
@@ -31,6 +34,8 @@
   const cell = 'px-3 py-3 whitespace-normal';
 
   let view = $state<View>(browser && sessionStorage.getItem(VIEW_KEY) === 'sheets' ? 'sheets' : 'table');
+  let phone = $state(browser && window.matchMedia('(max-width: 639px)').matches);
+  const shown = $derived<View>(phone ? 'sheets' : view);
   let query = $state('');
   let level = $state('');
   let editingPick = $state(false);
@@ -53,11 +58,11 @@
   }
   const visiblePages = $derived(listed.filter(page => {
     if (editingPick && level && difficultyRank(page.drill?.difficulty) !== level) return false;
-    return matches(query, page.name, ...COLUMNS.map(([, key]) => page.drill?.[key]));
+    return phone || matches(query, page.name, ...COLUMNS.map(([, key]) => page.drill?.[key]));
   }));
-  const editable = $derived(!planning && view === 'table');
+  const editable = $derived(!planning && shown === 'table' && $canEdit);
   const orderIds = $derived(planning && !editingPick ? seasonOrder : exerciseIds);
-  const canReorder = $derived(view === 'table' && !editingPick);
+  const canReorder = $derived(shown === 'table' && !editingPick && $canEdit);
 
   $effect(() => {
     void $seanceHeader.id;
@@ -74,6 +79,20 @@
     pickError = '';
     editingPick = true;
   }
+
+  $effect(() => {
+    if (!$editSeasonOnOpen || $navArea !== 'seasons' || !$navLeaf) return;
+    if (phone) {
+      editSeasonOnOpen.set(false);
+      return;
+    }
+    if (view !== 'table') {
+      view = 'table';
+      try { sessionStorage.setItem(VIEW_KEY, 'table'); } catch { /* quota */ }
+    }
+    editSeasonOnOpen.set(false);
+    startPick();
+  });
 
   function pickDirty(): boolean {
     if (!editingPick) return false;
@@ -128,19 +147,75 @@
     try { sessionStorage.setItem(VIEW_KEY, next); } catch { /* quota */ }
   }
 
-  onMount(() => registerEditorGate(pickGate));
+  $effect(() => {
+    if (phone && editingPick) revertPick();
+  });
+
+  onMount(() => {
+    const query = window.matchMedia('(max-width: 639px)');
+    const apply = () => { phone = query.matches; };
+    apply();
+    query.addEventListener('change', apply);
+    const stop = registerEditorGate(pickGate);
+    return () => {
+      query.removeEventListener('change', apply);
+      stop();
+    };
+  });
 
   function schemaAt(id: string): string {
     return $exercisePaths[id] || '';
   }
 
   let deleteRequest = $state<DeleteRequest | null>(null);
+let adding = $state(false);
+let sessionActions = $state<SessionActions | null>(null);
+let exportControl = $state<ExportMenuControl | null>(null);
+
+function rememberSession(actions: SessionActions) {
+  sessionActions = actions;
+}
+
+function openPractice(id: string) {
+  if (planning) void openLibraryPractice(id);
+  else void showExercise(id);
+}
+
+  let movingId = $state('');
+  let moveOpen = $state(false);
+  let duplicatingId = $state('');
+  let duplicateOpen = $state(false);
+
+  function startMove(id: string) {
+    movingId = id;
+    moveOpen = true;
+  }
+
+  function startDuplicate(id: string) {
+    duplicatingId = id;
+    duplicateOpen = true;
+  }
+
+  $effect(() => {
+    const id = $practiceAnchor;
+    if (!browser || !id) return;
+    const reveal = () => document.querySelector(`[data-practice="${CSS.escape(id)}"]`);
+    const frame = requestAnimationFrame(() => reveal()?.scrollIntoView({ block: 'start' }));
+    const later = window.setTimeout(() => {
+      reveal()?.scrollIntoView({ block: 'start' });
+      practiceAnchor.set('');
+    }, 200);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(later);
+    };
+  });
 
   function askDeleteExercise(id: string, name: string) {
-    const planned = $seasons.reduce((sum, season) => sum + season.categories.reduce((inner, category) => inner + category.slots.filter(slot => slot.session === $seanceHeader.id && slot.exercises?.includes(id)).length, 0), 0);
+    const planned = plannedUses(id, $seanceHeader.id);
     deleteRequest = {
-      title: 'Supprimer l’exercice',
-      subject: 'L’exercice',
+      title: 'Supprimer le procédé',
+      subject: 'Le procédé',
       name,
       deleted: 'supprimé',
       items: ['sa fiche et son schéma'],
@@ -150,24 +225,53 @@
   }
 </script>
 
-{#snippet addExercise()}
-  <AddExerciseButton />
-{/snippet}
-
 <div class="space-y-4">
-  <SessionText {editable} />
+  <SessionText registerActions={rememberSession}>
+    {#snippet toolbar()}
+    <div class="flex shrink-0 items-center gap-2">
+    <div class="hidden items-center gap-2 sm:flex" aria-label="Affichage des exercices">
+      <Button class="bar-icon" color={view === 'table' ? 'brand' : 'alternative'} aria-label="Tableau" title="Tableau" aria-pressed={view === 'table'} onclick={() => { void showView(view === 'table' ? 'sheets' : 'table'); }}>
+        <TableColumnOutline class="h-4 w-4" />
+      </Button>
+    </div>
+    <ActionMenu>
+      {#if planning && $navLeaf && $canEdit}
+        <button type="button" role="menuitem" onclick={() => sessionActions?.changeSlot()}>
+          <PenOutline class="h-4 w-4 shrink-0" />
+          Changer la date ou le principe
+        </button>
+      {/if}
+      {#if !planning && $canEdit}
+        <button type="button" role="menuitem" onclick={() => sessionActions?.edit()}>
+          <PenOutline class="h-4 w-4 shrink-0" />
+          Modifier
+        </button>
+        <button type="button" role="menuitem" onclick={() => { adding = true; }}>
+          <PlusOutline class="h-4 w-4 shrink-0" />
+          Ajouter un procédé
+        </button>
+      {/if}
+      {#if planning && shown === 'table' && !editingPick && $canEdit}
+        <button type="button" role="menuitem" onclick={startPick}>
+          <PenOutline class="h-4 w-4 shrink-0" />
+          Éditer
+        </button>
+      {/if}
+      {#each exportControl?.items ?? [] as item (item.key)}
+        <button type="button" role="menuitem" onclick={() => exportControl?.run(item.name, item.format, item.orientation)}>
+          <FileExportOutline class="h-4 w-4 shrink-0" />
+          {item.label}
+        </button>
+      {/each}
+    </ActionMenu>
+    </div>
+    {/snippet}
+  </SessionText>
 
   <div class="flex items-center justify-between gap-3">
-    <div class="inline-flex items-center gap-1">
-      <Heading tag="h2" class="text-xl">Procédés</Heading>
-      {#if !planning && view === 'sheets'}
-        <AddExerciseButton />
-      {:else if planning && view === 'table' && !editingPick}
-        <QuietIconButton label="Éditer" onclick={startPick}><PenOutline size="sm" /></QuietIconButton>
-      {/if}
-    </div>
+    <Heading tag="h2" class="text-xl">Procédés</Heading>
     <div class="flex items-center gap-3">
-      {#if planning && view === 'table' && editingPick}
+      {#if planning && shown === 'table' && editingPick}
         <label class="text-sm">Difficulté
           <select class="ms-1 rounded-base border border-default-medium bg-neutral-primary-soft px-2 py-1" bind:value={level}>
             <option value="">Toutes</option>
@@ -179,11 +283,6 @@
         <Button size="sm" color="brand" onclick={() => { void savePick(); }}>Sauver</Button>
         <Button size="sm" color="alternative" onclick={() => { void cancelPick(); }}>Annuler</Button>
       {/if}
-      <ExportMenu />
-      <ButtonGroup size="sm" aria-label="Affichage des exercices">
-        <Button size="sm" color={view === 'table' ? 'brand' : 'alternative'} onclick={() => { void showView('table'); }}>Tableau</Button>
-        <Button size="sm" color={view === 'sheets' ? 'brand' : 'alternative'} onclick={() => { void showView('sheets'); }}>Fiches</Button>
-      </ButtonGroup>
     </div>
   </div>
 
@@ -198,11 +297,11 @@
     />
   {/snippet}
 
-  {#if view === 'table'}
+  {#if shown === 'table'}
     <Card size="xl" class="p-6">
       {#if drag.error}<Alert color="red" class="mb-3">{drag.error}</Alert>{/if}
       {#if pickError}<Alert color="red" class="mb-3">{pickError}</Alert>{/if}
-      <SearchTable bind:query placeholder="Rechercher un procédé" actions={planning ? undefined : addExercise}>
+      <SearchTable bind:query placeholder="Rechercher un procédé">
         <TableHead>
           {#if editingPick}<TableHeadCell class="w-12 px-3"></TableHeadCell>{/if}
           <TableHeadCell class="w-20 px-3">Ordre</TableHeadCell>
@@ -212,7 +311,7 @@
             <TableHeadCell class="px-3">{label}</TableHeadCell>
           {/each}
           <TableHeadCell class="w-48 px-3">Schéma</TableHeadCell>
-          {#if editable}<TableHeadCell class="w-px px-3"><span class="sr-only">Actions</span></TableHeadCell>{/if}
+          {#if !editingPick}<TableHeadCell class="w-px px-3"><span class="sr-only">Actions</span></TableHeadCell>{/if}
         </TableHead>
         <TableBody>
           {#each visiblePages as page (page.id)}
@@ -238,7 +337,7 @@
                   {orderIds.indexOf(page.id) + 1}
                 {/if}
               </TableBodyCell>
-              <TableBodyCell class={cell}>{page.name}</TableBodyCell>
+              <TableBodyCell class={cell}><span data-practice={page.id}>{page.name}</span></TableBodyCell>
               {#if editingPick}<TableBodyCell class={cell}>{page.drill?.difficulty || ''}</TableBodyCell>{/if}
               {#each COLUMNS as [label, key] (label)}
                 <TableBodyCell class="{cell} font-normal {key === 'duration' ? 'whitespace-nowrap' : ''}">{page.drill?.[key] || ''}</TableBodyCell>
@@ -246,29 +345,81 @@
               <TableBodyCell class="w-48 px-3 py-2">
                 <div class="w-44"><SchemaPreview at={schemaAt(page.id)} exerciseId={page.id} compact /></div>
               </TableBodyCell>
-              {#if editable}<TableBodyCell class="px-3 py-0"><RowActions ondelete={() => askDeleteExercise(page.id, page.name)} /></TableBodyCell>{/if}
+              {#if !editingPick}
+                <TableBodyCell class="px-3 py-0">
+                  <RowActions onedit={() => openPractice(page.id)} ondelete={editable ? () => askDeleteExercise(page.id, page.name) : undefined}>
+                    {#if $canCopy}
+                      <button type="button" role="menuitem" onclick={() => startDuplicate(page.id)}>
+                        <FileCopyOutline class="h-4 w-4 shrink-0" />
+                        Dupliquer
+                      </button>
+                    {/if}
+                    {#if !planning && $canEdit}
+                      <button type="button" role="menuitem" onclick={() => startMove(page.id)}>
+                        <ArrowRightOutline class="h-4 w-4 shrink-0" />
+                        Déplacer vers…
+                      </button>
+                    {/if}
+                    {#each exportControl?.items ?? [] as item (item.key)}
+                      <button type="button" role="menuitem" onclick={() => exportControl?.run(item.name, item.format, item.orientation, [page.id])}>
+                        <FileExportOutline class="h-4 w-4 shrink-0" />
+                        {item.label}
+                      </button>
+                    {/each}
+                  </RowActions>
+                </TableBodyCell>
+              {/if}
             </TableBodyRow>
           {:else}
-            <TableBodyRow><TableBodyCell colspan={COLUMNS.length + (editingPick ? 5 : 3) + (editable ? 1 : 0)}>{query.trim() ? 'Aucun résultat' : planning ? 'Aucun procédé retenu' : 'Aucun procédé'}</TableBodyCell></TableBodyRow>
+            <TableBodyRow><TableBodyCell colspan={COLUMNS.length + (editingPick ? 5 : 4)}>{query.trim() ? 'Aucun résultat' : planning ? 'Aucun procédé retenu' : 'Aucun procédé'}</TableBodyCell></TableBodyRow>
           {/each}
         </TableBody>
       </SearchTable>
     </Card>
   {:else}
     {#each listed as page (page.id)}
-      <Card size="xl" class="relative p-6">
+      <Card size="xl" class="relative p-6" data-practice={page.id}>
         {#if editingPick}<div class="mb-3">{@render pickBox(page.id, page.name)}</div>{/if}
-        <div class="absolute top-3 right-3">
-          <QuietIconButton label="Modifier" onclick={() => { if (planning) void openLibraryPractice(page.id); else void showExercise(page.id); }}><PenOutline size="sm" /></QuietIconButton>
+        <div class="sheet-menu">
+          <ActionMenu>
+            <button type="button" role="menuitem" onclick={() => openPractice(page.id)}>
+              <PenOutline class="h-4 w-4 shrink-0" />
+              Modifier
+            </button>
+            {#if $canCopy}
+              <button type="button" role="menuitem" onclick={() => startDuplicate(page.id)}>
+                <FileCopyOutline class="h-4 w-4 shrink-0" />
+                Dupliquer
+              </button>
+            {/if}
+            {#if !planning && $canEdit}
+              <button type="button" role="menuitem" onclick={() => startMove(page.id)}>
+                <ArrowRightOutline class="h-4 w-4 shrink-0" />
+                Déplacer vers…
+              </button>
+              <button type="button" role="menuitem" data-danger onclick={() => askDeleteExercise(page.id, page.name)}>
+                <TrashBinOutline class="h-4 w-4 shrink-0" />
+                Supprimer
+              </button>
+            {/if}
+            {#each exportControl?.items ?? [] as item (item.key)}
+              <button type="button" role="menuitem" onclick={() => exportControl?.run(item.name, item.format, item.orientation, [page.id])}>
+                <FileExportOutline class="h-4 w-4 shrink-0" />
+                {item.label}
+              </button>
+            {/each}
+          </ActionMenu>
         </div>
-        <div class="grid items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)]">
-          <div class="exercise-frame flex min-h-0 flex-col overflow-hidden lg:h-0 lg:min-h-full">
-            <h3 class="mb-3 text-[1.05rem] font-semibold">{page.name}</h3>
-            <div class="exercise-md min-h-0 flex-1 overflow-x-hidden overflow-y-auto hide-title">
+        <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)]">
+          <div class="exercise-frame">
+            <h3 class="mb-3 pe-14 text-[1.05rem] font-semibold lg:pe-0">{page.name}</h3>
+            <div class="exercise-md hide-title">
               {@html exerciseHtml(page)}
             </div>
           </div>
-          <SchemaPreview at={schemaAt(page.id)} exerciseId={page.id} />
+          <div class="sheet-schema min-w-0">
+            <SchemaPreview at={schemaAt(page.id)} exerciseId={page.id} />
+          </div>
         </div>
       </Card>
     {:else}
@@ -277,6 +428,10 @@
   {/if}
 </div>
 
+{#if !planning && $canEdit}<AddExerciseButton bind:open={adding} />{/if}
+<MovePracticeDialog bind:open={moveOpen} exerciseId={movingId} fromId={$seanceHeader.id} />
+<DuplicatePracticeDialog bind:open={duplicateOpen} exerciseId={duplicatingId} fromId={$seanceHeader.id} />
+<ExportMenu bind:control={exportControl} />
 <ConfirmDelete bind:request={deleteRequest} />
 
 <style>
@@ -322,6 +477,11 @@
     transition: width 0.2s ease;
   }
   .hide-title :global(h1) { display: none; }
+  .sheet-schema :global(.schema) { border: none; }
+  .sheet-menu { position: absolute; z-index: 20; top: 0.75rem; right: 0.75rem; }
+  @media (min-width: 1024px) {
+    .sheet-menu { top: 2rem; right: 2.25rem; }
+  }
   .export-sheet {
     display: flex;
     flex: 1 1 auto;

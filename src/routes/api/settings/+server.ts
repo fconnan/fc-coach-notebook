@@ -4,13 +4,16 @@ import path from 'node:path';
 import { parse } from 'yaml';
 import { formatSettings, readSettings } from '$lib/schema/viewStyles';
 import type { RequestHandler } from './$types';
-import { dataRoot } from '$lib/server/dataRoot';
+import { ACCOUNT_COOKIE } from '$lib/server/auth';
+import { contentRoot, requireEdit } from '$lib/server/profiles';
 
-const file = path.join(dataRoot(), 'settings.yaml');
+function settingsFile(): string {
+  return path.join(contentRoot(), 'settings.yaml');
+}
 
 export const GET: RequestHandler = async ({ url }) => {
   try {
-    const source = await readFile(file, 'utf8');
+    const source = await readFile(settingsFile(), 'utf8');
     if (url.searchParams.has('raw')) {
       return new Response(source, { headers: { 'content-type': 'text/yaml; charset=utf-8' } });
     }
@@ -22,7 +25,13 @@ export const GET: RequestHandler = async ({ url }) => {
   }
 };
 
-export const PUT: RequestHandler = async ({ request }) => {
+export const PUT: RequestHandler = async ({ request, cookies }) => {
+  try { await requireEdit(cookies.get(ACCOUNT_COOKIE)); }
+  catch (error) {
+    const message = error instanceof Error ? error.message : 'Lecture seule';
+    return json({ error: message }, { status: 403 });
+  }
+  const file = settingsFile();
   const type = request.headers.get('content-type') || '';
   if (type.includes('yaml') || type.includes('text/plain')) {
     const text = await request.text();
@@ -39,7 +48,12 @@ export const PUT: RequestHandler = async ({ request }) => {
   return json({ settings });
 };
 
-export const DELETE: RequestHandler = async () => {
-  await rm(file, { force: true });
+export const DELETE: RequestHandler = async ({ cookies }) => {
+  try { await requireEdit(cookies.get(ACCOUNT_COOKIE)); }
+  catch (error) {
+    const message = error instanceof Error ? error.message : 'Lecture seule';
+    return json({ error: message }, { status: 403 });
+  }
+  await rm(settingsFile(), { force: true });
   return json({ ok: true });
 };

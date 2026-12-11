@@ -1,13 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
-  import { currentPage } from '$lib/stores/workspace';
+  import { currentPage, pages } from '$lib/stores/workspace';
   import {
-    breadcrumbEpoch, catalogReady, libraryItems, navArea, navChild, navDoor, navItem, navLeaf, navPlayer, restoring, screen, seanceHeader, seasons, themes,
-    closeEvaluation, openArea, openDoor, openEvaluation, openNavChild, openNavItem, openSeasonDate, showHome, showSeanceScreen
+    breadcrumbEpoch, catalogReady, libraryItems, navArea, navChild, navCoach, navDoor, navItem, navLeaf, navPlayer, restoring, screen, seanceHeader, seasons, themes,
+    closeEvaluation, openArea, openCoach, openDoor, openEvaluation, openNavChild, openNavItem, openSeasonDate, showCoachHome, showExercise, showHome, showSeanceScreen
   } from '$lib/workspace/state';
   import { WORKSPACE_DOORS, elementRel, findCategory, type WorkspaceArea, type WorkspaceDoor } from '$lib/workspace/catalog';
   import { currentAddress, parseAddress } from '$lib/workspace/address';
+  import { directory } from '$lib/workspace/profiles';
 import { longFrenchDate } from '$lib/workspace/calendar';
   import { addBookmark, bookmarks, removeBookmark } from '$lib/stores/bookmarks';
   import { Select } from 'flowbite-svelte';
@@ -46,6 +47,12 @@ import { longFrenchDate } from '$lib/workspace/calendar';
       : '';
   }
 
+  const coachChoices = $derived($directory.map(person => {
+    const shared = $directory.filter(item => item.name === person.name).length > 1;
+    return { value: person.id, label: shared ? `${person.name} (${person.id})` : person.name };
+  }));
+  const coachLabel = $derived(coachChoices.find(item => item.value === $navCoach)?.label || $navCoach);
+
   const steps = $derived.by(() => {
     const list: Step[] = [];
     const add = (step: Step, back?: () => void | Promise<unknown>, backLabel?: string) => {
@@ -57,6 +64,9 @@ import { longFrenchDate } from '$lib/workspace/calendar';
     };
     if (!$catalogReady) {
       const address = parseAddress($page.url.pathname);
+      if (address?.coach) {
+        add({ key: 'coach', label: 'Coach', text: coachChoices.find(item => item.value === address.coach)?.label || address.coach });
+      }
       if (!address?.door) return list;
       const pendingDoor = WORKSPACE_DOORS.find(item => item.id === address.door);
       if (!pendingDoor) return list;
@@ -80,6 +90,15 @@ import { longFrenchDate } from '$lib/workspace/calendar';
       });
       return list;
     }
+    if ($navCoach) {
+      add({
+        key: 'coach',
+        label: 'Coach',
+        value: $navCoach,
+        choices: coachChoices,
+        change: (value) => { void openCoach(value); }
+      });
+    }
     if (!openedDoorId || !door) return list;
     add({
       key: 'door',
@@ -87,7 +106,7 @@ import { longFrenchDate } from '$lib/workspace/calendar';
       value: openedDoorId,
       choices: WORKSPACE_DOORS.map(item => ({ value: item.id, label: item.label })),
       change: (value) => { void openDoor(value as WorkspaceDoor); }
-    });
+    }, $navCoach ? () => showCoachHome() : undefined, $navCoach ? `Revenir à ${coachLabel}` : undefined);
     if ($navArea && door.children.length > 1) {
       add({
         key: 'area',
@@ -152,19 +171,26 @@ import { longFrenchDate } from '$lib/workspace/calendar';
       }, () => openNavItem(''), `Revenir à ${door.label}`);
     }
     if ($navArea === 'themes' && $navChild) {
+      const sessions = openedTheme?.sessions || [];
+      const current = sessions.find(session => session.id === $navChild || session.folder === $navChild);
       add({
         key: 'session',
         label: 'Principe',
-        value: $navChild,
-        choices: (openedTheme?.sessions || []).map(session => ({ value: session.id, label: session.name || session.folder })),
+        value: current?.id || $navChild,
+        choices: sessions.map(session => ({ value: session.id, label: session.name || session.folder })),
         change: (value) => { void openNavChild(value); }
       }, () => openNavChild(''), `Revenir à ${openedTheme?.name || 'Phase'}`);
     }
     if ($screen === 'exercise' && $currentPage) {
+      const choices = $pages
+        .filter(page => page.id)
+        .map(page => ({ value: page.id, label: page.name || 'Schéma' }));
       add({
         key: 'exercise',
         label: 'Procédé',
-        text: $currentPage.name || 'Schéma'
+        value: $currentPage.id,
+        choices: choices.length ? choices : [{ value: $currentPage.id, label: $currentPage.name || 'Schéma' }],
+        change: (value) => { void showExercise(value); }
       }, () => showSeanceScreen(), `Revenir à ${$seanceHeader.name || 'Séance'}`);
     }
     if ($navArea === 'elements' && $navItem) {
@@ -230,14 +256,15 @@ import { longFrenchDate } from '$lib/workspace/calendar';
   {/key}
 {/snippet}
 
-<div class="flex w-full flex-col gap-1">
-<nav class="flex items-center gap-0.5" aria-label="Chemin">
+<div class="flex w-full min-w-0 flex-col gap-1">
+<nav class="flex min-w-0 flex-wrap items-center gap-x-0.5 gap-y-1" aria-label="Chemin">
   <button type="button" class="path-home" aria-label="Accueil" onclick={() => { void showHome(); }}>
     <svg class="size-4" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
       <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m4 12 8-8 8 8M6 10.5V19a1 1 0 0 0 1 1h3v-3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v3h3a1 1 0 0 0 1-1v-8.5" />
     </svg>
   </button>
   {#each steps as step (step.key)}
+    <span class="path-step">
     {#if step.back}
       <button type="button" class="path-back" aria-label={step.backLabel} onclick={() => { void step.back?.(); }}>
         <svg class="size-3.5" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
@@ -252,6 +279,7 @@ import { longFrenchDate } from '$lib/workspace/calendar';
     {:else}
       <span class="text-sm font-medium">{step.text}</span>
     {/if}
+    </span>
   {/each}
   <button
     type="button"

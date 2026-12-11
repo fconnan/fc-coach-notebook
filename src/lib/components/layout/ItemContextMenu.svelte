@@ -201,7 +201,7 @@
         <span class="label">{action ? "Supprimer l'action" : 'Supprimer'}</span>
         <span class="kbd">Suppr</span>
       </button>
-      <button type="button" role="menuitem" onclick={onclone} aria-keyshortcuts="c">
+      <button type="button" role="menuitem" onclick={onclone} aria-keyshortcuts="c Control+c">
         <FileCloneOutline />
         <span class="label">Clone</span>
         <span class="kbd">C</span>

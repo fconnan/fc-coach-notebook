@@ -33,6 +33,30 @@ assert.equal(addressPath(player!), '/seasons/2026-2027/u14g/players/ilan/2026-10
 const kit = parseAddress('/elements/equipment/ball');
 assert.equal(addressPath(kit!), '/settings/components/equipment/ball');
 
+const settings = parseAddress('/settings');
+assert.equal(settings?.settings, true);
+assert.equal(settings?.door, '');
+assert.equal(addressPath(settings!), '/settings');
+assert.equal(parseAddress('/')?.settings, undefined);
+assert.equal(parseAddress('/')?.coach, undefined);
+assert.equal(addressPath(parseAddress('/')!), '/');
+
+const coachHome = parseAddress('/home/ia');
+assert.equal(coachHome?.coach, 'ia');
+assert.equal(coachHome?.door, '');
+assert.equal(addressPath(coachHome!), '/home/ia');
+
+const coachLibrary = parseAddress('/home/pierre-connan/library/phase');
+assert.equal(coachLibrary?.coach, 'pierre-connan');
+assert.equal(coachLibrary?.door, 'repertoire');
+assert.equal(coachLibrary?.item, 'phase');
+assert.equal(addressPath(coachLibrary!), '/home/pierre-connan/library/phase');
+
+const component = parseAddress('/settings/components/equipment/ball');
+assert.equal(component?.door, 'elements');
+assert.equal(component?.item, 'equipment/ball');
+assert.equal(addressPath(component!), '/settings/components/equipment/ball');
+
 assert.equal(freeSlug('Cadrer et orienter', []), 'cadrer-et-orienter');
 assert.equal(freeSlug('Cadrer et orienter', ['cadrer-et-orienter']), 'cadrer-et-orienter-2');
 assert.equal(freeSlug('Cadrer et orienter', ['cadrer-et-orienter', 'cadrer-et-orienter-2']), 'cadrer-et-orienter-3');

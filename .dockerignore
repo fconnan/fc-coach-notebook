@@ -1,0 +1,14 @@
+node_modules
+.svelte-kit
+build
+data
+data.bak-*
+.git
+.env
+.cursor
+.vscode
+_tmp
+tmp
+docs
+examples
+sv_out.txt

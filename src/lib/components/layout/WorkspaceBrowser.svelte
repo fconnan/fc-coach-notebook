@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { browser } from '$app/environment';
+import { onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { schemaFill } from '$lib/schema/chrome';
   import SeanceBoard from './SeanceBoard.svelte';
@@ -16,8 +17,8 @@
   import {
     seasons, themes, libraryItems, libraryDraft, screen,
     exercisePaths,
-    navDoor, navArea, navItem, navChild, navLeaf, navPlayer, missingPage,
-    showHome, createCategory, openDoor, openArea, openNavItem, openNavChild, openEvaluation, openSeasonDate, createSeance,
+    navCoach, navDoor, navArea, navItem, navChild, navLeaf, navPlayer, missingPage,
+    showHome, createCategory, openCoach, openDoor, openArea, openNavItem, openNavChild, openEvaluation, openSeasonDate, createSeance,
     createSeason, createSeasonCategory, createSlot, createTheme, createThemeSession, createLibraryFolder, createLibraryItem,
     reorderThemes, reorderThemeSessions,
     commitCoachName, refreshPortrait, savePortrait, portraitUrl, trainer,
@@ -31,12 +32,13 @@
   import MarkdownDialog from './MarkdownDialog.svelte';
   import SplitPane from './SplitPane.svelte';
   import PortraitCard from './PortraitCard.svelte';
-  import QuietIconButton from './QuietIconButton.svelte';
-  import RowActions from './RowActions.svelte';
+import QuietIconButton from './QuietIconButton.svelte';
+import ActionMenu from './ActionMenu.svelte';
+import RowActions from './RowActions.svelte';
   import ConfirmDelete, { plural, type DeleteRequest } from './ConfirmDelete.svelte';
   import { confirmLeaveEditors, registerEditorGate, type EditorGate } from '$lib/workspace/editorLeave';
   import { renderMarkdown } from '$lib/workspace/markdownHtml';
-  import { BarsOutline, PenOutline, PlusOutline } from 'flowbite-svelte-icons';
+  import { BarsOutline, PenOutline, PlusOutline, PrinterOutline } from 'flowbite-svelte-icons';
   import {
     THEMES_DIR, WORKSPACE_DOORS, elementRel, findCategory,
     type LibraryItem, type SeasonInfo, type ThemeInfo, type ThemeSessionInfo, type WorkspaceArea, type WorkspaceDoor
@@ -45,11 +47,12 @@
   import { parseEvaluation, skillsMarkerFrom, splitSkills, withoutSkillsMarker, type SkillsMarker } from '$lib/workspace/evaluation';
   import { printNow } from '$lib/print/print';
   import { fillTemplate, readTemplate } from '$lib/workspace/templates';
+  import { accountAdmin, avatarInk, canEdit, coachInitial, DEFAULT_AVATAR_COLOR, directory, fetchAccount, reorderCoaches } from '$lib/workspace/profiles';
   import seancesArt from '$lib/assets/door-seances.jpg';
   import seasonArt from '$lib/assets/door-season.jpg';
   import elementsArt from '$lib/assets/door-atelier.jpg';
   import {
-    Alert, Button, ButtonGroup, Card, Datepicker, Heading, Input, Label, Modal, Select,
+    Alert, Button, Card, Datepicker, Heading, Input, Label, Modal, Select, TabItem, Tabs,
     TableBody, TableBodyCell, TableBodyRow, TableHead, TableHeadCell
   } from 'flowbite-svelte';
 
@@ -105,26 +108,65 @@
   }
   let playerPhoto = $state('');
   let portraits = $state<Record<string, string>>({});
+  let coachPhotos = $state<Record<string, string>>({});
+  let coachDrag = $state('');
+  let coachMoved = false;
+
+  async function dropCoach(targetId: string, event: DragEvent) {
+    const from = coachDrag || event.dataTransfer?.getData('text/plain') || '';
+    coachDrag = '';
+    if (!$accountAdmin || !from || from === targetId) return;
+    const list = get(directory);
+    const moved = list.find(item => item.id === from);
+    if (!moved) return;
+    const next = list.filter(item => item.id !== from);
+    const index = next.findIndex(item => item.id === targetId);
+    if (index < 0) return;
+    next.splice(index, 0, moved);
+    directory.set(next);
+    const error = await reorderCoaches(next.map(item => item.id));
+    if (error) await fetchAccount();
+  }
   let photoError = $state('');
   let photoNotice = $state(0);
   let seasonSeen = '';
-  let homeSeen = false;
   let shownPhoto = '';
   const today = todayParts();
   let calendarYear = $state(today.year);
   let calendarMonth = $state(today.month);
   const SEASON_VIEW = 'fctactics_season_view';
-  let seasonView = $state<'players' | 'sessions'>(savedSeasonView());
+  let seasonView = $state(savedSeasonView());
   const drag = new RowDrag();
+let phone = $state(browser && window.matchMedia('(max-width: 639px)').matches);
+
+function shift(ids: string[], id: string, dir: -1 | 1): string[] | null {
+  const index = ids.indexOf(id);
+  const target = index + dir;
+  if (index < 0 || target < 0 || target >= ids.length) return null;
+  const next = ids.slice();
+  const [item] = next.splice(index, 1);
+  next.splice(target, 0, item);
+  return next;
+}
+
+async function moveTheme(id: string, dir: -1 | 1) {
+  const next = shift(themeIds, id, dir);
+  if (next) drag.error = (await reorderThemes(next)) || '';
+}
+
+async function moveSession(id: string, dir: -1 | 1) {
+  if (!openedTheme) return;
+  const next = shift(sessionIds, id, dir);
+  if (next) drag.error = (await reorderThemeSessions(openedTheme.id, next)) || '';
+}
 
   function savedSeasonView(): 'players' | 'sessions' {
     try { return sessionStorage.getItem(SEASON_VIEW) === 'sessions' ? 'sessions' : 'players'; } catch { return 'players'; }
   }
 
-  function showSeasonView(next: 'players' | 'sessions') {
-    seasonView = next;
-    try { sessionStorage.setItem(SEASON_VIEW, next); } catch { /* ignore */ }
-  }
+  $effect(() => {
+    try { sessionStorage.setItem(SEASON_VIEW, seasonView); } catch { /* ignore */ }
+  });
 
   let deleteRequest = $state<DeleteRequest | null>(null);
 
@@ -263,7 +305,7 @@
     ($navArea === 'themes' && Boolean($navChild)) ||
     ($navArea === 'seasons' && Boolean($navLeaf) && !$navPlayer)
   ));
-  const visibleSeasons = $derived($seasons.filter(season => matches(query, season.name)));
+  const visibleSeasons = $derived($seasons.filter(season => phone || matches(query, season.name)));
   const currentPlayer = $derived((openedCategory?.players || []).find(player => player.id === $navPlayer) ?? null);
   const visiblePlayers = $derived(openedCategory?.players || []);
   const evaluationLive = $derived(
@@ -275,8 +317,8 @@
   const calendarDays = $derived(monthGrid(calendarYear, calendarMonth));
   const calendarTitle = $derived(monthLabel(calendarYear, calendarMonth));
   const todayIso = $derived(todayParts().iso);
-  const visibleThemes = $derived($themes.filter(theme => matches(query, theme.name)));
-  const visibleSessions = $derived(openedTheme?.sessions.filter(session => matches(query, session.name)) ?? []);
+  const visibleThemes = $derived($themes.filter(theme => phone || matches(query, theme.name)));
+  const visibleSessions = $derived(openedTheme?.sessions.filter(session => phone || matches(query, session.name)) ?? []);
   const themeIds = $derived($themes.map(theme => theme.id));
   const sessionIds = $derived(openedTheme?.sessions.map(session => session.id) ?? []);
   const editingExercise = $derived($screen === 'exercise' && Boolean($currentPage));
@@ -309,13 +351,39 @@
   });
 
   $effect(() => {
-    if ($navDoor) {
-      homeSeen = false;
-      return;
-    }
-    if (homeSeen) return;
-    homeSeen = true;
-    void refreshPortrait();
+    const coach = $navCoach;
+    if ($navDoor || !coach) return;
+    void refreshPortrait(coach);
+  });
+
+  $effect(() => {
+    if ($navCoach || $navDoor) return;
+    const ids = $directory.map(person => person.id);
+    let stop = false;
+    const owned: string[] = [];
+    void Promise.all(ids.map(async id => {
+      try {
+        const response = await fetch(`/api/workspace/portrait?profile=${encodeURIComponent(id)}`, { cache: 'no-store' });
+        if (!response.ok) return [id, ''] as const;
+        const url = URL.createObjectURL(await response.blob());
+        return [id, url] as const;
+      } catch {
+        return [id, ''] as const;
+      }
+    })).then(pairs => {
+      if (stop) {
+        for (const [, url] of pairs) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+        return;
+      }
+      const next: Record<string, string> = {};
+      for (const [id, url] of pairs) {
+        if (!url) continue;
+        next[id] = url;
+        owned.push(url);
+      }
+      coachPhotos = next;
+    });
+    return () => { stop = true; for (const url of owned) if (url.startsWith('blob:')) URL.revokeObjectURL(url); };
   });
 
   $effect(() => {
@@ -518,9 +586,14 @@
   }
 
   onMount(() => {
+    const query = window.matchMedia('(max-width: 639px)');
+    const apply = () => { phone = query.matches; };
+    apply();
+    query.addEventListener('change', apply);
     const stopSeason = registerEditorGate(seasonGate);
     const stopEvaluation = registerEditorGate(evaluationGate);
     return () => {
+      query.removeEventListener('change', apply);
       stopSeason();
       stopEvaluation();
     };
@@ -702,23 +775,28 @@
 {/snippet}
 
 {#snippet panelTitle(title: string, onadd: (() => void) | undefined = undefined, addLabel = 'Ajouter')}
-  <div class="mb-3 flex items-center gap-1">
+  <div class="mb-3 flex items-center justify-between gap-2">
     <Heading tag="h2" class="text-xl">{title}</Heading>
     {#if onadd}
-      <QuietIconButton label={addLabel} onclick={onadd}><PlusOutline size="sm" /></QuietIconButton>
+      <ActionMenu>
+        <button type="button" role="menuitem" onclick={onadd}>
+          <PlusOutline class="h-4 w-4 shrink-0" />
+          {addLabel}
+        </button>
+      </ActionMenu>
     {/if}
   </div>
 {/snippet}
 
 <div class={editingExercise || $schemaFill || $settingsPage ? 'flex h-full min-h-0 flex-col' : ''}>
-  <div class:off={$settingsPage} class={$schemaFill ? 'flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden' : ''}>
+  <div class:off={$settingsPage} class={editingExercise || $schemaFill ? 'flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden' : ''}>
   {#if $missingPage}
     {@render panelTitle('Page introuvable')}
     <Card size="xl" class="p-6">
       <p class="font-medium text-heading">{$missingPage}</p>
       <p class="mt-2 text-sm text-body">Elle a peut-être été supprimée ou déplacée. Le lien ou le favori utilisé n’est plus valable.</p>
       <div class="mt-4">
-        <Button color="brand" onclick={() => showHome()}>Aller à l’accueil</Button>
+        <Button color="brand" onclick={() => { missingPage.set(''); void showHome(); }}>Aller à l’accueil</Button>
       </div>
     </Card>
   {:else if $screen === 'exercise' && $currentPage}
@@ -729,8 +807,35 @@
     {/key}
   {:else if showingBoard}
     <SeanceBoard />
+  {:else if !$navDoor && !$navCoach}
+    {@render panelTitle('Coachs')}
+    <div class="flex flex-wrap gap-3">
+      {#each $directory as person (person.id)}
+        <button
+          type="button"
+          class="group cursor-pointer {coachDrag === person.id ? 'opacity-50' : ''}"
+          draggable={$accountAdmin ? 'true' : 'false'}
+          onclick={() => { if (coachMoved) { coachMoved = false; return; } void openCoach(person.id); }}
+          ondragstart={(event) => { coachDrag = person.id; coachMoved = true; event.dataTransfer?.setData('text/plain', person.id); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'; }}
+          ondragend={() => { coachDrag = ''; setTimeout(() => { coachMoved = false; }, 0); }}
+          ondragover={(event) => { if ($accountAdmin) event.preventDefault(); }}
+          ondrop={(event) => { event.preventDefault(); void dropCoach(person.id, event); }}
+        >
+          <span class="flex h-16 w-60 items-stretch overflow-hidden rounded-2xl border border-default-medium bg-white shadow-[0_4px_14px_rgba(15,23,42,0.14)] transition group-hover:-translate-y-0.5 group-hover:shadow-[0_8px_20px_rgba(15,23,42,0.18)] dark:bg-neutral-primary dark:shadow-[0_4px_14px_rgba(0,0,0,0.45)]">
+            <span class="flex min-w-0 flex-1 items-center justify-center px-3 text-center text-sm leading-tight font-medium"><span class="line-clamp-3 break-words">{person.name}</span></span>
+            {#if coachPhotos[person.id]}
+              <img src={coachPhotos[person.id]} alt="" draggable="false" class="h-16 w-16 shrink-0 object-cover" />
+            {:else}
+              <span class="flex h-16 w-16 shrink-0 items-center justify-center text-sm font-semibold" style:background-color={person.color || DEFAULT_AVATAR_COLOR} style:color={avatarInk(person.color || DEFAULT_AVATAR_COLOR)}>{coachInitial(person.name)}</span>
+            {/if}
+          </span>
+        </button>
+      {:else}
+        <p class="text-sm">Aucun coach</p>
+      {/each}
+    </div>
   {:else if !$navDoor}
-    <PortraitCard class="mb-6" photo={$portraitUrl} name={$trainer.name} onphoto={onCoachPhoto} onname={commitCoachName} onerror={reportPhoto} />
+    <PortraitCard class="mb-6" photo={$portraitUrl} name={$trainer.name} editable={$canEdit} onphoto={onCoachPhoto} onname={commitCoachName} onerror={reportPhoto} />
     {@render photoBanner('mb-6')}
     <div class="mb-6 grid gap-3 sm:grid-cols-2">
       {#each WORKSPACE_DOORS as item (item.id)}
@@ -752,18 +857,18 @@
       {/each}
     </div>
   {:else if $navArea === 'seasons' && !openedSeason}
-    {@render panelTitle('Séances')}
+    {@render panelTitle('Séances', $canEdit ? () => openMarkdown('Ajouter une saison', '# \n', createSeason) : undefined, 'Ajouter une saison')}
     <Card size="xl" class="p-6">
-      <SearchTable bind:query placeholder="Rechercher une saison" addLabel="Ajouter une saison" onadd={() => openMarkdown('Ajouter une saison', '# \n', createSeason)}>
+      <SearchTable bind:query placeholder="Rechercher une saison">
         <TableHead>
           <TableHeadCell>Nom</TableHeadCell>
-          <TableHeadCell class="w-px"><span class="sr-only">Actions</span></TableHeadCell>
+          {#if $canEdit}<TableHeadCell class="w-14"><span class="sr-only">Actions</span></TableHeadCell>{/if}
         </TableHead>
         <TableBody>
           {#each visibleSeasons as season (season.id)}
             <TableBodyRow class="cursor-pointer" onclick={() => openNavItem(season.id)}>
               <TableBodyCell>{season.name}</TableBodyCell>
-              <TableBodyCell class="py-0"><RowActions ondelete={() => askDeleteSeason(season)} /></TableBodyCell>
+              {#if $canEdit}<TableBodyCell class="py-0"><RowActions ondelete={() => askDeleteSeason(season)} /></TableBodyCell>{/if}
             </TableBodyRow>
           {:else}
             <TableBodyRow><TableBodyCell colspan={2}>{emptyText('Aucune saison')}</TableBodyCell></TableBodyRow>
@@ -772,12 +877,23 @@
       </SearchTable>
     </Card>
   {:else if openedSeason && !openedCategory}
-    <div class="mb-3 flex items-center gap-1">
+    <div class="mb-3 flex items-center justify-between gap-2">
       <Heading tag="h2" class="text-xl">{openedSeason.name}</Heading>
-      <QuietIconButton label="Modifier" onclick={() => openMarkdown('Modifier la saison', openedSeason?.markdown || `# ${openedSeason?.name || ''}\n`, saveSeasonMarkdownText)}><PenOutline size="sm" /></QuietIconButton>
+      {#if $canEdit}
+      <ActionMenu>
+        <button type="button" role="menuitem" onclick={() => openMarkdown('Modifier la saison', openedSeason?.markdown || `# ${openedSeason?.name || ''}\n`, saveSeasonMarkdownText)}>
+          <PenOutline class="h-4 w-4 shrink-0" />
+          Modifier
+        </button>
+        <button type="button" role="menuitem" onclick={() => openMarkdown('Ajouter une catégorie', '# \n', createSeasonCategory)}>
+          <PlusOutline class="h-4 w-4 shrink-0" />
+          Ajouter une catégorie
+        </button>
+      </ActionMenu>
+      {/if}
     </div>
     <Card size="xl" class="p-6">
-      <SearchTable bind:query placeholder="Rechercher une catégorie" addLabel="Ajouter une catégorie" onadd={() => openMarkdown('Ajouter une catégorie', '# \n', createSeasonCategory)}>
+      <SearchTable bind:query placeholder="Rechercher une catégorie">
         <TableHead>
           <TableHeadCell>Nom</TableHeadCell>
         </TableHead>
@@ -799,7 +915,7 @@
       {#snippet left()}
       <div class="eval-frame min-w-0 overflow-hidden rounded-xl border border-default-medium bg-white dark:bg-neutral-primary">
         <div class="eval-tools" class:is-editing={evaluationEditing}>
-          {#if evaluationEditing}
+          {#if evaluationEditing && $canEdit}
             <QuietIconButton label="Annuler" onclick={() => { void cancelEvaluation(); }}>
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M6 6l12 12M18 6 6 18" /></svg>
             </QuietIconButton>
@@ -807,10 +923,18 @@
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m5 13 4 4L19 7" /></svg>
             </QuietIconButton>
           {:else}
-            <QuietIconButton label="Imprimer" onclick={() => { void printEvaluation(); }}>
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 9V4h10v5M7 17H6a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-1M7 14h10v6H7v-6Z" /></svg>
-            </QuietIconButton>
-            <QuietIconButton label="Modifier" onclick={editEvaluation}><PenOutline size="sm" /></QuietIconButton>
+            <ActionMenu>
+              {#if $canEdit}
+              <button type="button" role="menuitem" onclick={editEvaluation}>
+                <PenOutline class="h-4 w-4 shrink-0" />
+                Modifier
+              </button>
+              {/if}
+              <button type="button" role="menuitem" onclick={() => { void printEvaluation(); }}>
+                <PrinterOutline class="h-4 w-4 shrink-0" />
+                Imprimer
+              </button>
+            </ActionMenu>
           {/if}
         </div>
         {#if evaluationNew || editorToken === `${currentPlayer.id}:${$navLeaf}`}
@@ -865,9 +989,9 @@
       </SplitPane>
     </div>
   {:else if openedCategory && currentPlayer}
-    <PortraitCard class="mb-6" photo={playerPhoto} name={currentPlayer.name} onphoto={onPlayerPhoto} onname={(value) => renamePlayer(currentPlayer.id, value)} onerror={reportPhoto} />
+    <PortraitCard class="mb-6" photo={playerPhoto} name={currentPlayer.name} editable={$canEdit} onphoto={onPlayerPhoto} onname={(value) => renamePlayer(currentPlayer.id, value)} onerror={reportPhoto} />
     {@render photoBanner('mb-6')}
-    {@render panelTitle('Évaluations', startEvaluation, 'Ajouter une évaluation')}
+    {@render panelTitle('Évaluations', $canEdit ? startEvaluation : undefined, 'Ajouter une évaluation')}
     <Card size="xl" class="p-6">
       <EvaluationTrend
         rows={(currentPlayer.evaluations || []).map(date => ({ date, markdown: evaluationTexts[date] || '' }))}
@@ -892,15 +1016,22 @@
       <RawMarkdown bind:value={seasonDraft} uri="file:///season/content.md" />
     </Card>
   {:else if openedCategory}
-    <div class="mb-3 flex items-center gap-1">
+    <div class="mb-3 flex items-center justify-between gap-2">
       <Heading tag="h2" class="text-xl">{openedCategory.name}</Heading>
-      <QuietIconButton label="Modifier" onclick={() => openMarkdown('Modifier la catégorie', openedCategory?.markdown || `# ${openedCategory?.name || ''}\n`, saveCategoryMarkdownText)}><PenOutline size="sm" /></QuietIconButton>
+      {#if $canEdit}
+      <ActionMenu>
+        <button type="button" role="menuitem" onclick={() => openMarkdown('Modifier la catégorie', openedCategory?.markdown || `# ${openedCategory?.name || ''}\n`, saveCategoryMarkdownText)}>
+          <PenOutline class="h-4 w-4 shrink-0" />
+          Modifier
+        </button>
+      </ActionMenu>
+      {/if}
     </div>
-    <div class="mb-3 flex items-center gap-1">
-      <ButtonGroup size="sm" aria-label="Contenu de la saison">
-        <Button size="sm" color={seasonView === 'players' ? 'brand' : 'alternative'} onclick={() => showSeasonView('players')}>Joueurs</Button>
-        <Button size="sm" color={seasonView === 'sessions' ? 'brand' : 'alternative'} onclick={() => showSeasonView('sessions')}>Calendrier</Button>
-      </ButtonGroup>
+    <div class="mb-3">
+      <Tabs tabStyle="underline" bind:selected={seasonView} classes={{ content: 'hidden' }} aria-label="Contenu de la saison">
+        <TabItem key="players" title="Joueurs" />
+        <TabItem key="sessions" title="Calendrier" />
+      </Tabs>
     </div>
     {#if seasonView === 'sessions'}
       <Card size="xl" class="p-6">
@@ -926,7 +1057,7 @@
               {@const rightIn = col < 6 && calendarDays[index + 1].inMonth}
               {@const belowIn = !lastRow && calendarDays[index + 7].inMonth}
               {#if cell.inMonth}
-                <div class="relative min-h-24 border-default-medium bg-white p-1 dark:bg-neutral-primary {col < 6 && rightIn ? 'border-r' : ''} {!lastRow && belowIn ? 'border-b' : ''} {cell.iso === todayIso ? 'z-10 ring-2 ring-inset ring-primary-700' : ''} {slot ? '' : 'cursor-pointer'}" onclick={() => { if (!slot) openDialog('slot', cell.iso); }}>
+                <div class="relative min-h-24 border-default-medium bg-white p-1 dark:bg-neutral-primary {col < 6 && rightIn ? 'border-r' : ''} {!lastRow && belowIn ? 'border-b' : ''} {cell.iso === todayIso ? 'z-10 ring-2 ring-inset ring-primary-700' : ''} {!slot && $canEdit ? 'cursor-pointer' : ''}" onclick={() => { if (!slot && $canEdit) openDialog('slot', cell.iso); }}>
                   <div class="text-sm">{cell.day}</div>
                   {#if slot}
                     <button type="button" class="mt-1 w-full cursor-pointer rounded px-1 py-0.5 text-left text-xs hover:underline" onclick={() => openSeasonDate(slot.date)}>{slot.sessionName}</button>
@@ -961,70 +1092,101 @@
       </Card>
     {/if}
   {:else if $navArea === 'themes' && !openedTheme}
-    {@render panelTitle('Phases')}
+    {@render panelTitle('Phases', $canEdit ? () => openMarkdown('Ajouter une phase', '# \n', createTheme) : undefined, 'Ajouter une phase')}
     <Card size="xl" class="p-6">
     {@render orderAlert()}
-    <SearchTable bind:query placeholder="Rechercher une phase" addLabel="Ajouter une phase" onadd={() => openMarkdown('Ajouter une phase', '# \n', createTheme)}>
+    <SearchTable bind:query placeholder="Rechercher une phase">
       <TableHead>
-        <TableHeadCell class="w-24">Ordre</TableHeadCell>
+        {#if !phone && $canEdit}<TableHeadCell class="w-24">Ordre</TableHeadCell>{/if}
         <TableHeadCell>Nom</TableHeadCell>
-        <TableHeadCell class="w-px"><span class="sr-only">Actions</span></TableHeadCell>
+        {#if $canEdit}<TableHeadCell class="w-14"><span class="sr-only">Actions</span></TableHeadCell>{/if}
       </TableHead>
       <TableBody>
         {#each visibleThemes as theme (theme.id)}
           <TableBodyRow
-            class={drag.rowClass(themeIds, theme.id)}
-            draggable="true"
-            ondragstart={(e: DragEvent) => drag.start(e, theme.id)}
-            ondragover={(e: DragEvent) => drag.over(e, theme.id)}
-            ondrop={(e: DragEvent) => drag.drop(e, themeIds, theme.id, reorderThemes)}
+            class={phone || !$canEdit ? 'cursor-pointer' : drag.rowClass(themeIds, theme.id)}
+            draggable={phone || !$canEdit ? 'false' : 'true'}
+            ondragstart={(e: DragEvent) => { if (!phone && $canEdit) drag.start(e, theme.id); }}
+            ondragover={(e: DragEvent) => { if (!phone && $canEdit) drag.over(e, theme.id); }}
+            ondrop={(e: DragEvent) => { if (!phone && $canEdit) drag.drop(e, themeIds, theme.id, reorderThemes); }}
             ondragend={drag.end}
             onclick={() => openNavItem(theme.id)}
           >
-            <TableBodyCell>
-              <span class="inline-flex cursor-grab items-center gap-2"><BarsOutline class="h-4 w-4 text-gray-400" />{themeIds.indexOf(theme.id) + 1}</span>
-            </TableBodyCell>
+            {#if !phone && $canEdit}
+              <TableBodyCell>
+                <span class="inline-flex cursor-grab items-center gap-2"><BarsOutline class="h-4 w-4 text-gray-400" />{themeIds.indexOf(theme.id) + 1}</span>
+              </TableBodyCell>
+            {/if}
             <TableBodyCell>{theme.name}</TableBodyCell>
-            <TableBodyCell class="py-0"><RowActions ondelete={() => askDeleteTheme(theme)} /></TableBodyCell>
+            {#if $canEdit}
+            <TableBodyCell class="py-0">
+              <RowActions
+                onup={phone && themeIds[0] !== theme.id ? () => { void moveTheme(theme.id, -1); } : undefined}
+                ondown={phone && themeIds.at(-1) !== theme.id ? () => { void moveTheme(theme.id, 1); } : undefined}
+                ondelete={() => askDeleteTheme(theme)}
+              />
+            </TableBodyCell>
+            {/if}
           </TableBodyRow>
         {:else}
-          <TableBodyRow><TableBodyCell colspan={3}>{emptyText('Aucune phase')}</TableBodyCell></TableBodyRow>
+          <TableBodyRow><TableBodyCell colspan={phone || !$canEdit ? 1 : 3}>{emptyText('Aucune phase')}</TableBodyCell></TableBodyRow>
         {/each}
       </TableBody>
     </SearchTable>
     </Card>
   {:else if openedTheme}
-    <div class="mb-3 flex items-center gap-1">
+    <div class="mb-3 flex items-center justify-between gap-2">
       <Heading tag="h2" class="text-xl">{openedTheme.name}</Heading>
-      <QuietIconButton label="Modifier" onclick={() => { void editPhase(); }}><PenOutline size="sm" /></QuietIconButton>
+      {#if $canEdit}
+      <ActionMenu>
+        <button type="button" role="menuitem" onclick={() => { void editPhase(); }}>
+          <PenOutline class="h-4 w-4 shrink-0" />
+          Modifier
+        </button>
+        <button type="button" role="menuitem" onclick={() => openMarkdown('Ajouter un principe', '# \n', createThemeSession)}>
+          <PlusOutline class="h-4 w-4 shrink-0" />
+          Ajouter un principe
+        </button>
+      </ActionMenu>
+      {/if}
     </div>
     <Card size="xl" class="p-6">
       {@render orderAlert()}
-      <SearchTable bind:query placeholder="Rechercher un principe" addLabel="Ajouter un principe" onadd={() => openMarkdown('Ajouter un principe', '# \n', createThemeSession)}>
+      <SearchTable bind:query placeholder="Rechercher un principe">
         <TableHead>
-          <TableHeadCell class="w-24">Ordre</TableHeadCell>
+          {#if !phone && $canEdit}<TableHeadCell class="w-24">Ordre</TableHeadCell>{/if}
           <TableHeadCell>Nom</TableHeadCell>
-          <TableHeadCell class="w-px"><span class="sr-only">Actions</span></TableHeadCell>
+          {#if $canEdit}<TableHeadCell class="w-14"><span class="sr-only">Actions</span></TableHeadCell>{/if}
         </TableHead>
         <TableBody>
           {#each visibleSessions as session (session.id)}
             <TableBodyRow
-              class={drag.rowClass(sessionIds, session.id)}
-              draggable="true"
-              ondragstart={(e: DragEvent) => drag.start(e, session.id)}
-              ondragover={(e: DragEvent) => drag.over(e, session.id)}
-              ondrop={(e: DragEvent) => drag.drop(e, sessionIds, session.id, ids => reorderThemeSessions(openedTheme.id, ids))}
+              class={phone || !$canEdit ? 'cursor-pointer' : drag.rowClass(sessionIds, session.id)}
+              draggable={phone || !$canEdit ? 'false' : 'true'}
+              ondragstart={(e: DragEvent) => { if (!phone && $canEdit) drag.start(e, session.id); }}
+              ondragover={(e: DragEvent) => { if (!phone && $canEdit) drag.over(e, session.id); }}
+              ondrop={(e: DragEvent) => { if (!phone && $canEdit) drag.drop(e, sessionIds, session.id, ids => reorderThemeSessions(openedTheme.id, ids)); }}
               ondragend={drag.end}
               onclick={() => openNavChild(session.id)}
             >
-              <TableBodyCell>
-                <span class="inline-flex cursor-grab items-center gap-2"><BarsOutline class="h-4 w-4 text-gray-400" />{sessionIds.indexOf(session.id) + 1}</span>
-              </TableBodyCell>
+              {#if !phone && $canEdit}
+                <TableBodyCell>
+                  <span class="inline-flex cursor-grab items-center gap-2"><BarsOutline class="h-4 w-4 text-gray-400" />{sessionIds.indexOf(session.id) + 1}</span>
+                </TableBodyCell>
+              {/if}
               <TableBodyCell>{session.name}</TableBodyCell>
-              <TableBodyCell class="py-0"><RowActions ondelete={() => askDeleteSession(openedTheme, session)} /></TableBodyCell>
+              {#if $canEdit}
+              <TableBodyCell class="py-0">
+                <RowActions
+                  onup={phone && sessionIds[0] !== session.id ? () => { void moveSession(session.id, -1); } : undefined}
+                  ondown={phone && sessionIds.at(-1) !== session.id ? () => { void moveSession(session.id, 1); } : undefined}
+                  ondelete={() => askDeleteSession(openedTheme, session)}
+                />
+              </TableBodyCell>
+              {/if}
             </TableBodyRow>
           {:else}
-            <TableBodyRow><TableBodyCell colspan={3}>{emptyText('Aucun principe')}</TableBodyCell></TableBodyRow>
+            <TableBodyRow><TableBodyCell colspan={phone || !$canEdit ? 1 : 3}>{emptyText('Aucun principe')}</TableBodyCell></TableBodyRow>
           {/each}
         </TableBody>
       </SearchTable>
@@ -1040,15 +1202,12 @@
       {/key}
     </div>
   {:else if $navArea === 'elements'}
-    {@render panelTitle($navItem ? ($navItem.split('/').pop() || 'Éléments') : 'Éléments')}
+    {@render panelTitle($navItem ? ($navItem.split('/').pop() || 'Éléments') : 'Éléments', $accountAdmin ? () => openDialog('library') : undefined, 'Ajouter')}
     <Card size="xl" class="p-6">
-      <div class="mb-4 flex justify-end">
-        <Button size="sm" color="brand" onclick={() => openDialog('library')}>Ajouter</Button>
-      </div>
       <ElementGallery
         items={elementRows}
         onopen={(item) => openNavItem(elementRel(item.path))}
-        ondelete={askDeleteFile}
+        ondelete={$accountAdmin ? askDeleteFile : undefined}
       />
     </Card>
   {/if}
@@ -1144,13 +1303,10 @@
     margin-top: 0.45rem;
     margin-right: 2rem;
     overflow: visible;
-    opacity: 0;
     pointer-events: none;
   }
-  .eval-frame:hover .eval-tools,
-  .eval-tools.is-editing { opacity: 1; }
-  .eval-frame:hover .eval-tools :global(button),
-  .eval-tools.is-editing :global(button) { pointer-events: auto; }
+  .eval-tools :global(button),
+  .eval-tools :global([role="menu"]) { pointer-events: auto; }
   .eval-zoom {
     position: sticky;
     top: 0.45rem;

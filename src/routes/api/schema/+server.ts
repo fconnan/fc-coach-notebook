@@ -5,15 +5,22 @@ import type { RequestHandler } from './$types';
 import { loadLibrary, svgOwnerProps } from '$lib/schema/library';
 import { elementScene, libraryFor } from '$lib/schema/scene';
 import type { LibraryEntry } from '$lib/schema/types';
+import { ACCOUNT_COOKIE } from '$lib/server/auth';
+import { contentRoot, requireAdmin, requireEdit, sharedRoot } from '$lib/server/profiles';
 import { isUuidFolder, markdownTitle } from '$lib/workspace/exerciseFile';
 import { renameToTitle } from '$lib/workspace/renameFolder';
-import { dataRoot } from '$lib/server/dataRoot';
 
-const root = dataRoot();
+function shared() {
+  return sharedRoot();
+}
 
-function inside(target: string): string | null {
-  const abs = path.resolve(root, target);
-  const rel = path.relative(root, abs);
+function home() {
+  return contentRoot();
+}
+
+function inside(base: string, target: string): string | null {
+  const abs = path.resolve(base, target);
+  const rel = path.relative(base, abs);
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
   return abs;
 }
@@ -36,7 +43,7 @@ async function findExerciseDir(id: string): Promise<string | null> {
       else if (entry.name === 'index.json') files.push(next);
     }
   }
-  await walk(root);
+  await walk(home());
   const matches: string[] = [];
   for (const file of files) {
     try {
@@ -49,13 +56,13 @@ async function findExerciseDir(id: string): Promise<string | null> {
 }
 
 async function resolveDir(at: string, id: string): Promise<string | null> {
-  const direct = inside(at);
+  const direct = inside(home(), at) || (at.startsWith('components/') ? inside(shared(), at) : null);
   if (direct && await isDir(direct)) return direct;
   return findExerciseDir(id);
 }
 
 async function readLibrary(skip = ''): Promise<LibraryEntry[]> {
-  const library = await loadLibrary(root, skip);
+  const library = await loadLibrary(shared(), skip);
   const names = libraryFor('', library);
   for (const entry of library) {
     try { entry.doc.preview = elementScene(entry.doc, names); }
@@ -67,7 +74,7 @@ async function readLibrary(skip = ''): Promise<LibraryEntry[]> {
 export const GET: RequestHandler = async ({ url }) => {
   const part = url.searchParams.get('part') || 'all';
   if (part === 'library') return json({ library: await readLibrary() });
-  if (part === 'svg-meta') return json(await svgOwnerProps(root, url.searchParams.get('file') || ''));
+  if (part === 'svg-meta') return json(await svgOwnerProps(shared(), url.searchParams.get('file') || ''));
   const at = url.searchParams.get('at') || '';
   const dir = await resolveDir(at, url.searchParams.get('id') || '');
   if (!dir) return json({ error: 'Chemin invalide.' }, { status: 400 });
@@ -80,13 +87,32 @@ export const GET: RequestHandler = async ({ url }) => {
   return json({ source, markdown, library: await readLibrary(schemaPath) });
 };
 
-export const PUT: RequestHandler = async ({ request }) => {
+export const PUT: RequestHandler = async ({ request, cookies }) => {
   const body = await request.json() as { at?: string; id?: string; source?: string; markdown?: string };
-  const dir = await resolveDir(String(body.at || ''), String(body.id || ''));
+  const at = String(body.at || '');
+  const sharedComponent = at.startsWith('components/') || at.startsWith('elements/');
+  try {
+    if (sharedComponent) await requireAdmin(cookies.get(ACCOUNT_COOKIE));
+    else await requireEdit(cookies.get(ACCOUNT_COOKIE));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : (sharedComponent ? 'Réservé à l’administrateur' : 'Lecture seule');
+    return json({ error: message }, { status: 403 });
+  }
+  const dir = await resolveDir(at, String(body.id || ''));
   if (!dir) return json({ error: 'Chemin invalide.' }, { status: 400 });
+  const underShared = path.resolve(dir).startsWith(path.resolve(shared()) + path.sep)
+    && !path.resolve(dir).startsWith(path.resolve(home()) + path.sep);
+  if (underShared) {
+    try { await requireAdmin(cookies.get(ACCOUNT_COOKIE)); }
+    catch (error) {
+      const message = error instanceof Error ? error.message : 'Réservé à l’administrateur';
+      return json({ error: message }, { status: 403 });
+    }
+  }
   let current = dir;
   if (typeof body.markdown === 'string') await writeFile(path.join(current, 'content.md'), body.markdown, 'utf8');
   if (typeof body.source === 'string') await writeFile(path.join(current, 'schema.yaml'), body.source, 'utf8');
   if (typeof body.markdown === 'string') current = await renameToTitle(current, markdownTitle(body.markdown));
-  return json({ ok: true, path: path.relative(root, current).replaceAll('\\', '/') });
+  const base = current.startsWith(shared()) && !current.startsWith(home()) ? shared() : home();
+  return json({ ok: true, path: path.relative(base, current).replaceAll('\\', '/') });
 };

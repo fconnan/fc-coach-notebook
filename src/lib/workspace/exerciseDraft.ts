@@ -1,3 +1,10 @@
+export const EXERCISE_PART_KEY = 'fctactics_exercise_part';
+
+/** La prochaine fiche ouverte démarre sur l’onglet Schéma. */
+export function preferExerciseSchema() {
+  try { sessionStorage.setItem(EXERCISE_PART_KEY, 'schema'); } catch { /* quota */ }
+}
+
 type Saver = () => Promise<boolean | void>;
 
 let saver: Saver | null = null;

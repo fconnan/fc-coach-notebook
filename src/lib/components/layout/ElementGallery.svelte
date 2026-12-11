@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { DrawSquareOutline, FolderOutline, TrashBinOutline } from 'flowbite-svelte-icons';
-  import type { LibraryItem } from '$lib/workspace/catalog';
-  import ElementThumb from './ElementThumb.svelte';
+import { DrawSquareOutline, FolderOutline, TrashBinOutline } from 'flowbite-svelte-icons';
+import type { LibraryItem } from '$lib/workspace/catalog';
+import ActionMenu from './ActionMenu.svelte';
+import ElementThumb from './ElementThumb.svelte';
 
   let { items, onopen, ondelete }: {
     items: LibraryItem[];
     onopen: (item: LibraryItem) => void;
-    ondelete: (item: LibraryItem) => void;
+    ondelete?: (item: LibraryItem) => void;
   } = $props();
 
   let menu = $state<{ x: number; y: number; item: LibraryItem } | null>(null);
@@ -29,7 +30,7 @@
   function remove() {
     const item = menu?.item;
     menu = null;
-    if (item) ondelete(item);
+    if (item) ondelete?.(item);
   }
 
   function labelOf(name: string): string {
@@ -54,11 +55,12 @@
 {#if items.length}
   <div class="thumbs">
     {#each items as item (item.path)}
+      <div class="thumb-wrap">
       <button
         type="button"
         class="thumb"
         onclick={() => onopen(item)}
-        oncontextmenu={(event) => openMenu(event, item)}
+        oncontextmenu={(event) => { if (ondelete) openMenu(event, item); }}
       >
         <span class="frame">
           {#if item.kind === 'folder'}
@@ -74,6 +76,17 @@
         </span>
         <span class="name">{labelOf(item.name)}</span>
       </button>
+      {#if ondelete}
+      <div class="thumb-menu">
+        <ActionMenu>
+          <button type="button" role="menuitem" data-danger onclick={() => ondelete?.(item)}>
+            <TrashBinOutline class="h-4 w-4 shrink-0" />
+            Supprimer
+          </button>
+        </ActionMenu>
+      </div>
+      {/if}
+      </div>
     {/each}
   </div>
 {:else}
@@ -94,6 +107,8 @@
     grid-template-columns: repeat(auto-fill, minmax(9.75rem, 1fr));
     gap: 0.9rem;
   }
+  .thumb-wrap { position: relative; min-width: 0; }
+  .thumb-menu { position: absolute; top: 0.35rem; right: 0.35rem; z-index: 2; }
   .thumb {
     display: flex;
     min-width: 0;
@@ -119,7 +134,7 @@
   .mark {
     position: absolute;
     top: 0.4rem;
-    right: 0.4rem;
+    left: 0.4rem;
     display: flex;
     width: 1.7rem;
     height: 1.7rem;

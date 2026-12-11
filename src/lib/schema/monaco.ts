@@ -89,6 +89,7 @@ export function mountMarkdown(host: HTMLElement, value: string, onChange: (text:
   const modelUri = monaco.Uri.parse(uri);
   monaco.editor.getModel(modelUri)?.dispose();
   const model = monaco.editor.createModel(value, 'markdown', modelUri);
+  const narrow = window.matchMedia('(max-width: 639px)').matches;
   const editor = monaco.editor.create(host, {
     model,
     automaticLayout: true,
@@ -96,7 +97,8 @@ export function mountMarkdown(host: HTMLElement, value: string, onChange: (text:
     overviewRulerLanes: 0,
     overviewRulerBorder: false,
     scrollbar: { useShadows: false },
-    fontSize: 14,
+    fontSize: narrow ? 16 : 14,
+    lineNumbers: 'off',
     wordWrap: 'on',
     scrollBeyondLastLine: false
   });

@@ -13,7 +13,7 @@
   }
 </script>
 
-<Modal bind:open title="Modifications non enregistrées" size="sm" dismissable={false} outsideclose={false} oncancel={dismiss}>
+<Modal class="compact" bind:open title="Modifications non enregistrées" size="sm" dismissable={false} outsideclose={false} oncancel={dismiss}>
   <p class="text-sm text-body">Enregistrer avant de quitter ?</p>
   {#snippet footer()}
     <Button color="brand" disabled={$unsavedSaving} onclick={() => chooseUnsaved('save')}>Sauver</Button>

@@ -6,6 +6,7 @@
   import { refreshLibrary } from '$lib/schema/preview';
   import type { LibraryEntry } from '$lib/schema/types';
   import { libraryDraft, openNavItem, rememberLibraryFile } from '$lib/workspace/state';
+  import { accountAdmin } from '$lib/workspace/profiles';
   import { elementRel } from '$lib/workspace/catalog';
   import { dottedId } from '$lib/schema/scene';
   import SchemaEditor from './SchemaEditor.svelte';
@@ -88,6 +89,10 @@
   async function write(): Promise<boolean> {
     const token = epoch;
     if (!loaded || token !== epoch || canon(yaml) === canon(yamlDisk)) return true;
+    if (!$accountAdmin) {
+      status = 'Réservé à l’administrateur';
+      return false;
+    }
     const snapshot = yaml;
     const next = snapshot.replace(/\r\n/g, '\n').replace(/\n+$/, '') + '\n';
     saving = true;
@@ -151,6 +156,7 @@
       unsaved={dirty}
       status={status !== 'Enregistré' ? status : ''}
       {saving}
+      canSave={dirty && $accountAdmin}
       onsave={() => { void save(); }}
       onclose={close}
       onchange={onYaml}

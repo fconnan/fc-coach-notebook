@@ -99,14 +99,13 @@
     onopen(date);
   }
 
-  function showOnly(event: MouseEvent, id: string) {
-    event.stopPropagation();
-    solo = id;
+  function showOnly(id: string) {
+    solo = solo === id ? null : id;
   }
 
   function showAll(event: MouseEvent) {
     const target = event.target;
-    if (target instanceof Element && target.closest('a.column, button')) return;
+    if (target instanceof Element && target.closest('a.column')) return;
     solo = null;
   }
 </script>
@@ -146,7 +145,7 @@
       </a>
     {/each}
   </svg>
-  <ul class="legend mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm" onclick={showAll}>
+  <ul class="legend mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm">
     {#each series as domain, index (domain.id)}
       <li>
         <button
@@ -154,7 +153,7 @@
           class="legend-item"
           class:is-off={shown !== null && shown !== domain.id}
           aria-pressed={shown === domain.id}
-          onclick={(event) => showOnly(event, domain.id)}
+          onclick={() => showOnly(domain.id)}
         >
           <span class="inline-block h-2.5 w-2.5 rounded-full" style="background: {colors[index % colors.length]}"></span>
           {domain.name}

@@ -23,12 +23,23 @@
   let host = $state<HTMLDivElement | null>(null);
   let error = $state('');
   let saving = $state(false);
+  let preview = $state(false);
+  let phone = $state(browser && window.matchMedia('(max-width: 639px)').matches);
 
   $effect(() => {
     if (!open) return;
     draft = value;
     baseline = value;
     error = '';
+    preview = false;
+  });
+
+  onMount(() => {
+    const media = window.matchMedia('(max-width: 639px)');
+    const sync = () => { phone = media.matches; };
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
   });
 
   $effect(() => {
@@ -79,14 +90,25 @@
 <Modal {title} bind:open size="xl">
   {#if open}
     <div class="md-split">
-      <SplitPane view="markdown-dialog">
-        {#snippet left()}
-          <div class="md-pane"><div class="md-monaco" bind:this={host}></div></div>
-        {/snippet}
-        {#snippet right()}
+      {#if phone}
+        <div class="md-phone-bar">
+          <Button size="sm" color="alternative" onclick={() => { preview = !preview; }}>{preview ? 'Éditer' : 'Aperçu'}</Button>
+        </div>
+        {#if preview}
           <div class="md-pane md-preview">{@html renderMarkdown(draft)}</div>
-        {/snippet}
-      </SplitPane>
+        {:else}
+          <div class="md-pane"><div class="md-monaco" bind:this={host}></div></div>
+        {/if}
+      {:else}
+        <SplitPane view="markdown-dialog">
+          {#snippet left()}
+            <div class="md-pane"><div class="md-monaco" bind:this={host}></div></div>
+          {/snippet}
+          {#snippet right()}
+            <div class="md-pane md-preview">{@html renderMarkdown(draft)}</div>
+          {/snippet}
+        </SplitPane>
+      {/if}
     </div>
     {#if error}<Alert color="red" class="mt-3">{error}</Alert>{/if}
   {/if}
@@ -97,7 +119,18 @@
 </Modal>
 
 <style>
-  .md-split { height: min(70vh, 40rem); min-height: 22rem; }
+  .md-split { height: min(70vh, 40rem); min-height: 22rem; display: flex; flex-direction: column; }
+  .md-phone-bar { flex: 0 0 auto; margin-bottom: 0.5rem; }
+  @media (max-width: 639px) {
+    :global(dialog:has(.md-split) [data-part="body"]) {
+      display: flex;
+      flex-direction: column;
+    }
+    .md-split { height: auto; min-height: 0; flex: 1 1 auto; }
+    .md-pane { flex: 1 1 auto; height: auto; min-height: 0; display: flex; flex-direction: column; }
+    .md-monaco { flex: 1 1 auto; height: auto; min-height: 0; }
+    .md-preview { flex: 1 1 auto; min-height: 0; }
+  }
   .md-pane { height: 100%; min-height: 0; overflow: auto; }
   .md-monaco { height: 100%; min-height: 20rem; }
   .md-preview { padding: 0.75rem 1rem; font-size: 0.975rem; line-height: 1.5; }

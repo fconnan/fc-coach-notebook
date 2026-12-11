@@ -21,6 +21,7 @@
     saving = false,
     filled = false,
     onfill,
+    bar = true,
     split,
     class: className = '',
     palette,
@@ -45,6 +46,8 @@
     saving?: boolean;
     filled?: boolean;
     onfill?: () => void;
+    /** Faux : pas de barre de titre, les actions sont ailleurs. */
+    bar?: boolean;
     /** Clé de position du partage YAML / volet droit. */
     split: string;
     class?: string;
@@ -113,6 +116,7 @@
 </script>
 
 <div class="frame {className}" bind:this={frameEl}>
+  {#if bar}
   <div class="toolbar">
     <button
       type="button"
@@ -177,6 +181,7 @@
       {/if}
     </div>
   </div>
+  {/if}
   <SplitPane view={split} {left} {right} {portion} {share} solo={yaml && schema ? null : yaml ? 'left' : 'right'} class="grow" />
 </div>
 
@@ -200,11 +205,11 @@
     display: flex;
     flex-shrink: 0;
     align-items: center;
-    gap: 0.15rem;
+    gap: 0.5rem;
     min-height: 2.25rem;
     border-bottom: 1px solid var(--color-default-medium);
     background: var(--color-neutral-primary);
-    padding: 0.2rem 0.45rem;
+    padding: 0.35rem 0.5rem;
   }
   .caption {
     flex: 1 1 auto;
@@ -230,38 +235,38 @@
     display: flex;
     flex-shrink: 0;
     align-items: center;
-    gap: 0.15rem;
+    gap: 0.5rem;
     margin-left: auto;
   }
   .pane {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.85rem;
-    height: 1.85rem;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
+    box-sizing: border-box;
+    width: 2.25rem;
+    height: 2.25rem;
+    border: 1px solid var(--color-default-medium);
+    border-radius: 9999px;
+    background: var(--color-neutral-primary);
     padding: 0;
     color: var(--color-heading);
     cursor: pointer;
   }
   .pane:disabled {
-    opacity: 0.35;
+    opacity: 0.4;
     cursor: default;
   }
-  .pane.save:not(:disabled) {
+  .pane.save:not(:disabled),
+  .pane[aria-pressed="true"] {
+    border-color: var(--color-brand);
     background: var(--color-brand);
     color: white;
   }
-  .pane.save:not(:disabled):hover {
+  .pane.save:not(:disabled):hover,
+  .pane[aria-pressed="true"]:hover {
     background: var(--color-brand-strong);
   }
-  .pane[aria-pressed="true"] {
-    background: transparent;
-    box-shadow: inset 0 0 0 1.5px var(--color-brand);
-  }
-  .pane svg { width: 18px; height: 18px; flex: 0 0 auto; }
+  .pane svg { width: 1rem; height: 1rem; flex: 0 0 auto; }
   .sep {
     width: 1px;
     height: 1.1rem;

@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { Alert, Button, Card, Input, Label, Modal } from 'flowbite-svelte';
-  import { PenOutline } from 'flowbite-svelte-icons';
-  import QuietIconButton from './QuietIconButton.svelte';
+import { Alert, Button, Card, Input, Label, Modal } from 'flowbite-svelte';
+import { PenOutline } from 'flowbite-svelte-icons';
+import ActionMenu from './ActionMenu.svelte';
 
   let {
     photo = '',
     name = '',
+    editable = true,
     onphoto,
     onname,
     onerror,
@@ -13,6 +14,7 @@
   } = $props<{
     photo?: string;
     name?: string;
+    editable?: boolean;
     onphoto?: (file: File) => void | Promise<void>;
     onname?: (name: string) => void | Promise<string | null | void>;
     onerror?: (message: string) => void;
@@ -23,9 +25,9 @@
   let nameDraft = $state('');
   let nameError = $state('');
   let savingName = $state(false);
-  let fileInput = $state<HTMLInputElement | null>(null);
+let fileInput = $state<HTMLInputElement | null>(null);
 
-  function editName() {
+  function openEdit() {
     nameDraft = name;
     nameError = '';
     nameOpen = true;
@@ -70,32 +72,56 @@
 
   const CLIPBOARD_BLOCKED = 'Le navigateur refuse la lecture du presse-papiers : fais Ctrl+V sur la page.';
 
+  function clipboardFile(data: DataTransfer | null): File | null {
+    if (!data) return null;
+    for (const entry of data.items) {
+      if (entry.kind !== 'file') continue;
+      const file = entry.getAsFile();
+      if (file && (file.type.startsWith('image/') || entry.type.startsWith('image/'))) return file;
+    }
+    for (const file of data.files) {
+      if (file.type.startsWith('image/')) return file;
+    }
+    return null;
+  }
+
   function pastedImage(event: ClipboardEvent) {
     if (!onphoto) return;
+    const file = clipboardFile(event.clipboardData);
+    if (!file) return;
     const target = event.target;
-    if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return;
-    const item = [...(event.clipboardData?.items || [])].find(entry => entry.kind === 'file' && entry.type.startsWith('image/'));
-    const blob = item?.getAsFile();
-    if (!blob) return;
+    const inField = target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest('input, textarea, select')));
+    if (inField && !nameOpen) return;
     event.preventDefault();
-    void onphoto(new File([blob], 'photo', { type: blob.type }));
+    void onphoto(new File([file], 'photo', { type: file.type || 'image/png' }));
+  }
+
+  async function clipboardImage(): Promise<File | null> {
+    if (!navigator.clipboard?.read) return null;
+    window.focus();
+    if (!document.hasFocus()) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      window.focus();
+    }
+    if (!document.hasFocus()) return null;
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const type = item.types.find(entry => entry.startsWith('image/'));
+      if (!type) continue;
+      const blob = await item.getType(type);
+      return new File([blob], 'photo', { type: blob.type || type });
+    }
+    return null;
   }
 
   async function pastePhoto() {
-    if (!navigator.clipboard?.read) {
-      onerror?.(CLIPBOARD_BLOCKED);
-      return;
-    }
     try {
-      const items = await navigator.clipboard.read();
-      for (const item of items) {
-        const type = item.types.find(entry => entry.startsWith('image/'));
-        if (!type) continue;
-        const blob = await item.getType(type);
-        await onphoto?.(new File([blob], 'photo', { type }));
+      const file = await clipboardImage();
+      if (file) {
+        await onphoto?.(file);
         return;
       }
-      onerror?.('Aucune image à coller.');
+      onerror?.(document.hasFocus() ? 'Aucune image à coller.' : CLIPBOARD_BLOCKED);
     } catch {
       onerror?.(CLIPBOARD_BLOCKED);
     }
@@ -114,33 +140,45 @@
 <svelte:window onpaste={pastedImage} />
 
 <Card size="xl" class="overflow-hidden p-0 {className}">
-  <div class="panel flex items-stretch">
-    <div class="flex min-w-0 flex-1 items-center gap-2 px-6">
-      <p class="truncate text-2xl font-semibold text-heading">{name}</p>
-      <span class="name-edit">
-        <QuietIconButton label="Modifier le nom" onclick={editName}><PenOutline size="sm" /></QuietIconButton>
-      </span>
+  <div class="panel relative flex flex-col sm:flex-row sm:items-stretch">
+    {#if editable}
+    <div class="absolute end-3 top-3 z-10">
+      <ActionMenu>
+        <button type="button" role="menuitem" onclick={openEdit}>
+          <PenOutline class="h-4 w-4 shrink-0" />
+          Modifier
+        </button>
+      </ActionMenu>
     </div>
-    <div class="shot relative h-44 w-44 shrink-0">
+    {/if}
+    <div class="flex min-w-0 flex-1 items-center gap-2 px-4 py-4 pe-16 sm:px-6">
+      <p class="min-w-0 text-2xl font-semibold break-words text-heading">{name}</p>
+    </div>
+    <div class="shot relative aspect-square w-full shrink-0 sm:aspect-auto sm:h-44 sm:w-44">
       {#if photo}
-        <img src={photo} alt="" class="h-44 w-44 object-cover" />
+        <img src={photo} alt="" class="absolute inset-0 h-full w-full object-cover" />
       {:else}
-        <span class="flex h-44 w-44 items-center justify-center bg-gray-100 text-sm dark:bg-gray-700">Photo</span>
+        <span class="absolute inset-0 flex items-center justify-center bg-gray-100 text-sm dark:bg-gray-700">Photo</span>
       {/if}
-      <div class="shot-actions">
-        <button type="button" class="shot-btn" onclick={pickPhoto}>Importer</button>
-        <button type="button" class="shot-btn" onclick={() => { void pastePhoto(); }}>Coller</button>
-      </div>
-      <input bind:this={fileInput} class="hidden" type="file" accept="image/*" onchange={choose} />
     </div>
   </div>
 </Card>
+<input bind:this={fileInput} class="hidden" type="file" accept="image/*" onchange={choose} />
 
-<Modal title="Modifier le nom" bind:open={nameOpen} size="md">
+<Modal title="Modifier" bind:open={nameOpen} size="md">
   <form id="portrait-name" onsubmit={(event) => { event.preventDefault(); void saveName(); }}>
     <Label>Nom
       <Input class="mt-1" bind:value={nameDraft} />
     </Label>
+    <div class="mt-4 flex items-center gap-3">
+      {#if photo}
+        <img src={photo} alt="" class="h-16 w-16 shrink-0 rounded object-cover" />
+      {/if}
+      <div class="flex flex-wrap gap-2">
+        <Button color="alternative" type="button" onclick={pickPhoto}>Importer</Button>
+        <Button color="alternative" type="button" onpointerdown={() => window.focus()} onclick={() => { void pastePhoto(); }}>Coller</Button>
+      </div>
+    </div>
     {#if nameError}<Alert color="red" class="mt-3">{nameError}</Alert>{/if}
   </form>
   {#snippet footer()}
@@ -149,50 +187,3 @@
   {/snippet}
 </Modal>
 
-<style>
-  .name-edit {
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .panel:hover .name-edit,
-  .panel:focus-within .name-edit {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .shot-actions {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-    gap: 0.5rem;
-    padding-bottom: 0.5rem;
-    background: linear-gradient(to top, rgb(0 0 0 / 0.5), transparent 40%);
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .shot:hover .shot-actions,
-  .shot:focus-within .shot-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .shot-btn {
-    border: 0;
-    border-radius: 0.375rem;
-    background: white;
-    color: #111827;
-    font: inherit;
-    font-size: 0.875rem;
-    line-height: 1.25rem;
-    padding: 0.25rem 0.75rem;
-    cursor: pointer;
-  }
-
-  .shot-btn:hover {
-    background: #f3f4f6;
-  }
-</style>

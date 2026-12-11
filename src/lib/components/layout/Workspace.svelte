@@ -51,6 +51,9 @@
       return;
     }
     if (isInput) return;
+    const schemaEdit = target.closest('[data-schema-edit]')
+      || (document.activeElement instanceof Element ? document.activeElement.closest('[data-schema-edit]') : null);
+    if (schemaEdit) return;
 
     if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
     if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }

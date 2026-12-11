@@ -63,6 +63,7 @@
     onforget = undefined as ((ref: string | string[]) => void) | undefined,
     onclone = undefined as ((ref: string) => void) | undefined,
     onclones = undefined as ((refs: string[]) => string[]) | undefined,
+    onstamp = undefined as ((refs: string[], at: { x: number; y: number }) => string[]) | undefined,
     ongroup = undefined as ((refs: string[]) => void) | undefined,
     onungroup = undefined as ((ref: string, frame: { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } }) => void) | undefined,
     onparam = undefined as ((ref: string, key: string, value: string) => void) | undefined,
@@ -119,6 +120,8 @@
     onclone?: (ref: string) => void;
     /** Copie chaque item. Renvoie les références des copies, dans l’ordre reçu. */
     onclones?: (refs: string[]) => string[];
+    /** Tampon : clone la sélection à la position cliquée. */
+    onstamp?: (refs: string[], at: { x: number; y: number }) => string[];
     ongroup?: (refs: string[]) => void;
     onungroup?: (ref: string, frame: { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } }) => void;
     /** Écrit ou retire un paramètre de l’item. Une valeur vide retire l’argument. */
@@ -1049,6 +1052,14 @@
     itemMenu = null;
     pinned = '';
     focusBoard();
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && marks.length) {
+      const world = worldAt(event);
+      if (world) {
+        event.preventDefault();
+        onstamp?.([...marks], world);
+        return;
+      }
+    }
     const target = event.target instanceof Element ? event.target : null;
     const grip = target?.closest('[data-box-handle]');
     if (grip instanceof SVGElement && marks.length === 1) {
@@ -1490,11 +1501,13 @@
       .filter((node): node is SVGGraphicsElement => node instanceof SVGGraphicsElement);
     const drawn = nodes.find(node => node.getAttribute('data-kind') === 'svg' || node.getAttribute('data-kind') === 'arrow' || node.getAttribute('data-kind') === 'mark' || node.tagName === 'g');
     if (drawn) return drawn;
-    const ball = root.querySelector('[data-ball]');
     const ring = nodes.find(node => node.tagName === 'circle');
-    if (ball instanceof SVGGraphicsElement && ring) {
-      const near = Math.hypot(Number(ball.getAttribute('data-x')) - Number(ring.getAttribute('cx')), Number(ball.getAttribute('data-y')) - Number(ring.getAttribute('cy')));
-      if (near < 0.2) return ball;
+    if (ring) {
+      for (const ball of root.querySelectorAll('[data-ball="1"]')) {
+        if (!(ball instanceof SVGGraphicsElement) || ball.getAttribute('data-kind') === 'player') continue;
+        const near = Math.hypot(Number(ball.getAttribute('data-x')) - Number(ring.getAttribute('cx')), Number(ball.getAttribute('data-y')) - Number(ring.getAttribute('cy')));
+        if (near < 0.2) return ball;
+      }
     }
     return nodes[0] ?? null;
   }
@@ -2031,7 +2044,7 @@
       ? { minX: local.x, minY: local.y, maxX: local.x + local.width, maxY: local.y + local.height }
       : worldBoxOf(graphic);
     if (!box) return;
-    const kind = graphic.hasAttribute('data-ball') ? 'ball' : kindAttr === 'svg' ? 'shape' : kindAttr === 'player' ? 'player' : kindAttr === 'zone' ? 'zone' : 'mark';
+    const kind = graphic.getAttribute('data-ball') === '1' && kindAttr !== 'player' ? 'ball' : kindAttr === 'svg' ? 'shape' : kindAttr === 'player' ? 'player' : kindAttr === 'zone' ? 'zone' : 'mark';
     const read = kind === 'shape' && source ? readShape(source, ref) : null;
     const attrs = read?.attrs ?? {};
     let ux = 1;
@@ -2082,11 +2095,12 @@
     return value === 'free' || value === 'ratio' ? value : 'none';
   }
 
-  /** Joueur, repère ou tracé : la poignée tourne l’objet. Pas un cercle, pas un ballon, pas une flèche. */
+  /** Joueur, repère ou tracé : la poignée tourne l’objet. Pas un cercle dessiné, pas le ballon, pas une flèche. */
   function canSpin(node: SVGGraphicsElement): boolean {
-    if (node.hasAttribute('data-ball') || node.getAttribute('data-kind') === 'arrow') return false;
-    if (node.getAttribute('data-kind') === 'svg' && (node.tagName.toLowerCase() === 'circle' || node.tagName.toLowerCase() === 'path')) return false;
     const kind = node.getAttribute('data-kind');
+    if (kind === 'arrow') return false;
+    if (node.getAttribute('data-ball') === '1' && kind !== 'player') return false;
+    if (kind === 'svg' && (node.tagName.toLowerCase() === 'circle' || node.tagName.toLowerCase() === 'path')) return false;
     return kind === 'player' || kind === 'mark' || kind === 'svg';
   }
 
@@ -2985,6 +2999,7 @@
       return;
     }
     if (!editable || typing(event)) return;
+    const mod = event.ctrlKey || event.metaKey;
     if (event.key === 'Delete') {
       if (!marks.length) return;
       event.preventDefault();
@@ -2997,7 +3012,7 @@
       return;
     }
     if (event.key !== 'c' && event.key !== 'C') return;
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || !marks.length) return;
+    if (event.repeat || mod || event.altKey || !marks.length) return;
     event.preventDefault();
     const created = onclones?.([...marks]) || [];
     if (!created.length) return;

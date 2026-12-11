@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
-import { clearArg, cloneItem, movePoint, recenter, relocate, setArg, writeSetting } from './edit';
+import { appendBody, clearArg, cloneItem, itemAnchor, itemBody, movePoint, raiseFront, recenter, relocate, setArg, shiftItem, writeSetting } from './edit';
 
 const source = `version: fccn-schema:1
 items:
@@ -72,6 +72,20 @@ const copiedPath = cloneItem(board, 'items/1/path');
 assert.ok(copiedPath);
 assert.equal(copiedPath.ref, 'items/2/path');
 assert.match(copiedPath.source, /M 2 2 L 6 2/);
+
+const stamped = cloneItem(board, 'items/0/ball', { atEnd: true, to: { x: 9, y: 8 } });
+assert.ok(stamped);
+assert.equal(stamped.ref, 'items/2/ball');
+assert.deepEqual(itemAnchor(stamped.source, stamped.ref), { x: 9, y: 8 });
+assert.equal(itemAnchor(stamped.source, 'items/0/ball')?.x, 1);
+const body = itemBody(board, 'items/0/ball');
+assert.ok(body);
+const pasted = appendBody(board, body);
+assert.ok(pasted);
+assert.equal(pasted.ref, 'items/2/ball');
+const raised = raiseFront(pasted.source, pasted.ref, [{ id: 'ball', doc: { 'z-index': 6 } }]);
+assert.match(raised, /z-index: 7/);
+assert.deepEqual(itemAnchor(shiftItem(board, 'items/0/ball', 3, 4), 'items/0/ball'), { x: 4, y: 6 });
 
 const field = `version: fccn-schema:1
 items:

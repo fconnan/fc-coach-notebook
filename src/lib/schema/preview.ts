@@ -4,6 +4,7 @@ import type { ParamSession } from './parameters';
 import { readSchema } from './layout';
 import { buildScene, elementKind, elementPicture, elementScene, libraryFor, renderSvg, type PaintMode } from './scene';
 import type { PlacedTitle } from './title';
+import { readPracticeSchema } from '$lib/workspace/templates';
 import type { LibraryEntry, Scene, SchemaDoc, TrajectorySpec } from './types';
 
 export interface TrajectoryOverlay {
@@ -20,8 +21,6 @@ function withOverlay(doc: SchemaDoc, overlay?: TrajectoryOverlay): SchemaDoc {
     params: { ...doc.params, ...overlay.params }
   };
 }
-
-const DEFAULT_SOURCE = 'version: fccn-schema:1\nname: exercise\nitems:\n  - pitch.half-attack\n';
 
 let libraryTask: Promise<LibraryEntry[]> | null = null;
 
@@ -89,7 +88,7 @@ export async function liveElementPreview(source: string, elementId = '', mode: P
 
 export async function liveExercisePreview(source: string, at = '', id = ''): Promise<ExercisePreview> {
   const library = await loadLibrary();
-  const doc = readSchema(source || DEFAULT_SOURCE);
+  const doc = readSchema(source || await readPracticeSchema());
   if (!doc || typeof doc !== 'object') throw new Error('YAML illisible');
   const names = libraryFor(at || id, library, at ? `${at}/schema.yaml` : '');
   const scene = buildScene(doc, names, 0, 0);
@@ -112,7 +111,7 @@ export async function loadExercisePreview(at: string, id = ''): Promise<Exercise
   ]);
   const body = await response.json() as { source?: string; error?: string };
   if (!response.ok) throw new Error(body.error || 'Schéma illisible');
-  const doc = readSchema(body.source || DEFAULT_SOURCE);
+  const doc = readSchema(body.source || await readPracticeSchema());
   const names = libraryFor(at || id, library, at ? `${at}/schema.yaml` : '');
   const scene = buildScene(doc, names, 0, 0);
   return {

@@ -7,6 +7,10 @@ export interface AddressTarget {
   child: string;
   exercise: string;
   player?: string;
+  /** Page Réglages. `/` reste la liste des coachs. */
+  settings?: boolean;
+  /** Coach ouvert : `/home/<id>` est son ancienne page d’accueil. */
+  coach?: string;
 }
 
 const doors = new Set<string>(WORKSPACE_DOORS.map(door => door.id));
@@ -16,7 +20,19 @@ export function parseAddress(pathname: string): AddressTarget | null {
   const parts = pathname.split('/').filter(Boolean);
   const empty = { door: '', area: '', item: '', child: '', exercise: '' } as AddressTarget;
   if (!parts.length) return empty;
-  if (parts[0] === 'settings') return empty;
+  if (parts[0] === 'home') {
+    const coach = parts[1] || '';
+    if (!coach) return empty;
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(coach)) return null;
+    if (parts.length === 2) return { ...empty, coach };
+    const inner = parseAddress(`/${parts.slice(2).join('/')}`);
+    if (!inner || inner.settings) return null;
+    return { ...inner, coach };
+  }
+  if (parts[0] === 'settings' && parts.length === 1) return { ...empty, settings: true };
+  if (parts[0] === 'settings' && parts[1] === 'components') {
+    return { door: 'elements', area: 'elements', item: parts.slice(2).join('/'), child: '', exercise: '' };
+  }
   if (parts[0] === 'library' || parts[0] === 'repertoire') {
     let rest = parts.slice(1);
     if (rest[0] === 'themes') rest = rest.slice(1);
@@ -46,6 +62,14 @@ export function parseAddress(pathname: string): AddressTarget | null {
 }
 
 export function addressPath(target: AddressTarget): string {
+  if (target.settings) return '/settings';
+  const body = doorPath(target);
+  if (!target.coach || target.door === 'elements') return body;
+  if (body === '/') return `/home/${target.coach}`;
+  return `/home/${target.coach}${body}`;
+}
+
+function doorPath(target: AddressTarget): string {
   if (!target.door) return '/';
   if (target.door === 'repertoire') {
     const parts = ['library', target.item, target.child, target.exercise].filter(Boolean);

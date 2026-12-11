@@ -2,6 +2,7 @@
   import { Button, Modal } from 'flowbite-svelte';
   import { readSchema } from '$lib/schema/layout';
   import type { LibraryEntry } from '$lib/schema/types';
+  import { accountAdmin } from '$lib/workspace/profiles';
   import LoadingIcon from './LoadingIcon.svelte';
   import SchemaEditor from './SchemaEditor.svelte';
 
@@ -153,8 +154,10 @@
       <Button color="brand" disabled={blocked || !variantName.trim()} onclick={() => void confirmVariant()}>Créer</Button>
     {:else}
       <Button color="alternative" onclick={() => open = false}>Annuler</Button>
-      <Button color="brand" disabled={blocked} onclick={() => void original()}>Modifier l'original</Button>
-      <Button color="alternative" disabled={blocked} onclick={askVariant}>Enregistrer une variante…</Button>
+      {#if $accountAdmin}
+        <Button color="brand" disabled={blocked} onclick={() => void original()}>Modifier l'original</Button>
+        <Button color="alternative" disabled={blocked} onclick={askVariant}>Enregistrer une variante…</Button>
+      {/if}
       <Button color="alternative" disabled={blocked} onclick={embed}>Intégrer au schéma</Button>
     {/if}
   {/snippet}

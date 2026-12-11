@@ -19,11 +19,14 @@
     flex: none;
     align-items: center;
     justify-content: center;
-    padding: 2px;
+    box-sizing: border-box;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
     line-height: 0;
     color: white;
     background: var(--color-brand);
-    border-radius: 0.375rem;
+    border-radius: 9999px;
   }
 
   .quiet:hover:not(:disabled) {

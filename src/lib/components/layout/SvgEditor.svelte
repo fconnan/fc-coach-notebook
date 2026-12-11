@@ -19,6 +19,7 @@
   import LoadingIcon from './LoadingIcon.svelte';
   import RawWait from './RawWait.svelte';
   import { libraryDraft, openNavItem, rememberLibraryFile } from '$lib/workspace/state';
+  import { accountAdmin } from '$lib/workspace/profiles';
   import { fileFrame } from '$lib/editor/board';
   import DrawTools from './DrawTools.svelte';
   import DrawingBoard from './DrawingBoard.svelte';
@@ -320,6 +321,10 @@
   async function persist(): Promise<boolean> {
     const token = epoch;
     if (!loaded || token !== epoch || canon(source) === canon(disk)) return true;
+    if (!$accountAdmin) {
+      status = 'Réservé à l’administrateur';
+      return false;
+    }
     const snapshot = source;
     const next = snapshot.replace(/\r\n/g, '\n').replace(/\n+$/, '') + '\n';
     saving = true;
@@ -1257,7 +1262,7 @@
     onschema={() => showPane(view === 'both' ? 'raw' : 'both')}
     onsave={() => { void save(); }}
     onclose={close}
-    canSave={dirty}
+    canSave={dirty && $accountAdmin}
     {saving}
     {filled}
     onfill={toggleFill}
@@ -1474,23 +1479,25 @@
     border-radius: 0;
   }
   .pane {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.85rem;
-    height: 1.85rem;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
+    box-sizing: border-box;
+    width: 2.25rem;
+    height: 2.25rem;
+    border: 1px solid var(--color-default-medium);
+    border-radius: 9999px;
+    background: var(--color-neutral-primary);
     padding: 0;
     color: var(--color-heading);
     cursor: pointer;
   }
   .pane[aria-pressed="true"] {
-    background: transparent;
-    box-shadow: inset 0 0 0 1.5px var(--color-brand);
+    border-color: var(--color-brand);
+    background: var(--color-brand);
+    color: white;
   }
-  .pane svg { width: 18px; height: 18px; flex: 0 0 auto; }
+  .pane svg { width: 1rem; height: 1rem; flex: 0 0 auto; }
   .panel {
     display: flex;
     min-height: 0;

@@ -1,12 +1,24 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { Alert, Button, Modal } from 'flowbite-svelte';
-  import { listExports, prepareExport, type ExportOffer, type PrintOrientation } from '$lib/export/run';
+import { onMount } from 'svelte';
+import { Alert, Button, Modal } from 'flowbite-svelte';
+import { listExports, prepareExport, type ExportOffer, type PrintOrientation } from '$lib/export/run';
 
-  let { only = [] }: { only?: string[] } = $props();
+export type ExportMenuItem = {
+  key: string;
+  label: string;
+  name: string;
+  format: string;
+  orientation: PrintOrientation;
+};
 
-  let exportOpen = $state(false);
-  let exportOffers = $state<ExportOffer[]>([]);
+export type ExportMenuControl = {
+  items: ExportMenuItem[];
+  run: (name: string, format: string, orientation?: PrintOrientation, ids?: string[]) => void;
+};
+
+let { only = [], control = $bindable<ExportMenuControl | null>(null) }: { only?: string[]; control?: ExportMenuControl | null } = $props();
+
+let exportOffers = $state<ExportOffer[]>([]);
   let exportDialog = $state(false);
   let exportBusy = $state(false);
   let exportTitle = $state('Exporter');
@@ -43,11 +55,10 @@
     exportError = '';
   }
 
-  async function runExport(name: string, format: string, orientation: PrintOrientation = 'landscape') {
-    const mine = ++exportTicket;
-    const chosen = only;
-    exportOpen = false;
-    exportReady = null;
+async function runExport(name: string, format: string, orientation: PrintOrientation = 'landscape', ids?: string[]) {
+  const mine = ++exportTicket;
+  const chosen = ids ?? only;
+  exportReady = null;
     exportFormat = format;
     releaseExport();
     exportError = '';
@@ -99,35 +110,27 @@
     printExport();
   }
 
-  onMount(() => {
-    void listExports().then(offers => { exportOffers = offers; }).catch(() => { exportOffers = []; });
-    const close = (event: MouseEvent) => {
-      const target = event.target;
-      if (target instanceof Element && target.closest('.export-menu')) return;
-      exportOpen = false;
-    };
-    document.addEventListener('click', close);
-    return () => {
-      document.removeEventListener('click', close);
-      releaseExport();
-    };
-  });
+$effect(() => {
+  const items = exportItems.map(item => ({
+    key: `${item.name}-${item.format}-${item.orientation}`,
+    label: item.label,
+    name: item.name,
+    format: item.format,
+    orientation: item.orientation
+  }));
+  control = {
+    items,
+    run: (name, format, orientation = 'landscape', ids) => { void runExport(name, format, orientation, ids); }
+  };
+});
+
+onMount(() => {
+  void listExports().then(offers => { exportOffers = offers; }).catch(() => { exportOffers = []; });
+  return () => { releaseExport(); };
+});
 </script>
 
 <svelte:window onkeydowncapture={onExportKey} />
-
-<div class="export-menu relative">
-  <Button size="sm" color="alternative" disabled={exportDialog} aria-expanded={exportOpen} aria-haspopup="menu" onclick={() => { exportOpen = !exportOpen; }}>Exporter</Button>
-  {#if exportOpen}
-    <div class="export-list" role="menu">
-      {#each exportItems as item (`${item.name}-${item.format}-${item.orientation}`)}
-        <button type="button" role="menuitem" onclick={() => { void runExport(item.name, item.format, item.orientation); }}>{item.label}</button>
-      {:else}
-        <p>Aucun modèle</p>
-      {/each}
-    </div>
-  {/if}
-</div>
 
 <Modal
   title={exportTitle}
@@ -173,34 +176,6 @@
 </Modal>
 
 <style>
-  .export-list {
-    position: absolute;
-    z-index: 20;
-    right: 0;
-    top: calc(100% + 0.35rem);
-    min-width: 12.5rem;
-    padding: 0.25rem;
-    border: 1px solid var(--color-default);
-    border-radius: 0.5rem;
-    background: var(--color-neutral-primary-soft);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
-  }
-  .export-list button, .export-list p {
-    display: block;
-    width: 100%;
-    padding: 0.4rem 0.65rem;
-    border: 0;
-    border-radius: 0.35rem;
-    background: transparent;
-    color: var(--color-heading);
-    text-align: left;
-    font: inherit;
-    font-size: 0.85rem;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .export-list button:hover { background: var(--color-neutral-secondary-soft); }
-  .export-list p { margin: 0; color: var(--color-body); cursor: default; }
   .export-bar {
     height: 0.5rem;
     overflow: hidden;

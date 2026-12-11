@@ -111,4 +111,11 @@ assert.equal(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stri
 assert.equal(readSettings({ pitches: [{ name: 'bad', around: 'green', stripe: '#223344', shade: '#334455', lines: 1, ink: '#ffffff' }] }), null);
 assert.match(formatSettings(readSettings({})!), /pitch: tactical-board/);
 
+const round = readSettings({
+  toolbar: [{ name: 'Joueurs', prefix: 'player', vary: ['team'] }],
+  properties: [{ name: 'Défauts', blocks: ['pitch', { player: 'Joueur' }] }]
+});
+assert.ok(round);
+assert.deepEqual(readSettings(round), round);
+
 console.log('view settings ok');

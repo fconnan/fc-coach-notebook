@@ -1,22 +1,30 @@
 <script lang="ts">
   import { browser } from '$app/environment';
   import { onMount } from 'svelte';
-  import { Button, ButtonGroup } from 'flowbite-svelte';
+  import { Button, TabItem, Tabs } from 'flowbite-svelte';
   import { pages, type Page } from '$lib/stores/workspace';
   import { confirmLeaveEditors, registerEditorGate } from '$lib/workspace/editorLeave';
   import { applyExerciseDocument } from '$lib/workspace/exerciseFile';
-  import { exerciseHtml } from '$lib/workspace/markdownHtml';
-  import { registerExerciseSaver } from '$lib/workspace/exerciseDraft';
-  import { consumeReturn, exercisePaths, persistCursor, screen } from '$lib/workspace/state';
+  import { EXERCISE_PART_KEY, registerExerciseSaver } from '$lib/workspace/exerciseDraft';
+  import { consumeReturn, exercisePaths, persistCursor, practiceAnchor, screen, seanceHeader } from '$lib/workspace/state';
+  import { canCopy, canEdit } from '$lib/workspace/profiles';
   import { followAddress } from '$lib/workspace/address';
   import type { LibraryEntry } from '$lib/schema/types';
+  import { readPracticeSchema } from '$lib/workspace/templates';
   import RawWait from './RawWait.svelte';
-  import SplitPane from './SplitPane.svelte';
-  import SchemaEditor from './SchemaEditor.svelte';
-  import ExportMenu from './ExportMenu.svelte';
-  import { schemaFill } from '$lib/schema/chrome';
+  import SchemaEditor, { type SchemaViewControl } from './SchemaEditor.svelte';
+  import ExportMenu, { type ExportMenuControl } from './ExportMenu.svelte';
+import ActionMenu from './ActionMenu.svelte';
+import DuplicatePracticeDialog from './DuplicatePracticeDialog.svelte';
+import MovePracticeDialog from './MovePracticeDialog.svelte';
+import { ArrowRightOutline, CloseOutline, CodeOutline, ExpandOutline, FileCopyOutline, FileExportOutline, FloppyDiskOutline, MinimizeOutline } from 'flowbite-svelte-icons';
+import { schemaFill } from '$lib/schema/chrome';
 
   let { at, exerciseId = '', onclose }: { at: string; exerciseId?: string; onclose?: () => void } = $props();
+  let exportControl = $state<ExportMenuControl | null>(null);
+  let schemaView = $state<SchemaViewControl | null>(null);
+  let moveOpen = $state(false);
+  let duplicateOpen = $state(false);
 
   let markdown = $state('');
   let yaml = $state('');
@@ -31,23 +39,7 @@
   let editorReady = $state(false);
   let saving = $state(false);
   let markdownHost: HTMLDivElement | null = $state(null);
-  type TextEditor = {
-    getValue(): string;
-    dispose(): void;
-    getModel(): { dispose(): void } | null;
-    getPosition(): { lineNumber: number; column: number } | null;
-    onDidChangeCursorPosition(listener: () => void): { dispose(): void };
-  };
-  let markdownEditor: TextEditor | null = null;
-  let section = $state('');
-  let previewBody = $state<HTMLDivElement | null>(null);
-  const PART_KEY = 'fctactics_exercise_part';
-  let part = $state<'description' | 'schema'>(browser && sessionStorage.getItem(PART_KEY) === 'schema' ? 'schema' : 'description');
-
-  const ficheHtml = $derived.by(() => {
-    if (!loaded) return '';
-    return exerciseHtml(applyExerciseDocument({ id: exerciseId, name: '' }, markdown) as Page);
-  });
+  let part = $state(browser && sessionStorage.getItem(EXERCISE_PART_KEY) === 'schema' ? 'schema' : 'description');
 
   function canon(text: string): string {
     return text.replace(/\r\n/g, '\n').replace(/\n+$/, '');
@@ -64,12 +56,6 @@
 
   const dirty = $derived(loaded && (!same(markdown, markdownDisk) || !same(yaml, yamlDisk)));
 
-  $effect(() => {
-    const title = section;
-    void ficheHtml;
-    showHeading(title);
-  });
-
   function onMarkdown(text: string) {
     markdown = text;
     if (!markdownTouched && same(text, markdownDisk)) markdownDisk = text;
@@ -82,42 +68,9 @@
     else yamlTouched = true;
   }
 
-  function headingAt(source: string, line: number): string {
-    const lines = source.replace(/\r\n/g, '\n').split('\n');
-    const index = Math.min(Math.max(line, 1), lines.length) - 1;
-    for (let i = index; i >= 0; i -= 1) {
-      const heading = /^(#{1,3})\s+(.*)$/.exec(lines[i] || '');
-      if (heading) return heading[2].trim();
-    }
-    return '';
-  }
-
-  function followMarkdown() {
-    const editor = markdownEditor;
-    const position = editor?.getPosition();
-    if (!editor || !position) return;
-    const title = headingAt(editor.getValue(), position.lineNumber);
-    if (title !== section) section = title;
-  }
-
-  function showHeading(title: string) {
-    const root = previewBody;
-    if (!root) return;
-    for (const node of root.querySelectorAll('.here')) node.classList.remove('here');
-    if (!title) return;
-    const heading = [...root.querySelectorAll('h1, h2, h3')].find(node => node.textContent?.trim() === title);
-    if (!(heading instanceof HTMLElement)) return;
-    heading.classList.add('here');
-    const box = heading.getBoundingClientRect();
-    const view = root.getBoundingClientRect();
-    if (box.top < view.top) root.scrollTop -= view.top - box.top;
-    else if (box.bottom > view.bottom) root.scrollTop += box.bottom - view.bottom;
-  }
-
-  function showPart(next: 'description' | 'schema') {
-    part = next;
-    try { sessionStorage.setItem(PART_KEY, next); } catch { /* quota */ }
-  }
+  $effect(() => {
+    try { sessionStorage.setItem(EXERCISE_PART_KEY, part); } catch { /* quota */ }
+  });
 
   async function load() {
     loaded = false;
@@ -137,7 +90,7 @@
     }
     library = body.library || [];
     markdown = markdownDisk = body.markdown || '';
-    yaml = yamlDisk = body.source || 'version: fccn-schema:1\nname: exercise\nitems:\n  - pitch: half-attack\n';
+    yaml = yamlDisk = body.source || await readPracticeSchema();
     markdownTouched = false;
     yamlTouched = false;
     loaded = true;
@@ -192,6 +145,7 @@
 
   async function closeEditor() {
     if (!(await confirmLeaveEditors())) return;
+    if (exerciseId) practiceAnchor.set(exerciseId);
     const back = consumeReturn();
     if (back) {
       await followAddress(back, 'disk');
@@ -209,7 +163,6 @@
       discard: () => {}
     });
     const editors: Array<{ dispose: () => void; getModel: () => { dispose: () => void } | null }> = [];
-    const cursorStops: { dispose(): void }[] = [];
     let cancelled = false;
     void (async () => {
       await load();
@@ -217,11 +170,7 @@
       try {
         const monaco = await import('$lib/schema/monaco');
         if (cancelled || !markdownHost) return;
-        const markdownEd = monaco.mountMarkdown(markdownHost, markdown, onMarkdown);
-        markdownEditor = markdownEd;
-        editors.push(markdownEd);
-        cursorStops.push(markdownEd.onDidChangeCursorPosition(followMarkdown));
-        followMarkdown();
+        editors.push(monaco.mountMarkdown(markdownHost, markdown, onMarkdown));
       } catch (err) {
         error = err instanceof Error ? err.message : 'Éditeur indisponible';
       }
@@ -231,74 +180,94 @@
       cancelled = true;
       stop();
       stopLeave();
-      for (const cursor of cursorStops) cursor.dispose();
       for (const editor of editors) {
         editor.getModel()?.dispose();
         editor.dispose();
       }
-      markdownEditor = null;
     };
   });
 </script>
 
-<div class="flex h-full min-h-0 flex-col" class:gap-3={!$schemaFill}>
-  {#if !$schemaFill}
+<div class="flex h-full min-h-0 flex-col gap-3" class:px-2={$schemaFill} class:py-2={$schemaFill}>
   <div class="flex shrink-0 items-center gap-3">
-    <ButtonGroup size="sm" aria-label="Partie de l’exercice">
-      <Button size="sm" color={part === 'description' ? 'brand' : 'alternative'} onclick={() => showPart('description')}>Description</Button>
-      <Button size="sm" color={part === 'schema' ? 'brand' : 'alternative'} onclick={() => showPart('schema')}>Schéma</Button>
-    </ButtonGroup>
-    <p class="text-sm text-body">{status}</p>
+    <div class="part-tabs">
+      <Tabs tabStyle="underline" bind:selected={part} classes={{ content: 'hidden' }} aria-label="Partie de l’exercice">
+        <TabItem key="description" title="Description" />
+        <TabItem key="schema" title="Schéma" />
+      </Tabs>
+    </div>
+    <p class="min-w-0 truncate text-sm text-body">{status}</p>
     <div class="ms-auto flex items-center gap-2">
-      <ExportMenu only={exerciseId ? [exerciseId] : []} />
-      <Button size="sm" color="brand" disabled={!dirty || saving} onclick={() => { void save(); }}>Sauver</Button>
-      <Button size="sm" color="alternative" disabled={saving} onclick={() => { void closeEditor(); }}>Fermer</Button>
-      <Button size="sm" color="alternative" disabled={saving} onclick={() => { void closeEditor(); }}>Annuler</Button>
+      {#if $canEdit}
+      <Button class="bar-icon" color="brand" disabled={!dirty || saving} aria-label="Sauver" title="Sauver" onclick={() => { void save(); }}>
+        <FloppyDiskOutline class="h-4 w-4" />
+      </Button>
+      {/if}
+      <ActionMenu>
+        {#if part === 'schema' && schemaView}
+          <button type="button" role="menuitem" onclick={() => schemaView?.toggleYaml()}>
+            <CodeOutline class="h-4 w-4 shrink-0" />
+            {schemaView.yaml ? 'Masquer le YAML' : 'Afficher le YAML'}
+          </button>
+          <button type="button" role="menuitem" onclick={() => schemaView?.toggleFill()}>
+            {#if schemaView.filled}
+              <MinimizeOutline class="h-4 w-4 shrink-0" />
+              Réduire
+            {:else}
+              <ExpandOutline class="h-4 w-4 shrink-0" />
+              Agrandi
+            {/if}
+          </button>
+        {/if}
+        {#if $canCopy}
+          <button type="button" role="menuitem" onclick={() => { duplicateOpen = true; }}>
+            <FileCopyOutline class="h-4 w-4 shrink-0" />
+            Dupliquer
+          </button>
+        {/if}
+        {#if $canEdit}
+        <button type="button" role="menuitem" onclick={() => { moveOpen = true; }}>
+          <ArrowRightOutline class="h-4 w-4 shrink-0" />
+          Déplacer vers…
+        </button>
+        {/if}
+        {#each exportControl?.items ?? [] as item (item.key)}
+          <button type="button" role="menuitem" onclick={() => exportControl?.run(item.name, item.format, item.orientation)}>
+            <FileExportOutline class="h-4 w-4 shrink-0" />
+            {item.label}
+          </button>
+        {/each}
+      </ActionMenu>
+      <Button class="bar-icon" color="alternative" disabled={saving} aria-label="Fermer" title="Fermer" onclick={() => { void closeEditor(); }}>
+        <CloseOutline class="h-4 w-4" />
+      </Button>
+      <ExportMenu only={exerciseId ? [exerciseId] : []} bind:control={exportControl} />
+      <MovePracticeDialog bind:open={moveOpen} {exerciseId} fromId={$seanceHeader.id} blocked={dirty} follow />
+      <DuplicatePracticeDialog bind:open={duplicateOpen} {exerciseId} fromId={$seanceHeader.id} />
     </div>
   </div>
-  {/if}
   {#if error}<p class="text-sm text-red-700">{error}</p>{/if}
-  <div class={part === 'description' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-    <SplitPane view="exercise-description" class="min-h-0 flex-1">
-      {#snippet left()}
-      <div class="panel editor">
-        <RawWait ready={editorReady} {error}>
-          <div class="monaco" bind:this={markdownHost}></div>
-        </RawWait>
-      </div>
-      {/snippet}
-      {#snippet right()}
-      <div class="panel preview">
-        <div class="preview-body" bind:this={previewBody}>
-          <div class="exercise-md">{@html ficheHtml}</div>
-        </div>
-      </div>
-      {/snippet}
-    </SplitPane>
+  <div class={part === 'description' ? 'panel editor min-h-0 flex-1' : 'hidden'}>
+    <RawWait ready={editorReady} {error}>
+      <div class="monaco" bind:this={markdownHost}></div>
+    </RawWait>
   </div>
   <div class={part === 'schema' ? 'min-h-0 flex-1' : 'hidden'}>
-    <SchemaEditor source={yaml} {library} {loaded} {at} {exerciseId} chrome={`exercise:${at || exerciseId}`} caption={at.split('/').pop() || ''} unsaved={dirty} onchange={onYaml} />
+    <SchemaEditor source={yaml} {library} {loaded} {at} {exerciseId} pane="schema" bar={false} bind:control={schemaView} chrome={`exercise:${at || exerciseId}`} caption={at.split('/').pop() || ''} unsaved={dirty} onchange={onYaml} />
   </div>
 </div>
 
 <style>
-  .editor,
-  .preview {
+  .editor {
     display: flex;
     min-height: 0;
     padding: 0.75rem;
   }
-  .monaco,
-  .preview-body {
+  .monaco {
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
-  }
-  .monaco { border: 1px solid var(--color-gray-200); }
-  .preview-body { overflow: auto; }
-  .preview-body :global(.here) {
-    background: rgba(253, 224, 71, 0.45);
-    border-radius: 0.2rem;
+    border: 1px solid var(--color-gray-200);
   }
   .panel {
     min-height: 0;
@@ -307,4 +276,10 @@
     background: var(--color-neutral-primary);
   }
   .editor { overflow: hidden; }
+  .part-tabs {
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+    justify-content: flex-end;
+  }
 </style>

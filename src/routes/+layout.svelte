@@ -7,6 +7,7 @@
   import { startAutosave } from '$lib/storage/session';
   import { installDialogFrames } from '$lib/components/layout/dialogFrame';
   import { installAddress } from '$lib/workspace/address';
+  import { installKeyboard } from '$lib/utils/keyboard';
   import { restoreWorkspace, startWorkspaceAutosave } from '$lib/workspace/state';
 
   let { children } = $props();
@@ -14,6 +15,7 @@
   onMount(() => {
     if (location.pathname === '/impression') return;
     const stopFrames = installDialogFrames();
+    const stopKeyboard = installKeyboard();
     const blockPageZoom = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey) event.preventDefault();
     };
@@ -30,11 +32,18 @@
     installAddress();
     refreshSession();
     void (async () => {
-      await restoreWorkspace();
+      try {
+        await restoreWorkspace();
+      } catch (error) {
+        console.error('Ouverture du workspace:', error);
+      }
       startAutosave();
       startWorkspaceAutosave();
     })();
-    return () => stopFrames();
+    return () => {
+      stopFrames();
+      stopKeyboard();
+    };
   });
 
 </script>

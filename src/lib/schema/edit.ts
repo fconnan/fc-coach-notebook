@@ -1413,8 +1413,17 @@ function refIndex(ref: string): number {
 
 const CLONE_NUDGE = 2;
 
-/** Copie l’item juste après lui-même, décalé pour qu’on le voie. */
-export function cloneItem(source: string, ref: string): { source: string; ref: string } | null {
+export type CloneOptions = {
+  /** Met la copie en fin de liste (dessus), au lieu de juste après la source. */
+  atEnd?: boolean;
+  /** Pose l’ancre à cette position, sans le décalage de 2 m. */
+  to?: { x: number; y: number };
+  /** Applique le décalage de 2 m (défaut : oui, sauf si `to` est fourni). */
+  nudge?: boolean;
+};
+
+/** Texte YAML d’un item, avec son tiret et son indent. */
+export function itemBody(source: string, ref: string): string | null {
   const doc = parseDocument(source);
   if (doc.errors.length) return null;
   const address = listAddress(pathOf(ref));
@@ -1426,18 +1435,134 @@ export function cloneItem(source: string, ref: string): { source: string; ref: s
   const line = source.lastIndexOf('\n', span[0] - 1);
   const start = line < 0 ? 0 : line + 1;
   const body = source.slice(start, span[1]).replace(/[ \t]+$/, '');
-  if (!body.trim()) return null;
+  return body.trim() ? body : null;
+}
+
+/** Position d’ancrage écrite (x/y ou p/pos). */
+export function itemAnchor(source: string, ref: string): { x: number; y: number } | null {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return null;
+  const node = argsOf(nodeAt(doc, ref));
+  if (!isMap(node)) return null;
+  const x = readNum(node.get('x', true));
+  const y = readNum(node.get('y', true));
+  if (x != null && y != null) return { x, y };
+  for (const key of ['p', 'pos', 'at']) {
+    const spot = node.get(key, true);
+    if (!isMap(spot)) continue;
+    const sx = readNum(spot.get('x', true));
+    const sy = readNum(spot.get('y', true));
+    if (sx != null && sy != null) return { x: sx, y: sy };
+  }
+  return null;
+}
+
+/** Ajoute un item en fin de `items` (texte avec tiret, comme `itemBody`). */
+export function appendBody(source: string, body: string): { source: string; ref: string } | null {
+  const doc = parseDocument(source);
+  if (doc.errors.length || !isMap(doc.contents)) return null;
+  const seq = doc.contents.get('items', true);
+  if (!isSeq(seq)) return null;
+  const trimmed = body.replace(/\s+$/, '');
+  if (!trimmed) return null;
+  let inserted: string;
+  if (!seq.items.length) {
+    const key = doc.contents.items.find(pair => isScalar(pair.key) && pair.key.value === 'items');
+    const keySpan = key ? ownSpan(key.key) : null;
+    if (!keySpan) return null;
+    let at = keySpan[1];
+    while (at < source.length && source[at] !== '\n') at += 1;
+    if (source[at] === '\n') at += 1;
+    inserted = source.slice(0, at) + trimmed + '\n' + source.slice(at);
+  } else {
+    const last = nodeSpan(seq.items[seq.items.length - 1]);
+    if (!last) return null;
+    const gap = source[last[1] - 1] === '\n' ? '' : '\n';
+    inserted = source.slice(0, last[1]) + gap + trimmed + '\n' + source.slice(last[1]);
+  }
+  const again = parseDocument(inserted);
+  if (again.errors.length || !isMap(again.contents)) return null;
+  const next = again.contents.get('items', true);
+  if (!isSeq(next) || !next.items.length) return null;
+  const index = next.items.length - 1;
+  const call = callOf(next.items[index]);
+  if (!call) return null;
+  return { source: inserted, ref: `items/${index}/${call.key}` };
+}
+
+/** Place l’item au-dessus des autres : `z-index` au-dessus du maximum connu. */
+export function raiseFront(
+  source: string,
+  ref: string,
+  library: { id: string; doc?: { 'z-index'?: number } }[] = []
+): string {
+  const doc = parseDocument(source);
+  if (doc.errors.length || !isMap(doc.contents)) return source;
+  const defaults = new Map(
+    library.map(entry => [entry.id, typeof entry.doc?.['z-index'] === 'number' ? entry.doc['z-index'] as number : 0])
+  );
+  let max = 0;
+  const walk = (seq: unknown) => {
+    if (!isSeq(seq)) return;
+    for (const item of seq.items) {
+      const call = callOf(item);
+      if (!call) continue;
+      const written = readNum(call.args.get('z-index', true));
+      const base = written ?? defaults.get(call.key) ?? 0;
+      if (base > max) max = base;
+      walk(call.args.get('items', true));
+    }
+  };
+  walk(doc.contents.get('items', true));
+  return setArg(source, ref, 'z-index', String(Math.floor(max) + 1));
+}
+
+/** Copie l’item. Par défaut juste après lui-même, décalé pour qu’on le voie. */
+export function cloneItem(source: string, ref: string, options: CloneOptions = {}): { source: string; ref: string } | null {
+  const doc = parseDocument(source);
+  if (doc.errors.length) return null;
+  const address = listAddress(pathOf(ref));
+  if (!address) return null;
+  const seq = doc.getIn(address.seq, true);
+  if (!isSeq(seq) || address.index < 0 || address.index >= seq.items.length) return null;
+  const body = itemBody(source, ref);
+  if (!body) return null;
   const parts = ref.split('/');
   const index = Number(parts[parts.length - 2]);
   if (!Number.isInteger(index)) return null;
-  parts[parts.length - 2] = String(index + 1);
-  const cloned = parts.join('/');
-  const inserted = source.slice(0, span[1]) + '\n' + body + source.slice(span[1]);
+  let inserted: string;
+  let cloned: string;
+  if (options.atEnd) {
+    const last = nodeSpan(seq.items[seq.items.length - 1]);
+    if (!last) return null;
+    const gap = source[last[1] - 1] === '\n' ? '' : '\n';
+    inserted = source.slice(0, last[1]) + gap + body + source.slice(last[1]);
+    parts[parts.length - 2] = String(seq.items.length);
+    cloned = parts.join('/');
+  } else {
+    const span = nodeSpan(seq.items[address.index]);
+    if (!span) return null;
+    inserted = source.slice(0, span[1]) + '\n' + body + source.slice(span[1]);
+    parts[parts.length - 2] = String(index + 1);
+    cloned = parts.join('/');
+  }
+  if (options.to) {
+    const from = itemAnchor(inserted, cloned);
+    if (from) return { source: slideClone(inserted, cloned, options.to.x - from.x, options.to.y - from.y), ref: cloned };
+    return { source: movePoint(inserted, cloned, options.to.x, options.to.y), ref: cloned };
+  }
+  if (options.nudge === false) return { source: inserted, ref: cloned };
   return { source: nudgeClone(inserted, cloned), ref: cloned };
 }
 
+/** Translate un item : tracé `d`, sommets, puis position. */
+export function shiftItem(source: string, ref: string, dx: number, dy: number): string {
+  return slideClone(source, ref, dx, dy);
+}
+
 /** Décale la copie : le tracé `d`, les sommets, puis la position. */
-function nudgeClone(source: string, ref: string): string {
+function slideClone(source: string, ref: string, dx: number, dy: number): string {
+  if (!dx && !dy) return source;
   const doc = parseDocument(source);
   if (doc.errors.length) return source;
   const node = argsOf(nodeAt(doc, ref));
@@ -1445,7 +1570,7 @@ function nudgeClone(source: string, ref: string): string {
   if (isMap(node)) {
     const d = node.get('d');
     if (typeof d === 'string' && d) {
-      next = writeToken(next, ref, 'd', JSON.stringify(mapPath(d, (value) => value + CLONE_NUDGE, (value) => value + CLONE_NUDGE)));
+      next = writeToken(next, ref, 'd', JSON.stringify(mapPath(d, (value) => value + dx, (value) => value + dy)));
     }
     const points = node.get('points');
     if (typeof points === 'string' && points.trim()) {
@@ -1453,12 +1578,16 @@ function nudgeClone(source: string, ref: string): string {
       const pairs: string[] = [];
       for (let i = 0; i + 1 < values.length; i += 2) {
         if (!Number.isFinite(values[i]) || !Number.isFinite(values[i + 1])) continue;
-        pairs.push(`${round(values[i] + CLONE_NUDGE)},${round(values[i + 1] + CLONE_NUDGE)}`);
+        pairs.push(`${round(values[i] + dx)},${round(values[i + 1] + dy)}`);
       }
       if (pairs.length) next = writeToken(next, ref, 'points', JSON.stringify(pairs.join(' ')));
     }
   }
-  return relocate(next, [], [{ ref, dx: CLONE_NUDGE, dy: CLONE_NUDGE }]);
+  return relocate(next, [], [{ ref, dx, dy }]);
+}
+
+function nudgeClone(source: string, ref: string): string {
+  return slideClone(source, ref, CLONE_NUDGE, CLONE_NUDGE);
 }
 
 /** Retire plusieurs items. Les plus loin dans la liste partent d’abord, pour ne pas décaler les suivants. */
