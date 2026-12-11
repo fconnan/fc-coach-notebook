@@ -2569,7 +2569,7 @@ export async function createExercise(markdown: string): Promise<string | null> {
   const drafted = parseExerciseDocument(titled.text);
   const page = blankExercise(titled.label);
   page.name = titled.label;
-  page.drill = { ...(page.drill || {}), ...drafted.drill, kind: drafted.drill.kind || titled.label };
+  page.drill = { ...(page.drill || {}), ...drafted.drill };
   page.markdownContent = drafted.markdownContent;
   pages.update(list => [...list, page]);
   currentPageId.set(page.id);

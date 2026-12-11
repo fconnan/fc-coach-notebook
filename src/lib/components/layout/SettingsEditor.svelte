@@ -279,13 +279,18 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
       pitch: pitchBoard
     });
     const list = [
+      { id: 'club' as const, label: 'Club', groups: [{
+        id: 'club',
+        title: 'Club',
+        fields: [{ id: 'club:logo', label: 'Logo', kind: 'text' as const, value: model.logo, wide: true, placeholder: 'Adresse de l’image' }]
+      }] },
       { id: 'params' as const, label: 'Paramètres', groups: shared.params },
       { id: 'speed' as const, label: 'Vitesses', groups: shared.speed },
       { id: 'visibility' as const, label: 'Lisibilité', groups: shared.visibility },
       { id: 'styles' as const, label: 'Styles', groups: [{ id: 'styles', title: 'Styles', fields: [], pane: 'styles' as const, styles: model.styles }] },
       { id: 'toolbar' as const, label: 'Barre d’éléments', groups: [{ id: 'toolbar', title: 'Barre', fields: [], pane: undefined }] }
     ];
-    return list.filter(tab => tab.id === 'toolbar' || tab.groups.some(group => group.fields.length > 0 || group.pane));
+    return list.filter(tab => tab.id === 'toolbar' || tab.id === 'club' || tab.groups.some(group => group.fields.length > 0 || group.pane));
   });
 
   function freshName(styles: PitchStyle[], name: string): string {
@@ -337,6 +342,10 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
 
   function onfield(id: string, value: string) {
     if (!model) return;
+    if (id === 'club:logo') {
+      patch({ ...model, logo: value.trim() });
+      return;
+    }
     if (id.startsWith('look:')) {
       onlook(id, value);
       return;

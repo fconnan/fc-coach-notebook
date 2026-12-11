@@ -92,7 +92,7 @@ function blockFromExercise(page: Page): SheetBlock {
   const { sections } = splitMarkdown(md);
   const drill = page.drill || {};
   return {
-    kind: drill.kind || '',
+    kind: page.name || '',
     method: drill.method || '',
     duration: drill.duration || '',
     area: drill.area || '',

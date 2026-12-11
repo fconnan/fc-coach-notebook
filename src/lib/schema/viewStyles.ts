@@ -122,11 +122,18 @@ export interface AppSettings {
   visibility: VisibilitySettings;
   /** Onglets et blocs des propriétés d'un schéma. */
   properties: PropertyTab[];
+  /** Image du club, adresse absolue ou chemin. */
+  logo: string;
+  /** Vignettes du bilan sur une ligne. */
+  columns: number;
 }
 
 function copyPitches(list: PitchStyle[]): PitchStyle[] {
   return list.map(item => ({ ...item }));
 }
+
+/** Vignettes du bilan sur une ligne, quand le coach n'a rien choisi. */
+export const DEFAULT_COLUMNS = 3;
 
 const EMPTY: AppSettings = {
   params: {},
@@ -140,7 +147,9 @@ const EMPTY: AppSettings = {
     thumb: { ...DEFAULT_VISIBILITY.thumb },
     print: { ...DEFAULT_VISIBILITY.print }
   },
-  properties: copyProperties(DEFAULT_PROPERTIES)
+  properties: copyProperties(DEFAULT_PROPERTIES),
+  logo: '',
+  columns: DEFAULT_COLUMNS
 };
 
 const SPEED_KEYS = ['run', 'dribble', 'pass', 'shoot'] as const;
@@ -437,7 +446,11 @@ function readPitchName(value: unknown, styles: PitchStyle[]): string | null {
 export function readSettings(value: unknown): AppSettings | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'visibility' && key !== 'pitch' && key !== 'pitches' && key !== 'properties')) return null;
+  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'visibility' && key !== 'pitch' && key !== 'pitches' && key !== 'properties' && key !== 'logo' && key !== 'columns')) return null;
+  const logo = readLogo(raw.logo);
+  if (logo === null) return null;
+  const columns = readColumns(raw.columns);
+  if (columns === null) return null;
   const params: ParamSession = {};
   if (raw.params !== undefined) {
     if (!raw.params || typeof raw.params !== 'object' || Array.isArray(raw.params)) return null;
@@ -466,7 +479,24 @@ export function readSettings(value: unknown): AppSettings | null {
   if (pitch === null) return null;
   const properties = readProperties(raw.properties);
   if (properties === null) return null;
-  return { params, toolbar, styles, pitch, pitches, speed, visibility, properties };
+  return { params, toolbar, styles, pitch, pitches, speed, visibility, properties, logo, columns };
+}
+
+function readColumns(value: unknown): number | null {
+  if (value === undefined) return DEFAULT_COLUMNS;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 4) return null;
+  return value;
+}
+
+function readLogo(value: unknown): string | null {
+  if (value === undefined) return '';
+  if (typeof value !== 'string') return null;
+  const logo = value.trim();
+  if (!logo) return '';
+  if (logo.length > 500) return null;
+  if (/^https?:\/\//i.test(logo)) return logo;
+  if (/^[\w./-]+$/.test(logo)) return logo;
+  return null;
 }
 
 /** Session d'affichage : les paramètres, puis le style de terrain. Une valeur déjà écrite l'emporte. */
@@ -573,6 +603,8 @@ export function formatSettings(settings: AppSettings): string {
   const properties = writeProperties(settings.properties ?? DEFAULT_PROPERTIES);
   if (!properties.items.length) properties.flow = true;
   root.set('properties', properties);
+  if (settings.logo) root.set('logo', settings.logo);
+  if (settings.columns && settings.columns !== DEFAULT_COLUMNS) root.set('columns', settings.columns);
   doc.contents = root;
   let next = doc.toString({ lineWidth: 0 });
   if (!next.endsWith('\n')) next += '\n';
@@ -616,7 +648,9 @@ function copySettings(value: AppSettings): AppSettings {
         return { [key]: { ...item[key] } };
       })
     })),
-    properties: copyProperties(value.properties ?? DEFAULT_PROPERTIES)
+    properties: copyProperties(value.properties ?? DEFAULT_PROPERTIES),
+    logo: value.logo || '',
+    columns: value.columns || DEFAULT_COLUMNS
   };
 }
 
@@ -630,7 +664,7 @@ function loadSettings(): AppSettings {
       const legacy = readLegacy(JSON.parse(sessionStorage.getItem(LEGACY) || 'null'));
       if (Object.keys(legacy).length) {
         sessionStorage.removeItem(LEGACY);
-        return copySettings({ params: legacy, toolbar: [], styles: [], pitch: EMPTY.pitch, pitches: copyPitches(EMPTY.pitches), speed: { ...ACTION_SPEED }, visibility: EMPTY.visibility, properties: copyProperties(DEFAULT_PROPERTIES) });
+        return copySettings({ params: legacy, toolbar: [], styles: [], pitch: EMPTY.pitch, pitches: copyPitches(EMPTY.pitches), speed: { ...ACTION_SPEED }, visibility: EMPTY.visibility, properties: copyProperties(DEFAULT_PROPERTIES), logo: '', columns: DEFAULT_COLUMNS });
       }
     }
     return current;

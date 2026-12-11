@@ -41,16 +41,20 @@ export function exerciseFolder(name: string): string {
 }
 
 const FIELDS = [
-  ['Procédé', 'kind'],
+  ['Difficulté', 'difficulty'],
   ['Méthode', 'method'],
   ['Durée', 'duration'],
   ['Aire', 'area'],
   ['Effectif', 'headcount'],
   ['Matériels', 'equipment'],
-  ['Difficulté', 'difficulty'],
   ['Déplacement', 'moving'],
   ['Conduite', 'dribbling'],
   ['Tir ou passe', 'finishing']
+] as const;
+
+/** Ancienne ligne, lue encore, plus réécrite : le nom du procédé suffit. */
+const LEGACY_FIELDS = [
+  ['Procédé', 'kind']
 ] as const;
 
 export interface ExerciseText {
@@ -87,7 +91,7 @@ export function exerciseDocument(text: ExerciseText): string {
 }
 
 export function parseExerciseDocument(source: string): ExerciseText {
-  const labels = new Map(FIELDS.map(([label, key]) => [label.toLowerCase(), key]));
+  const labels = new Map([...FIELDS, ...LEGACY_FIELDS].map(([label, key]) => [label.toLowerCase(), key]));
   const drill = emptyDrill();
   let name = '';
   let seenHeading = false;

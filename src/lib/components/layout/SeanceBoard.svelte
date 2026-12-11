@@ -24,7 +24,6 @@ import SessionText, { type SessionActions } from './SessionText.svelte';
   type View = 'table' | 'sheets';
   const VIEW_KEY = 'fctactics_session_view';
   const COLUMNS = [
-    ['Procédé', 'kind'],
     ['Méthode', 'method'],
     ['Durée', 'duration'],
     ['Aire', 'area'],
@@ -53,12 +52,14 @@ import SessionText, { type SessionActions } from './SessionText.svelte';
       return page ? [page] : [];
     });
   });
-  function difficultyRank(value: string | undefined): string {
-    return /^(\d)/.exec((value || '').trim())?.[1] || '';
+  function difficultyLabel(value: string | undefined): string {
+    const text = (value || '').trim();
+    const rank = /^(\d+)\s*(?:\/\s*\d+)?$/.exec(text);
+    return rank ? rank[1] : text;
   }
   const visiblePages = $derived(listed.filter(page => {
-    if (editingPick && level && difficultyRank(page.drill?.difficulty) !== level) return false;
-    return phone || matches(query, page.name, ...COLUMNS.map(([, key]) => page.drill?.[key]));
+    if (editingPick && level && difficultyLabel(page.drill?.difficulty) !== level) return false;
+    return phone || matches(query, page.name, difficultyLabel(page.drill?.difficulty), ...COLUMNS.map(([, key]) => page.drill?.[key]));
   }));
   const editable = $derived(!planning && shown === 'table' && $canEdit);
   const orderIds = $derived(planning && !editingPick ? seasonOrder : exerciseIds);
@@ -276,7 +277,7 @@ function openPractice(id: string) {
           <select class="ms-1 rounded-base border border-default-medium bg-neutral-primary-soft px-2 py-1" bind:value={level}>
             <option value="">Toutes</option>
             {#each ['1', '2', '3', '4', '5'] as rank (rank)}
-              <option value={rank}>{rank}/5</option>
+              <option value={rank}>{rank}</option>
             {/each}
           </select>
         </label>
@@ -306,7 +307,7 @@ function openPractice(id: string) {
           {#if editingPick}<TableHeadCell class="w-12 px-3"></TableHeadCell>{/if}
           <TableHeadCell class="w-20 px-3">Ordre</TableHeadCell>
           <TableHeadCell class="px-3">Nom</TableHeadCell>
-          {#if editingPick}<TableHeadCell class="px-3">Difficulté</TableHeadCell>{/if}
+          <TableHeadCell class="px-3">Difficulté</TableHeadCell>
           {#each COLUMNS as [label] (label)}
             <TableHeadCell class="px-3">{label}</TableHeadCell>
           {/each}
@@ -338,7 +339,7 @@ function openPractice(id: string) {
                 {/if}
               </TableBodyCell>
               <TableBodyCell class={cell}><span data-practice={page.id}>{page.name}</span></TableBodyCell>
-              {#if editingPick}<TableBodyCell class={cell}>{page.drill?.difficulty || ''}</TableBodyCell>{/if}
+              <TableBodyCell class={cell}>{difficultyLabel(page.drill?.difficulty)}</TableBodyCell>
               {#each COLUMNS as [label, key] (label)}
                 <TableBodyCell class="{cell} font-normal {key === 'duration' ? 'whitespace-nowrap' : ''}">{page.drill?.[key] || ''}</TableBodyCell>
               {/each}
@@ -371,7 +372,7 @@ function openPractice(id: string) {
               {/if}
             </TableBodyRow>
           {:else}
-            <TableBodyRow><TableBodyCell colspan={COLUMNS.length + (editingPick ? 5 : 4)}>{query.trim() ? 'Aucun résultat' : planning ? 'Aucun procédé retenu' : 'Aucun procédé'}</TableBodyCell></TableBodyRow>
+            <TableBodyRow><TableBodyCell colspan={COLUMNS.length + 5}>{query.trim() ? 'Aucun résultat' : planning ? 'Aucun procédé retenu' : 'Aucun procédé'}</TableBodyCell></TableBodyRow>
           {/each}
         </TableBody>
       </SearchTable>

@@ -220,6 +220,30 @@ export function splitSkills(markdown: string, marker: SkillsMarker | null = null
   };
 }
 
+/** Titre de la section dont les notes sont dessinées, par exemple « Compétences ». */
+export function skillsHeading(markdown: string, marker: SkillsMarker | null = null): string {
+  for (const line of markdown.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    if (!line.startsWith('## ')) continue;
+    const heading = line.slice(3).replace(/\{\{\s*skills(?:\s+[^}]*)?\s*\}\}/i, '').trim();
+    const tagged = /\{\{\s*skills/.test(line);
+    if (tagged || (marker != null && heading === marker.heading) || heading === 'Compétences') return heading;
+  }
+  return '';
+}
+
+/** Texte libre avant les compétences, une fois le titre et le contexte repris par l’en-tête. */
+export function sheetLead(before: string): string {
+  return before
+    .split(/\r?\n/)
+    .filter(line => {
+      const trimmed = line.trim();
+      if (!trimmed || /^#\s/.test(trimmed)) return false;
+      return !/^(?:Contexte|Poste)\s*:/i.test(trimmed);
+    })
+    .join('\n')
+    .trim();
+}
+
 export function formatEvaluation(sheet: EvaluationModel): string {
   const lines = [`# ${sheet.title.trim() || 'Évaluation'}`, ''];
   if (sheet.training) lines.push('Contexte: Entraînement');

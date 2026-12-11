@@ -1,6 +1,6 @@
 <script lang="ts">
   import { browser } from '$app/environment';
-import { onMount } from 'svelte';
+import { onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { schemaFill } from '$lib/schema/chrome';
   import SeanceBoard from './SeanceBoard.svelte';
@@ -9,7 +9,7 @@ import { onMount } from 'svelte';
   import ElementGallery from './ElementGallery.svelte';
   import SvgEditor from './SvgEditor.svelte';
   import SettingsEditor from './SettingsEditor.svelte';
-  import { settingsPage } from '$lib/schema/viewStyles';
+  import { DEFAULT_COLUMNS, settingsPage } from '$lib/schema/viewStyles';
   import { RowDrag } from '$lib/utils/rowDrag.svelte';
   import { matches } from '$lib/utils/search';
   import SearchTable from './SearchTable.svelte';
@@ -27,6 +27,7 @@ import { onMount } from 'svelte';
     playerPortraitUrl, savePlayerPortrait
   } from '$lib/workspace/state';
   import EvaluationCharts from './EvaluationCharts.svelte';
+  import BilanSheet from './BilanSheet.svelte';
   import EvaluationTrend from './EvaluationTrend.svelte';
   import RawMarkdown from './RawMarkdown.svelte';
   import MarkdownDialog from './MarkdownDialog.svelte';
@@ -34,18 +35,19 @@ import { onMount } from 'svelte';
   import PortraitCard from './PortraitCard.svelte';
 import QuietIconButton from './QuietIconButton.svelte';
 import ActionMenu from './ActionMenu.svelte';
+import ExportMenu, { type ExportMenuControl } from './ExportMenu.svelte';
 import RowActions from './RowActions.svelte';
   import ConfirmDelete, { plural, type DeleteRequest } from './ConfirmDelete.svelte';
   import { confirmLeaveEditors, registerEditorGate, type EditorGate } from '$lib/workspace/editorLeave';
   import { renderMarkdown } from '$lib/workspace/markdownHtml';
-  import { BarsOutline, PenOutline, PlusOutline, PrinterOutline } from 'flowbite-svelte-icons';
+  import { BarsOutline, CloseOutline, FileExportOutline, FloppyDiskOutline, PenOutline, PlusOutline, PrinterOutline } from 'flowbite-svelte-icons';
   import {
     THEMES_DIR, WORKSPACE_DOORS, elementRel, findCategory,
     type LibraryItem, type SeasonInfo, type ThemeInfo, type ThemeSessionInfo, type WorkspaceArea, type WorkspaceDoor
   } from '$lib/workspace/catalog';
   import { WEEKDAYS, longFrenchDate, monthGrid, monthLabel, shiftMonth, todayParts } from '$lib/workspace/calendar';
-  import { parseEvaluation, skillsMarkerFrom, splitSkills, withoutSkillsMarker, type SkillsMarker } from '$lib/workspace/evaluation';
-  import { printNow } from '$lib/print/print';
+  import { parseEvaluation, sheetLead, skillsMarkerFrom, splitSkills, withoutSkillsMarker, type SkillsMarker } from '$lib/workspace/evaluation';
+  import { printNow, standalonePage } from '$lib/print/print';
   import { fillTemplate, readTemplate } from '$lib/workspace/templates';
   import { accountAdmin, avatarInk, canEdit, coachInitial, DEFAULT_AVATAR_COLOR, directory, fetchAccount, reorderCoaches } from '$lib/workspace/profiles';
   import seancesArt from '$lib/assets/door-seances.jpg';
@@ -74,38 +76,151 @@ import RowActions from './RowActions.svelte';
   let evaluationTexts = $state<Record<string, string>>({});
   let editorToken = $state('');
   let savingEvaluation = $state(false);
-  const CHART_ZOOM = 'fctactics_eval_zoom';
-  let chartZoom = $state(savedChartZoom());
+  let chartZoom = $state(1);
+  let chartHome = $state(true);
+  let chartPane = $state<HTMLElement | undefined>(undefined);
+  let clubLogo = $state('');
+  let chartColumns = $state(DEFAULT_COLUMNS);
+  const columnChoices = [1, 2, 3, 4];
+  let bilanExport = $state<ExportMenuControl | null>(null);
 
-  function clampZoom(value: number) {
-    return Math.min(2.5, Math.max(0.5, Math.round(value * 100) / 100));
+  function chartScroller(): HTMLElement | null {
+    const node = chartPane?.querySelector('.eval-x');
+    return node instanceof HTMLElement ? node : null;
   }
 
-  function savedChartZoom(): number {
-    try {
-      const value = Number(sessionStorage.getItem(CHART_ZOOM));
-      return value ? clampZoom(value) : 1;
-    } catch { return 1; }
+  function fittedChartZoom(): number | null {
+    const pane = chartScroller();
+    const charts = pane?.querySelector('.charts');
+    if (!pane || !(charts instanceof HTMLElement) || !(chartZoom > 0)) return null;
+    const cards = [...charts.querySelectorAll('.chart-card')].filter((node): node is HTMLElement => node instanceof HTMLElement);
+    if (!cards.length) return null;
+    const style = getComputedStyle(charts);
+    const gap = Number.parseFloat(style.columnGap || style.gap) || 0;
+    const padX = (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
+    const padY = (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0);
+    const items = cards.map(card => {
+      const header = card.querySelector('header');
+      const svg = card.querySelector('svg');
+      const head = header instanceof HTMLElement ? header.offsetHeight : 0;
+      const svgW = svg instanceof SVGSVGElement ? svg.clientWidth : 0;
+      const svgH = svg instanceof SVGSVGElement ? svg.clientHeight : 0;
+      return { head, extra: card.offsetHeight - head - svgH, ratio: svgW > 0 ? svgH / svgW : 0, unit: card.offsetWidth / chartZoom };
+    });
+    const unit = Math.max(...items.map(item => item.unit));
+    if (!(unit > 0) || items.some(item => !(item.ratio > 0))) return null;
+    const width = pane.clientWidth;
+    const height = pane.clientHeight;
+    const stacked = (cols: number, cardWidth: number) => {
+      const rows = Math.ceil(items.length / cols);
+      let total = padY + gap * (rows - 1);
+      for (let row = 0; row < rows; row += 1) {
+        let tall = 0;
+        for (let col = 0; col < cols; col += 1) {
+          const item = items[row * cols + col];
+          if (!item) break;
+          tall = Math.max(tall, item.head + item.extra + item.ratio * cardWidth);
+        }
+        total += tall;
+      }
+      return total;
+    };
+    let best = 0;
+    for (let cols = 1; cols <= items.length; cols += 1) {
+      const cap = (width - padX - gap * (cols - 1)) / cols;
+      if (cap < 8) continue;
+      let low = 0;
+      let high = cap;
+      if (stacked(cols, high) <= height) low = high;
+      else {
+        for (let step = 0; step < 18; step += 1) {
+          const mid = (low + high) / 2;
+          if (stacked(cols, mid) <= height) low = mid;
+          else high = mid;
+        }
+      }
+      best = Math.max(best, low);
+    }
+    return best > 1 ? best / unit : null;
   }
 
-  function setChartZoom(value: number) {
-    chartZoom = clampZoom(value);
-    try { sessionStorage.setItem(CHART_ZOOM, String(chartZoom)); } catch { /* ignore */ }
+  function nearChartFit(value: number, target: number) {
+    const card = chartScroller()?.querySelector('.chart-card');
+    const unit = card instanceof HTMLElement && chartZoom > 0 ? card.offsetWidth / chartZoom : 400;
+    return Math.abs(value - target) * unit < 1.5;
   }
 
-  function zoomCharts(factor: number) {
-    setChartZoom(chartZoom * factor);
+  function rememberChartHome() {
+    const fit = fittedChartZoom();
+    chartHome = fit == null || nearChartFit(chartZoom, fit);
+  }
+
+  function fitCharts() {
+    const fit = fittedChartZoom();
+    if (fit == null) return;
+    chartHome = true;
+    if (!nearChartFit(chartZoom, fit)) chartZoom = fit;
+    const host = chartScroller();
+    if (!host) return;
+    host.scrollLeft = 0;
+    host.scrollTop = 0;
+  }
+
+  function zoomCharts(factor: number, host?: HTMLElement, event?: WheelEvent) {
+    const next = chartZoom * factor;
+    if (!Number.isFinite(next) || next < 0.08 || next > 6) return;
+    const ratio = next / chartZoom;
+    chartZoom = next;
+    if (!host || !event) {
+      void tick().then(rememberChartHome);
+      return;
+    }
+    const rect = host.getBoundingClientRect();
+    const offsetX = event.clientX - rect.left;
+    const offsetY = event.clientY - rect.top;
+    const anchorX = offsetX + host.scrollLeft;
+    const anchorY = offsetY + host.scrollTop;
+    void tick().then(() => {
+      host.scrollLeft = anchorX * ratio - offsetX;
+      host.scrollTop = anchorY * ratio - offsetY;
+      rememberChartHome();
+    });
   }
 
   function bindChartZoom(node: HTMLElement) {
     const onWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey) return;
+      if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
-      zoomCharts(event.deltaY < 0 ? 1.1 : 1 / 1.1);
+      let delta = event.deltaY;
+      if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
+      else if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= node.clientHeight;
+      const factor = Math.exp(-delta * 0.0018);
+      if (!Number.isFinite(factor) || factor === 1) return;
+      const host = node.querySelector('.eval-x');
+      zoomCharts(factor, host instanceof HTMLElement ? host : undefined, event);
     };
     node.addEventListener('wheel', onWheel, { passive: false });
     return { destroy() { node.removeEventListener('wheel', onWheel); } };
   }
+
+  $effect(() => {
+    const pane = chartPane;
+    if (!pane || !evaluationLive) return;
+    skillsMarker;
+    const settle = () => {
+      if (chartHome) fitCharts();
+      else rememberChartHome();
+    };
+    const observer = new ResizeObserver(settle);
+    observer.observe(pane);
+    const charts = pane.querySelector('.charts');
+    if (charts) observer.observe(charts);
+    const frame = requestAnimationFrame(settle);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  });
   let playerPhoto = $state('');
   let portraits = $state<Record<string, string>>({});
   let coachPhotos = $state<Record<string, string>>({});
@@ -406,16 +521,35 @@ async function moveSession(id: string, dir: -1 | 1) {
     return () => { stop = true; for (const url of owned) if (url.startsWith('blob:')) URL.revokeObjectURL(url); };
   });
 
+  function evaluationContext(text: string): string {
+    const sheet = parseEvaluation(text, skillsMarker);
+    return [
+      sheet.training ? 'Entraînement' : '',
+      sheet.match ? 'Match' : '',
+      sheet.position ? `Poste : ${sheet.position}` : ''
+    ].filter(Boolean).join(' · ');
+  }
+
+  function exportEvaluation() {
+    const article = document.querySelector('article.bilan');
+    const player = currentPlayer;
+    const date = $navLeaf;
+    if (!article || !player || !bilanExport) return;
+    const filename = `${player.id}${date ? `-${date}` : ''}.html`;
+    bilanExport.show('Bilan : HTML', 'html', async (report) => {
+      report(0, 2, 'Mise en page');
+      const html = await standalonePage(player.name || 'Bilan', article);
+      report(2, 2, 'Prêt');
+      return { filename, blob: new Blob([html], { type: 'text/html;charset=utf-8' }) };
+    });
+  }
+
   async function printEvaluation() {
     if (!currentPlayer) return;
     const photo = shownPhoto || await playerPortraitUrl(currentPlayer.id);
     const sheet = parseEvaluation(evaluationDraft, skillsMarker);
     const parts = splitSkills(evaluationDraft, skillsMarker);
-    const context = [
-      sheet.training ? 'Entraînement' : '',
-      sheet.match ? 'Match' : '',
-      sheet.position ? `Poste : ${sheet.position}` : ''
-    ].filter(Boolean).join(' · ');
+    const context = evaluationContext(evaluationDraft);
     await printNow({
       kind: 'evaluation',
       name: currentPlayer.name,
@@ -425,8 +559,40 @@ async function moveSession(id: string, dir: -1 | 1) {
       before: parts.before,
       after: parts.after,
       markdown: evaluationDraft,
-      marker: skillsMarker
+      marker: skillsMarker,
+      logo: clubLogo,
+      columns: chartColumns
     });
+  }
+
+  function columnsLine(text: string, count: number): string {
+    const without = text.replace(/^columns:.*\r?\n?/m, '');
+    if (count === DEFAULT_COLUMNS) return without.endsWith('\n') || !without ? without : `${without}\n`;
+    const base = without.endsWith('\n') ? without : `${without}\n`;
+    return `${base}columns: ${count}\n`;
+  }
+
+  async function setChartColumns(count: number) {
+    if (!columnChoices.includes(count) || count === chartColumns) return;
+    const previous = chartColumns;
+    chartColumns = count;
+    if (!get(canEdit)) return;
+    try {
+      const response = await fetch('/api/settings?raw=1');
+      if (!response.ok) {
+        chartColumns = previous;
+        return;
+      }
+      const text = columnsLine(await response.text(), count);
+      const saved = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'content-type': 'text/yaml' },
+        body: text
+      });
+      if (!saved.ok) chartColumns = previous;
+    } catch {
+      chartColumns = previous;
+    }
   }
 
   function openPlayer(id: string) {
@@ -455,6 +621,18 @@ async function moveSession(id: string, dir: -1 | 1) {
     void readTemplate('evaluation').then(text => {
       if (!stop) skillsMarker = skillsMarkerFrom(text);
     });
+    void fetch('/api/settings').then(async response => {
+      if (!response.ok) return { logo: '', columns: DEFAULT_COLUMNS };
+      const body = await response.json() as { settings?: { logo?: string; columns?: number } };
+      return {
+        logo: body.settings?.logo || '',
+        columns: body.settings?.columns || DEFAULT_COLUMNS
+      };
+    }).then(next => {
+      if (stop) return;
+      clubLogo = next.logo;
+      chartColumns = next.columns;
+    }).catch(() => { if (!stop) clubLogo = ''; });
     return () => { stop = true; };
   });
 
@@ -835,7 +1013,7 @@ async function moveSession(id: string, dir: -1 | 1) {
       {/each}
     </div>
   {:else if !$navDoor}
-    <PortraitCard class="mb-6" photo={$portraitUrl} name={$trainer.name} editable={$canEdit} onphoto={onCoachPhoto} onname={commitCoachName} onerror={reportPhoto} />
+    <PortraitCard class="mb-6" photo={$portraitUrl} name={$trainer.name} editable={$canEdit} menuInText onphoto={onCoachPhoto} onname={commitCoachName} onerror={reportPhoto} />
     {@render photoBanner('mb-6')}
     <div class="mb-6 grid gap-3 sm:grid-cols-2">
       {#each WORKSPACE_DOORS as item (item.id)}
@@ -909,87 +1087,112 @@ async function moveSession(id: string, dir: -1 | 1) {
       </SearchTable>
     </Card>
   {:else if openedCategory && currentPlayer && ($navLeaf || evaluationNew)}
-    <div class="eval-split flex flex-col gap-4">
+    {@const liveSheet = parseEvaluation(evaluationLive, skillsMarker)}
+    {@const liveParts = splitSkills(evaluationLive, skillsMarker)}
+    <div class="eval-page" class:is-editing={evaluationEditing}>
+      <ExportMenu bind:control={bilanExport} />
       {@render photoBanner('shrink-0')}
-      <SplitPane view="evaluation" stack class="min-h-0 flex-1">
-      {#snippet left()}
-      <div class="eval-frame min-w-0 overflow-hidden rounded-xl border border-default-medium bg-white dark:bg-neutral-primary">
-        <div class="eval-tools" class:is-editing={evaluationEditing}>
+      <div class="eval-bar">
+        {#if evaluationEditing}
+          <div class="eval-date">
+            <Datepicker
+              bind:value={evaluationDate}
+              locale="fr-FR"
+              firstDayOfWeek={1}
+              placeholder=""
+              dateFormat={{ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }}
+              inputmode="none"
+              color="alternative"
+              inputProps={{ readonly: true, 'aria-label': 'Date', tabindex: -1 }}
+            />
+            {#if evaluationDate}
+              <span class="eval-date-value">{longFrenchDate(localIso(evaluationDate))}</span>
+            {/if}
+          </div>
+        {/if}
+        <div class="eval-actions">
           {#if evaluationEditing && $canEdit}
-            <QuietIconButton label="Annuler" onclick={() => { void cancelEvaluation(); }}>
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M6 6l12 12M18 6 6 18" /></svg>
-            </QuietIconButton>
-            <QuietIconButton label="Sauver" disabled={savingEvaluation || !evaluationDate || (localIso(evaluationDate) === (evaluationNew ? '' : $navLeaf) && evaluationDraft === evaluationSaved)} onclick={() => { void saveOpenEvaluation(); }}>
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m5 13 4 4L19 7" /></svg>
-            </QuietIconButton>
-          {:else}
+            <Button class="bar-icon" color="brand" disabled={savingEvaluation || !evaluationDate || (localIso(evaluationDate) === (evaluationNew ? '' : $navLeaf) && evaluationDraft === evaluationSaved)} aria-label="Sauver" title="Sauver" onclick={() => { void saveOpenEvaluation(); }}>
+              <FloppyDiskOutline class="h-4 w-4" />
+            </Button>
             <ActionMenu>
-              {#if $canEdit}
-              <button type="button" role="menuitem" onclick={editEvaluation}>
-                <PenOutline class="h-4 w-4 shrink-0" />
-                Modifier
-              </button>
-              {/if}
               <button type="button" role="menuitem" onclick={() => { void printEvaluation(); }}>
                 <PrinterOutline class="h-4 w-4 shrink-0" />
                 Imprimer
               </button>
             </ActionMenu>
-          {/if}
-        </div>
-        {#if evaluationNew || editorToken === `${currentPlayer.id}:${$navLeaf}`}
-          {#if evaluationEditing}
-            {#key editorToken}
-              <div class="eval-date">
-                <span class="eval-date-label">Date:</span>
-                {#if evaluationDate}
-                  <span class="eval-date-value">{longFrenchDate(localIso(evaluationDate))}</span>
-                {/if}
-                <Datepicker
-                  bind:value={evaluationDate}
-                  locale="fr-FR"
-                  firstDayOfWeek={1}
-                  placeholder=""
-                  dateFormat={{ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }}
-                  inputmode="none"
-                  color="brand"
-                  inputProps={{ readonly: true, 'aria-label': 'Date', tabindex: -1 }}
-                />
-              </div>
-              <div class="eval-x">
-                <div class="eval-editor">
-                  <RawMarkdown bind:value={evaluationDraft} />
-                </div>
-              </div>
-            {/key}
+            <Button class="bar-icon" color="alternative" disabled={savingEvaluation} aria-label="Fermer" title="Fermer" onclick={() => { void cancelEvaluation(); }}>
+              <CloseOutline class="h-4 w-4" />
+            </Button>
           {:else}
-            <div class="eval-x">
-              <div class="eval-md">{@html renderMarkdown(withoutSkillsMarker(evaluationDraft))}</div>
-            </div>
+            {#if $canEdit}
+              <ActionMenu label="Colonnes">
+                {#snippet icon()}<span class="col-count">{chartColumns}</span>{/snippet}
+                {#each columnChoices as count (count)}
+                  <button type="button" role="menuitem" style:font-weight={chartColumns === count ? '700' : '400'} onclick={() => { void setChartColumns(count); }}>
+                    {count} {count > 1 ? 'colonnes' : 'colonne'}
+                  </button>
+                {/each}
+              </ActionMenu>
+            {/if}
+            <Button class="bar-icon" color="alternative" aria-label="HTML" title="HTML" onclick={exportEvaluation}>
+              <FileExportOutline class="h-4 w-4" />
+            </Button>
+            {#if $canEdit}
+              <Button class="bar-icon" color="alternative" aria-label="Modifier" title="Modifier" onclick={editEvaluation}>
+                <PenOutline class="h-4 w-4" />
+              </Button>
+            {/if}
           {/if}
-        {/if}
-      </div>
-      {/snippet}
-      {#snippet right()}
-      <div class="eval-charts-pane min-w-0 overflow-hidden rounded-xl border border-default-medium bg-white dark:bg-neutral-primary" use:bindChartZoom>
-        <div class="eval-zoom">
-          <QuietIconButton label="Réduire" disabled={chartZoom <= 0.5} onclick={() => zoomCharts(1 / 1.1)}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M6 12h12" /></svg>
-          </QuietIconButton>
-          <button type="button" class="eval-zoom-reset" onclick={() => setChartZoom(1)}>reset</button>
-          <QuietIconButton label="Agrandir" disabled={chartZoom >= 2.5} onclick={() => zoomCharts(1.1)}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M12 6v12M6 12h12" /></svg>
-          </QuietIconButton>
-        </div>
-        <div class="eval-x">
-          <EvaluationCharts markdown={evaluationLive} marker={skillsMarker} zoom={chartZoom} />
         </div>
       </div>
-      {/snippet}
-      </SplitPane>
+      {#if evaluationEditing}
+        <div class="eval-frame">
+          <SplitPane view="evaluation" stack class="min-h-0 flex-1">
+          {#snippet left()}
+          <div class="eval-pane">
+            {#if evaluationNew || editorToken === `${currentPlayer.id}:${$navLeaf}`}
+              {#key editorToken}
+                <div class="eval-x">
+                  <div class="eval-editor">
+                    <RawMarkdown bind:value={evaluationDraft} />
+                  </div>
+                </div>
+              {/key}
+            {/if}
+          </div>
+          {/snippet}
+          {#snippet right()}
+          <div class="eval-charts-pane" bind:this={chartPane} use:bindChartZoom>
+            {#if !chartHome}
+              <div class="eval-zoom">
+                <button type="button" class="zoom" title="Voir tous les diagrammes" onclick={fitCharts}>Zoom 100%</button>
+              </div>
+            {/if}
+            <div class="eval-x">
+              <EvaluationCharts markdown={evaluationLive} marker={skillsMarker} zoom={chartZoom} />
+            </div>
+          </div>
+          {/snippet}
+          </SplitPane>
+        </div>
+      {:else}
+        <BilanSheet
+          name={currentPlayer.name}
+          photo={playerPhoto}
+          date={liveSheet.title}
+          context={evaluationContext(evaluationLive)}
+          lead={sheetLead(liveParts.before) ? renderMarkdown(sheetLead(liveParts.before)) : ''}
+          after={liveParts.after ? renderMarkdown(liveParts.after) : ''}
+          logo={clubLogo}
+          columns={chartColumns}
+          markdown={evaluationLive}
+          marker={skillsMarker}
+        />
+      {/if}
     </div>
   {:else if openedCategory && currentPlayer}
-    <PortraitCard class="mb-6" photo={playerPhoto} name={currentPlayer.name} editable={$canEdit} onphoto={onPlayerPhoto} onname={(value) => renamePlayer(currentPlayer.id, value)} onerror={reportPhoto} />
+    <PortraitCard class="mb-6" photo={playerPhoto} name={currentPlayer.name} editable={$canEdit} menuInText onphoto={onPlayerPhoto} onname={(value) => renamePlayer(currentPlayer.id, value)} onerror={reportPhoto} />
     {@render photoBanner('mb-6')}
     {@render panelTitle('Évaluations', $canEdit ? startEvaluation : undefined, 'Ajouter une évaluation')}
     <Card size="xl" class="p-6">
@@ -1269,12 +1472,44 @@ async function moveSession(id: string, dir: -1 | 1) {
     min-height: 0;
     overflow: hidden;
   }
-  .eval-split {
+  .eval-page.is-editing {
+    display: flex;
+    flex-direction: column;
     height: calc(100dvh - 12.5rem);
     min-height: 22rem;
   }
-  :global(.is-wide) .eval-split { --split-left: 28rem; }
-  .eval-frame,
+  :global(.is-wide) .eval-page.is-editing { --split-left: 28rem; }
+  .eval-bar {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 2.25rem;
+    margin-bottom: 0.75rem;
+  }
+  .eval-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: auto;
+  }
+  .col-count {
+    font-size: 0.85rem;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .eval-frame {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--color-default-medium);
+    border-radius: var(--radius-base);
+    background: var(--color-neutral-primary);
+  }
+  .eval-pane,
   .eval-charts-pane {
     display: flex;
     flex-direction: column;
@@ -1286,54 +1521,42 @@ async function moveSession(id: string, dir: -1 | 1) {
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
-    overflow-x: scroll;
-    overflow-y: auto;
+    overflow: auto;
+    scrollbar-gutter: stable;
     overscroll-behavior: contain;
   }
   .eval-charts-pane { position: relative; }
-  .eval-tools {
-    position: sticky;
-    top: 0.45rem;
-    z-index: 30;
-    display: flex;
-    justify-content: flex-end;
-    align-items: flex-start;
-    gap: 0.25rem;
-    height: 0;
-    margin-top: 0.45rem;
-    margin-right: 2rem;
-    overflow: visible;
-    pointer-events: none;
-  }
-  .eval-tools :global(button),
-  .eval-tools :global([role="menu"]) { pointer-events: auto; }
   .eval-zoom {
-    position: sticky;
-    top: 0.45rem;
+    position: absolute;
     z-index: 5;
-    display: flex;
-    justify-content: flex-end;
-    align-items: flex-start;
-    gap: 0.25rem;
-    height: 0;
-    margin-top: 0.45rem;
-    margin-right: 2rem;
-    overflow: visible;
-    opacity: 0;
+    top: 0.55rem;
+    right: 0.55rem;
     pointer-events: none;
   }
-  .eval-charts-pane:hover .eval-zoom { opacity: 1; }
-  .eval-charts-pane:hover .eval-zoom :global(button) { pointer-events: auto; }
-  .eval-zoom-reset {
-    height: 1.25rem;
-    padding: 0 0.45rem;
-    border-radius: 0.375rem;
-    background: var(--color-brand);
-    color: white;
+  .zoom {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 1.9rem;
+    border: 1px solid color-mix(in srgb, var(--color-heading) 12%, transparent);
+    border-radius: 999px;
+    padding: 0 0.8rem;
+    color: #14532d;
+    background: rgba(255, 255, 255, 0.94);
     font-size: 0.75rem;
-    line-height: 1.25rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    line-height: 1;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    cursor: pointer;
+    pointer-events: auto;
+    transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
   }
-  .eval-zoom-reset:hover { background: var(--color-brand-strong); color: white; }
+  .zoom:hover {
+    border-color: #166534;
+    box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12);
+    transform: translateY(-1px);
+  }
   .eval-md { padding: 1rem; font-size: 0.975rem; line-height: 1.5; }
   .eval-md :global(h1) { margin: 0 0 0.75rem; font-size: 1.15rem; font-weight: 700; }
   .eval-md :global(h2) { margin: 0.9rem 0 0.3rem; font-size: 1rem; font-weight: 650; }
@@ -1346,15 +1569,12 @@ async function moveSession(id: string, dir: -1 | 1) {
     z-index: 20;
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    padding: 0.35rem 1rem 0.85rem;
+    gap: 0.65rem;
   }
-  .eval-date-label,
   .eval-date-value {
     font-size: 0.95rem;
     line-height: 1.2;
   }
-  .eval-date-label { font-weight: 650; }
   .eval-date :global([data-scope="datepicker"]) { display: flex; }
   .eval-date :global([data-scope="datepicker"] > .relative) {
     display: flex;
@@ -1373,21 +1593,28 @@ async function moveSession(id: string, dir: -1 | 1) {
   .eval-date :global(button[data-part="trigger"]) {
     position: static;
     display: inline-flex;
+    box-sizing: border-box;
     align-items: center;
     justify-content: center;
-    width: 1.75rem;
-    height: 1.75rem;
+    width: 2.25rem;
+    height: 2.25rem;
+    min-width: 2.25rem;
+    min-height: 2.25rem;
     padding: 0;
-    border-radius: 0.375rem;
-    background: var(--color-brand);
-    color: white;
+    border: 1px solid var(--color-default-medium);
+    border-radius: 9999px;
+    background: var(--color-neutral-primary);
+    color: var(--color-heading);
+    box-shadow: none;
   }
   .eval-date :global(button[data-part="trigger"]:hover) {
-    background: var(--color-brand-strong);
-    color: white;
+    background: var(--color-neutral-primary);
+    color: var(--color-heading);
   }
   .eval-date :global(button[data-part="trigger"] svg) {
-    color: white;
+    width: 1rem;
+    height: 1rem;
+    color: currentColor;
   }
   .eval-editor {
     display: flex;

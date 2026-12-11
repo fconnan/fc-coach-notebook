@@ -139,7 +139,7 @@ export interface DrillFields {
   area?: string;
   headcount?: string;
   equipment?: string;
-  /** Ligne `- Difficulté : 2/5` du procédé. */
+  /** Ligne `- Difficulté: 2` du procédé. */
   difficulty?: string;
   /** Case Déplacement : une valeur non vide la coche. */
   moving?: string;

@@ -324,7 +324,7 @@ async function readPlayerSheet(seasonId: string, player: string, evaluation: str
     : path.join(playerDir, 'content.md');
   if (!file) return json({ error: 'Date invalide.' }, { status: 400 });
   try {
-    return json({ markdown: await readFile(indexFile(), 'utf8') });
+    return json({ markdown: await readFile(file, 'utf8') });
   } catch {
     return json({ error: 'Cette fiche n’existe pas.' }, { status: 404 });
   }

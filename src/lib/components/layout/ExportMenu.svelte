@@ -1,7 +1,7 @@
 <script lang="ts">
 import { onMount } from 'svelte';
 import { Alert, Button, Modal } from 'flowbite-svelte';
-import { listExports, prepareExport, type ExportOffer, type PrintOrientation } from '$lib/export/run';
+import { listExports, prepareExport, type ExportOffer, type ExportReport, type PreparedExport, type PrintOrientation } from '$lib/export/run';
 
 export type ExportMenuItem = {
   key: string;
@@ -14,6 +14,7 @@ export type ExportMenuItem = {
 export type ExportMenuControl = {
   items: ExportMenuItem[];
   run: (name: string, format: string, orientation?: PrintOrientation, ids?: string[]) => void;
+  show: (title: string, format: string, prepare: (report: ExportReport) => Promise<PreparedExport>) => void;
 };
 
 let { only = [], control = $bindable<ExportMenuControl | null>(null) }: { only?: string[]; control?: ExportMenuControl | null } = $props();
@@ -55,37 +56,41 @@ let exportOffers = $state<ExportOffer[]>([]);
     exportError = '';
   }
 
-async function runExport(name: string, format: string, orientation: PrintOrientation = 'landscape', ids?: string[]) {
+async function showExport(title: string, format: string, prepare: (report: ExportReport) => Promise<PreparedExport>) {
   const mine = ++exportTicket;
-  const chosen = ids ?? only;
   exportReady = null;
-    exportFormat = format;
-    releaseExport();
-    exportError = '';
-    exportLabel = 'Préparation';
-    exportDone = 0;
-    exportTotal = 1;
-    exportBusy = true;
-    exportTitle = `${name.toUpperCase()} : ${format.toUpperCase()}`;
-    exportDialog = true;
-    try {
-      const file = await prepareExport(name, format, (done, total, label) => {
-        if (mine !== exportTicket) return;
-        exportDone = done;
-        exportTotal = total;
-        exportLabel = label;
-      }, orientation, chosen);
+  exportFormat = format;
+  releaseExport();
+  exportError = '';
+  exportLabel = 'Préparation';
+  exportDone = 0;
+  exportTotal = 1;
+  exportBusy = true;
+  exportTitle = title;
+  exportDialog = true;
+  try {
+    const file = await prepare((done, total, label) => {
       if (mine !== exportTicket) return;
-      exportUrl = URL.createObjectURL(file.blob);
-      exportReady = { filename: file.filename, warning: file.warning || '' };
-      exportDone = exportTotal;
-    } catch (error) {
-      if (mine !== exportTicket) return;
-      exportError = error instanceof Error ? error.message : 'Export impossible';
-    } finally {
-      if (mine === exportTicket) exportBusy = false;
-    }
+      exportDone = done;
+      exportTotal = total;
+      exportLabel = label;
+    });
+    if (mine !== exportTicket) return;
+    exportUrl = URL.createObjectURL(file.blob);
+    exportReady = { filename: file.filename, warning: file.warning || '' };
+    exportDone = exportTotal;
+  } catch (error) {
+    if (mine !== exportTicket) return;
+    exportError = error instanceof Error ? error.message : 'Export impossible';
+  } finally {
+    if (mine === exportTicket) exportBusy = false;
   }
+}
+
+async function runExport(name: string, format: string, orientation: PrintOrientation = 'landscape', ids?: string[]) {
+  const chosen = ids ?? only;
+  await showExport(`${name.toUpperCase()} : ${format.toUpperCase()}`, format, report => prepareExport(name, format, report, orientation, chosen));
+}
 
   function downloadExport() {
     if (!exportReady || !exportUrl) return;
@@ -120,7 +125,8 @@ $effect(() => {
   }));
   control = {
     items,
-    run: (name, format, orientation = 'landscape', ids) => { void runExport(name, format, orientation, ids); }
+    run: (name, format, orientation = 'landscape', ids) => { void runExport(name, format, orientation, ids); },
+    show: (title, format, prepare) => { void showExport(title, format, prepare); }
   };
 });
 

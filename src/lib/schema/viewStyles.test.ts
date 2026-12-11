@@ -16,8 +16,8 @@ assert.equal(readSettings(null), null);
 assert.equal(readSettings({ params: {}, extra: true }), null);
 assert.equal(readSettings({ toolbar: [{ name: '', items: [] }] }), null);
 assert.equal(readSettings({ toolbar: [{ name: 'A', items: [{ 'mauvais id': {} }] }] }), null);
-assert.deepEqual(readSettings({}), { params: {}, toolbar: [], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES });
-assert.deepEqual(readSettings({ hidden: ['ok', 1] }), { params: {}, toolbar: [], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES });
+assert.deepEqual(readSettings({}), { params: {}, toolbar: [], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES, logo: '', columns: 3 });
+assert.deepEqual(readSettings({ hidden: ['ok', 1] }), { params: {}, toolbar: [], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES, logo: '', columns: 3 });
 assert.deepEqual(readSettings({
   params: { player: { shape: 'arms' } },
   hidden: ['player.orange'],
@@ -32,7 +32,7 @@ assert.deepEqual(readSettings({
   speed,
   visibility,
   ...look,
-  properties: DEFAULT_PROPERTIES
+  properties: DEFAULT_PROPERTIES, logo: '', columns: 3
 });
 
 const settings = readSettings({
@@ -50,7 +50,7 @@ assert.match(text, /items: \[ object\.cone \]/);
 assert.deepEqual(readSettings(parse(text)), settings);
 
 const prefixed = readSettings({ toolbar: [{ name: 'Flèches', prefix: 'arrow' }] });
-assert.deepEqual(prefixed, { params: {}, toolbar: [{ name: 'Flèches', prefix: 'arrow', items: [] }], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES });
+assert.deepEqual(prefixed, { params: {}, toolbar: [{ name: 'Flèches', prefix: 'arrow', items: [] }], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES, logo: '', columns: 3 });
 assert.equal(readSettings({ toolbar: [{ name: 'Flèches', prefix: 'arrow bad' }] }), null);
 const prefixedText = formatSettings(prefixed!);
 assert.match(prefixedText, /prefix: arrow \}/);
@@ -58,7 +58,7 @@ assert.equal(prefixedText.includes('items:'), false);
 assert.deepEqual(readSettings(parse(prefixedText)), prefixed);
 
 const varied = readSettings({ toolbar: [{ name: 'Joueurs', prefix: 'player', vary: 'team' }] });
-assert.deepEqual(varied, { params: {}, toolbar: [{ name: 'Joueurs', prefix: 'player', vary: ['team'], items: [] }], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES });
+assert.deepEqual(varied, { params: {}, toolbar: [{ name: 'Joueurs', prefix: 'player', vary: ['team'], items: [] }], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES, logo: '', columns: 3 });
 const many = readSettings({ toolbar: [{ name: 'Joueurs', vary: ['team', 'shape'] }] });
 assert.deepEqual(many?.toolbar[0].vary, ['team', 'shape']);
 assert.equal(readSettings({ toolbar: [{ name: 'Joueurs', vary: 'team bad' }] }), null);
@@ -110,6 +110,14 @@ assert.equal(readSettings({ pitch: 'tacti.app' })?.pitch, 'tacti.app');
 assert.equal(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stripe: '#223344', shade: '#334455', lines: 0, ink: '#ffffff' }] })?.pitches[0].lines, 0);
 assert.equal(readSettings({ pitches: [{ name: 'bad', around: 'green', stripe: '#223344', shade: '#334455', lines: 1, ink: '#ffffff' }] }), null);
 assert.match(formatSettings(readSettings({})!), /pitch: tactical-board/);
+assert.equal(readSettings({ logo: 'https://vernfoot.fr/logo.jpg' })?.logo, 'https://vernfoot.fr/logo.jpg');
+assert.equal(readSettings({ logo: 'javascript:alert(1)' }), null);
+assert.match(formatSettings(readSettings({ logo: 'https://vernfoot.fr/logo.jpg' })!), /logo: https:\/\/vernfoot.fr\/logo.jpg/);
+assert.equal(readSettings({})?.columns, 3);
+assert.equal(readSettings({ columns: 2 })?.columns, 2);
+assert.equal(readSettings({ columns: 5 }), null);
+assert.doesNotMatch(formatSettings(readSettings({ columns: 3 })!), /^columns:/m);
+assert.match(formatSettings(readSettings({ columns: 2 })!), /^columns: 2$/m);
 
 const round = readSettings({
   toolbar: [{ name: 'Joueurs', prefix: 'player', vary: ['team'] }],

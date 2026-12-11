@@ -1,5 +1,6 @@
 <script lang="ts">
-  import EvaluationCharts from '$lib/components/layout/EvaluationCharts.svelte';
+  import BilanSheet from '$lib/components/layout/BilanSheet.svelte';
+  import { sheetLead } from '$lib/workspace/evaluation';
   import { renderMarkdown } from '$lib/workspace/markdownHtml';
   import { expectPrintParts, printDoc, printLandscape } from './print';
   import PrintSchema from './PrintSchema.svelte';
@@ -35,19 +36,18 @@
         </article>
       {/each}
     {:else}
-      <header class="print-player">
-        {#if doc.photo}<img src={doc.photo} alt="" />{/if}
-        <div>
-          <h1>{doc.name}</h1>
-          {#if doc.date}<p>{doc.date}</p>{/if}
-          {#if doc.context}<p>{doc.context}</p>{/if}
-        </div>
-      </header>
-      {#if doc.before}<div class="md">{@html renderMarkdown(doc.before)}</div>{/if}
-      <div class="print-charts">
-        <EvaluationCharts markdown={doc.markdown} marker={doc.marker} zoom={1} />
-      </div>
-      {#if doc.after}<div class="md">{@html renderMarkdown(doc.after)}</div>{/if}
+      <BilanSheet
+        name={doc.name}
+        photo={doc.photo}
+        date={doc.date}
+        context={doc.context}
+        lead={sheetLead(doc.before) ? renderMarkdown(sheetLead(doc.before)) : ''}
+        after={doc.after ? renderMarkdown(doc.after) : ''}
+        logo={doc.logo}
+        columns={doc.columns}
+        markdown={doc.markdown}
+        marker={doc.marker}
+      />
     {/if}
   </div>
 {/if}

@@ -131,7 +131,7 @@ export async function buildExportContext(onSchema?: (index: number, name: string
     exercises.push({
       id: page.id,
       name: page.name,
-      kind: drill.kind || '',
+      kind: page.name,
       method: drill.method || '',
       duration: drill.duration || '',
       area: drill.area || '',

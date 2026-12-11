@@ -53,7 +53,9 @@ const stored = readSettings(parse(formatSettings({
   pitches: DEFAULT_PITCHES,
   speed: { ...ACTION_SPEED },
   visibility: DEFAULT_VISIBILITY,
-  properties: DEFAULT_PROPERTIES
+  properties: DEFAULT_PROPERTIES,
+  logo: '',
+  columns: 3
 })));
 assert.equal(stored?.visibility.thumb.line, 1);
 

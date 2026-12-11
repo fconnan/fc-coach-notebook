@@ -28,6 +28,8 @@ export type PrintDoc =
       after: string;
       markdown: string;
       marker: SkillsMarker | null;
+      logo: string;
+      columns: number;
     };
 
 export const printDoc = writable<PrintDoc | null>(null);
@@ -112,6 +114,21 @@ const PAGE_STYLE = `
     font-weight: 600;
   }
   .chart-card svg { display: block; width: 100%; height: auto; }
+  .bilan .graphs .charts {
+    display: grid;
+    grid-template-columns: repeat(var(--chart-cols, 3), minmax(0, 1fr));
+    width: 100%;
+    gap: 4mm;
+    margin: 0;
+    padding: 0;
+    font-size: 11pt;
+  }
+  .bilan .chart-card {
+    display: flex;
+    flex-direction: column;
+    width: auto;
+    margin: 0;
+  }
   .wait { margin: 2rem; }
   @media screen {
     body { background: #e6e8ee; }
@@ -175,6 +192,21 @@ async function embedImages(root: Element) {
       /* L'adresse d'origine reste en place. */
     }
   }));
+}
+
+function cssColor(value: string): string {
+  const color = value.trim();
+  if (!color || color.length > 80 || !/^[#(),.%\w\s/+-]+$/.test(color)) return '';
+  return color;
+}
+
+/** Page HTML autonome : le nœud est copié, et ses images sont incluses. */
+export async function standalonePage(title: string, node: Element): Promise<string> {
+  const clone = node.cloneNode(true) as Element;
+  await embedImages(clone);
+  const brand = cssColor(getComputedStyle(document.documentElement).getPropertyValue('--color-brand'));
+  const paint = brand ? `<style>:root{--color-brand:${brand};}</style>` : '';
+  return pageHtml(title, paint + clone.outerHTML);
 }
 
 function publishPage(html: string) {

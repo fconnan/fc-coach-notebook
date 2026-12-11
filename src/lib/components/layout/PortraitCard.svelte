@@ -10,6 +10,7 @@ import ActionMenu from './ActionMenu.svelte';
     onphoto,
     onname,
     onerror,
+    menuInText = false,
     class: className = ''
   } = $props<{
     photo?: string;
@@ -18,6 +19,7 @@ import ActionMenu from './ActionMenu.svelte';
     onphoto?: (file: File) => void | Promise<void>;
     onname?: (name: string) => void | Promise<string | null | void>;
     onerror?: (message: string) => void;
+    menuInText?: boolean;
     class?: string;
   }>();
 
@@ -139,19 +141,26 @@ let fileInput = $state<HTMLInputElement | null>(null);
 
 <svelte:window onpaste={pastedImage} />
 
+{#snippet editMenu()}
+  <div class="absolute end-3 top-3 z-10">
+    <ActionMenu>
+      <button type="button" role="menuitem" onclick={openEdit}>
+        <PenOutline class="h-4 w-4 shrink-0" />
+        Modifier
+      </button>
+    </ActionMenu>
+  </div>
+{/snippet}
+
 <Card size="xl" class="overflow-hidden p-0 {className}">
   <div class="panel relative flex flex-col sm:flex-row sm:items-stretch">
-    {#if editable}
-    <div class="absolute end-3 top-3 z-10">
-      <ActionMenu>
-        <button type="button" role="menuitem" onclick={openEdit}>
-          <PenOutline class="h-4 w-4 shrink-0" />
-          Modifier
-        </button>
-      </ActionMenu>
-    </div>
+    {#if editable && !menuInText}
+      {@render editMenu()}
     {/if}
-    <div class="flex min-w-0 flex-1 items-center gap-2 px-4 py-4 pe-16 sm:px-6">
+    <div class="relative flex min-w-0 flex-1 items-center gap-2 px-4 py-4 pe-16 sm:px-6">
+      {#if editable && menuInText}
+        {@render editMenu()}
+      {/if}
       <p class="min-w-0 text-2xl font-semibold break-words text-heading">{name}</p>
     </div>
     <div class="shot relative aspect-square w-full shrink-0 sm:aspect-auto sm:h-44 sm:w-44">
