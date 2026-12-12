@@ -10,7 +10,7 @@
   import { matches } from '$lib/utils/search';
   import { Alert, Button, Card, Heading, TableBody, TableBodyCell, TableBodyRow, TableHead, TableHeadCell } from 'flowbite-svelte';
 import ExportMenu, { type ExportMenuControl } from './ExportMenu.svelte';
-import { ArrowRightOutline, BarsOutline, FileCopyOutline, FileExportOutline, PenOutline, PlusOutline, TableColumnOutline, TrashBinOutline } from 'flowbite-svelte-icons';
+import { ArrowRightOutline, BarsOutline, ChevronDownOutline, CloseOutline, FileCopyOutline, FileExportOutline, FloppyDiskOutline, PenOutline, PlusOutline, TableColumnOutline, TrashBinOutline } from 'flowbite-svelte-icons';
 import ActionMenu from './ActionMenu.svelte';
 import AddExerciseButton from './AddExerciseButton.svelte';
 import ConfirmDelete, { plural, type DeleteRequest } from './ConfirmDelete.svelte';
@@ -230,6 +230,19 @@ function openPractice(id: string) {
   <SessionText registerActions={rememberSession}>
     {#snippet toolbar()}
     <div class="flex shrink-0 items-center gap-2">
+    {#if planning && shown === 'table' && editingPick}
+      <Button class="bar-icon" color="brand" aria-label="Sauver" title="Sauver" onclick={() => { void savePick(); }}>
+        <FloppyDiskOutline class="h-4 w-4" />
+      </Button>
+      <Button class="bar-icon" color="alternative" aria-label="Annuler" title="Annuler" onclick={() => { void cancelPick(); }}>
+        <CloseOutline class="h-4 w-4" />
+      </Button>
+    {/if}
+    {#if planning && $navLeaf && $canEdit}
+      <Button class="bar-icon" color="alternative" aria-label="Modifier" title="Modifier" onclick={() => { void sessionActions?.edit(); }}>
+        <PenOutline class="h-4 w-4" />
+      </Button>
+    {/if}
     <div class="hidden items-center gap-2 sm:flex" aria-label="Affichage des exercices">
       <Button class="bar-icon" color={view === 'table' ? 'brand' : 'alternative'} aria-label="Tableau" title="Tableau" aria-pressed={view === 'table'} onclick={() => { void showView(view === 'table' ? 'sheets' : 'table'); }}>
         <TableColumnOutline class="h-4 w-4" />
@@ -255,7 +268,7 @@ function openPractice(id: string) {
       {#if planning && shown === 'table' && !editingPick && $canEdit}
         <button type="button" role="menuitem" onclick={startPick}>
           <PenOutline class="h-4 w-4 shrink-0" />
-          Éditer
+          Modifier
         </button>
       {/if}
       {#each exportControl?.items ?? [] as item (item.key)}
@@ -269,23 +282,7 @@ function openPractice(id: string) {
     {/snippet}
   </SessionText>
 
-  <div class="flex items-center justify-between gap-3">
-    <Heading tag="h2" class="text-xl">Procédés</Heading>
-    <div class="flex items-center gap-3">
-      {#if planning && shown === 'table' && editingPick}
-        <label class="text-sm">Difficulté
-          <select class="ms-1 rounded-base border border-default-medium bg-neutral-primary-soft px-2 py-1" bind:value={level}>
-            <option value="">Toutes</option>
-            {#each ['1', '2', '3', '4', '5'] as rank (rank)}
-              <option value={rank}>{rank}</option>
-            {/each}
-          </select>
-        </label>
-        <Button size="sm" color="brand" onclick={() => { void savePick(); }}>Sauver</Button>
-        <Button size="sm" color="alternative" onclick={() => { void cancelPick(); }}>Annuler</Button>
-      {/if}
-    </div>
-  </div>
+  <Heading tag="h2" class="text-xl">Procédés</Heading>
 
   {#snippet pickBox(id: string, name: string)}
     <input
@@ -303,6 +300,21 @@ function openPractice(id: string) {
       {#if drag.error}<Alert color="red" class="mb-3">{drag.error}</Alert>{/if}
       {#if pickError}<Alert color="red" class="mb-3">{pickError}</Alert>{/if}
       <SearchTable bind:query placeholder="Rechercher un procédé">
+        {#snippet actions()}
+          {#if planning && editingPick}
+            <label class="level-filter">Difficulté
+              <span class="level-select">
+                <select aria-label="Difficulté" bind:value={level}>
+                  <option value="">Toutes</option>
+                  {#each ['1', '2', '3', '4', '5'] as rank (rank)}
+                    <option value={rank}>{rank}</option>
+                  {/each}
+                </select>
+                <ChevronDownOutline />
+              </span>
+            </label>
+          {/if}
+        {/snippet}
         <TableHead>
           {#if editingPick}<TableHeadCell class="w-12 px-3"></TableHeadCell>{/if}
           <TableHeadCell class="w-20 px-3">Ordre</TableHeadCell>
@@ -437,6 +449,37 @@ function openPractice(id: string) {
 
 <style>
   .pick { accent-color: var(--color-brand); }
+  :global([data-scope="table-search"] [data-part="inner"]:has(.level-filter)) { justify-content: flex-start; }
+  .level-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.875rem;
+    white-space: nowrap;
+  }
+  .level-select { position: relative; display: inline-flex; align-items: center; }
+  .level-select select {
+    appearance: none;
+    -webkit-appearance: none;
+    field-sizing: content;
+    min-width: calc(6ch + 2.75rem);
+    padding: 0.45rem 2.15rem 0.45rem 0.75rem;
+    border: 1px solid var(--color-default-medium);
+    border-radius: var(--radius-base);
+    background: var(--color-neutral-primary-soft);
+    color: var(--color-heading);
+    font: inherit;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+  .level-select :global(svg) {
+    position: absolute;
+    right: 0.6rem;
+    width: 0.85rem;
+    height: 0.85rem;
+    pointer-events: none;
+    color: var(--color-body);
+  }
   .export-list {
     position: absolute;
     z-index: 20;

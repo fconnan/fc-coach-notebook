@@ -10,21 +10,33 @@ function field(source: object, key: string): string {
   return value === undefined || value === null ? '' : String(value);
 }
 
-function labelCell(text: string): boolean {
-  const plain = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-  return plain.includes('evaluation') || plain.includes('observation');
+function plainLabel(value: string): string {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 }
 
-function writeValue(table: Element, row: number, col: number, text: string) {
+/** Le texte déjà présent dans la cellule est le titre : il désigne la section du markdown. */
+function titledBody(label: string, sections: { title: string; body: string }[]): string | null {
+  const current = plainLabel(label);
+  if (!current) return null;
+  const found = sections.find(section => {
+    const title = plainLabel(section.title);
+    return title.length > 0 && (current === title || current.startsWith(`${title}\n`) || current.startsWith(`${title} `));
+  });
+  return found ? found.body : null;
+}
+
+function writeValue(table: Element, row: number, col: number, text: string, sections: { title: string; body: string }[]) {
   const found = takeRow(table, row);
   if (!found) return;
   const cell = cellAt(found, col);
   if (!cell) return;
   const current = readText(cell);
-  if (current && labelCell(current)) {
-    if (text.trim()) appendText(cell, text);
+  const body = titledBody(current, sections);
+  if (body !== null) {
+    if (body.trim()) appendText(cell, body);
     return;
   }
+  if (current.trim() && !text.trim()) return;
   setText(cell, text);
 }
 
@@ -135,7 +147,7 @@ export function fillSheet(
 
   for (const cell of map.cells) {
     const at = parseAddress(cell.at);
-    writeValue(table, at.row, at.col, field(ctx, cell.value));
+    writeValue(table, at.row, at.col, field(ctx, cell.value), ctx.bilan);
   }
 
   const pictures: string[] = [];
@@ -156,7 +168,7 @@ export function fillSheet(
         pictures.push(href);
         continue;
       }
-      writeValue(table, row, at.col, cellText(exercise, cell.value));
+      writeValue(table, row, at.col, cellText(exercise, cell.value), []);
     }
     if (map.legend) paintLegend(table, map.legend, i, map.blocks.step, map.sheet, legends[i], files, pictures);
   }

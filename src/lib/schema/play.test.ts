@@ -348,6 +348,37 @@ assert.ok(Math.abs(heldBall.start - heldLead.end) < 1e-6, `la passe n'attend pas
 assert.ok(Math.abs(heldCourse.end - heldBall.end) < 1e-6, `la course arrive avec le ballon ${heldCourse.end}`);
 assert.ok(heldCourse.start > 0.2, 'la course part plus tard');
 assert.ok(Math.abs((heldCourse.end - heldCourse.start) - 4 / ACTION_SPEED.run) < 1e-6, 'sa vitesse ne change pas');
+const oneTwo = resolvePlay([
+  player({
+    id: 'blue:1',
+    x: 0,
+    y: 0,
+    ball: true,
+    actions: [act({ kind: 'pass', to: { team: 'blue', name: '2', at: 'start' }, ref: 'go' })]
+  }),
+  player({
+    id: 'blue:2',
+    x: 10,
+    y: 0,
+    actions: [
+      act({ kind: 'dribble', to: { x: 10, y: 8 }, ref: 'carry' }),
+      act({ kind: 'pass', to: { team: 'blue', name: '1', at: 'start' }, ref: 'back' })
+    ]
+  })
+], []);
+const go = oneTwo.actions.find(item => item.ref === 'go');
+const carry = oneTwo.actions.find(item => item.ref === 'carry');
+const back = oneTwo.actions.find(item => item.ref === 'back');
+assert.ok(go && carry && back);
+assert.equal(go.invalid, undefined);
+assert.equal(carry.invalid, undefined);
+assert.equal(back.invalid, undefined);
+assert.ok(go.start < 1e-6, `la première passe part tout de suite ${go.start}`);
+assert.ok(Math.abs(carry.start - go.end) < 1e-6, 'la conduite attend le ballon');
+assert.ok(Math.abs(back.start - carry.end) < 1e-6, 'la remise part après la conduite');
+assert.ok(Math.abs(back.to.x) < 1e-6 && Math.abs(back.to.y) < 1e-6, 'la remise revient au placement');
+assert.equal(oneTwo.sampleAt(back.end).balls[0]?.carrier, 'blue:1');
+assert.ok(oneTwo.duration < 8, `le un-deux ne se décale pas ${oneTwo.duration}`);
 const missing = resolvePlay([
   { ...passer, actions: [act({ kind: 'pass', to: { team: 'blue', name: '11', at: 'absent' }, ref: 'p' })] },
   receiver

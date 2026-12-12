@@ -4,7 +4,7 @@
   import { Alert, Button, Input, Label, Modal, Navbar, NavBrand } from 'flowbite-svelte';
   import { ArrowLeftToBracketOutline, ArrowRightToBracketOutline, CogOutline, DotsHorizontalOutline, ExpandOutline, MinimizeOutline, MoonOutline, SunOutline } from 'flowbite-svelte-icons';
   import { onMount } from 'svelte';
-  import { readSettings, replaceSettings, settingsAsk } from '$lib/schema/viewStyles';
+  import { loadPalette, readSettings, replaceSettings, settingsAsk } from '$lib/schema/viewStyles';
   import { refreshWorkspace, showHome, showSettings, workspaceOpen } from '$lib/workspace/state';
   import {
     account,
@@ -88,6 +88,7 @@
 
   onMount(() => {
     let stop = false;
+    void loadPalette();
     void (async () => {
       try {
         const response = await fetch('/api/settings');

@@ -43,6 +43,8 @@
     ondblclick = undefined as ((event: MouseEvent) => void) | undefined,
     oncontextmenu = undefined as ((event: MouseEvent) => void) | undefined,
     onclick = undefined as ((event: MouseEvent) => void) | undefined,
+    onpinch = undefined as ((ids: number[]) => void) | undefined,
+    onfinger = undefined as (() => void) | undefined,
     sheet = $bindable<HTMLDivElement | null>(null),
     lens = $bindable<HTMLDivElement | null>(null),
     home = $bindable(true),
@@ -69,6 +71,10 @@
     ondblclick?: (event: MouseEvent) => void;
     oncontextmenu?: (event: MouseEvent) => void;
     onclick?: (event: MouseEvent) => void;
+    /** Deux doigts : annule le geste d’objet déjà commencé. */
+    onpinch?: (ids: number[]) => void;
+    /** Un doigt : ferme le menu, sans sélectionner. */
+    onfinger?: () => void;
     sheet?: HTMLDivElement | null;
     lens?: HTMLDivElement | null;
     /** Vrai quand le cadrage est déjà celui de Fit Zoom. */
@@ -610,10 +616,26 @@
     if (!host || !root || !frame) return;
     event.preventDefault();
     const delta = wheelPixels(event, host.clientWidth, host.clientHeight);
-    if (!delta.x && !delta.y) return;
+    slideBy(delta.x, delta.y);
+  }
+
+  /** Décale la vue. Un déplacement écran positif pousse la caméra dans ce sens. */
+  function slideBy(dx: number, dy: number) {
+    if (!dx && !dy) return;
+    const host = lens;
+    const root = rootOf();
+    const frame = root ? frameOf(root) : null;
+    if (!host || !root || !frame || !ruled || !camera) {
+      if (host && !ruled) {
+        host.scrollLeft -= dx;
+        host.scrollTop -= dy;
+        untrack(() => onview?.());
+      }
+      return;
+    }
     const next = limitPan(
       camera,
-      { ...panByScreen(camera, frame, host.clientWidth, host.clientHeight, delta.x, delta.y, poseOf()), ppm: camera.ppm },
+      { ...panByScreen(camera, frame, host.clientWidth, host.clientHeight, dx, dy, poseOf()), ppm: camera.ppm },
       host.clientWidth,
       host.clientHeight,
       contentSolids(root, frame),
@@ -628,22 +650,17 @@
     untrack(() => onview?.());
   }
 
-  function zoomAt(event: WheelEvent) {
-    event.preventDefault();
+  function zoomToward(clientX: number, clientY: number, nextPpm: number, world: { x: number; y: number } | null) {
     const host = lens;
     if (!host || !sheet) return;
     if (ruled && camera && basePpm) {
       const root = rootOf();
       const frame = root ? frameOf(root) : null;
-      const world = worldAt(event);
       if (!root || !frame || !world) return;
-      let delta = event.deltaY;
-      if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
-      else if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= host.clientHeight;
-      const next = camera.ppm * Math.exp(-delta * 0.0018);
-      if (!Number.isFinite(next) || next <= 0) return;
+      const ppm = nextPpm;
+      if (!Number.isFinite(ppm) || ppm <= 0) return;
       const rect = host.getBoundingClientRect();
-      const aimed = zoomAbout(camera, frame, rect.width, rect.height, event.clientX - rect.left, event.clientY - rect.top, world, next, poseOf());
+      const aimed = zoomAbout(camera, frame, rect.width, rect.height, clientX - rect.left, clientY - rect.top, world, ppm, poseOf());
       camera.ppm = aimed.ppm;
       camera.worldX = aimed.worldX;
       camera.worldY = aimed.worldY;
@@ -655,15 +672,12 @@
     }
     const origin = fitted ?? { w: sheet.clientWidth, h: sheet.clientHeight };
     if (!origin.w || !origin.h) return;
-    let delta = event.deltaY;
-    if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
-    else if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= host.clientHeight;
-    const next = zoom * Math.exp(-delta * 0.0018);
+    const next = nextPpm;
     if (!Number.isFinite(next) || next <= 0) return;
     const ratio = next / zoom;
     const rect = host.getBoundingClientRect();
-    const offsetX = event.clientX - rect.left;
-    const offsetY = event.clientY - rect.top;
+    const offsetX = clientX - rect.left;
+    const offsetY = clientY - rect.top;
     const anchorX = offsetX + host.scrollLeft;
     const anchorY = offsetY + host.scrollTop;
     if (!fitted) fitted = origin;
@@ -673,6 +687,51 @@
       host.scrollTop = anchorY * ratio - offsetY;
       untrack(() => onview?.());
     });
+  }
+
+  function zoomAt(event: WheelEvent) {
+    event.preventDefault();
+    const host = lens;
+    if (!host) return;
+    let delta = event.deltaY;
+    if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
+    else if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= host.clientHeight;
+    const factor = Math.exp(-delta * 0.0018);
+    const current = ruled && camera ? camera.ppm : zoom;
+    zoomToward(event.clientX, event.clientY, current * factor, worldAt(event));
+  }
+
+  /** Un doigt sur un objet (pas le terrain) doit le saisir, pas faire défiler la vue. */
+  function touchGrabs(root: ParentNode, event: PointerEvent): boolean {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || !root.contains(target)) return false;
+    if (target.closest('[data-knot="1"], [data-shape-ui], [data-box-handle], [data-rotate], [data-resize], #svg-selection')) return true;
+    const kind = target.closest('[data-kind]')?.getAttribute('data-kind') || '';
+    if (kind === 'player' || kind === 'arrow' || kind === 'zone' || kind === 'mark' || kind === 'svg') return true;
+    const picked = target.closest('[data-pick], [data-zone], [data-field]');
+    const ref = picked?.getAttribute('data-pick') || picked?.getAttribute('data-zone') || picked?.getAttribute('data-field') || '';
+    if (ref && !/(?:^|\/)pitch(?:\.|\/|$)/.test(ref)) return true;
+    const near = (selector: string, pad: number) => {
+      for (const el of root.querySelectorAll(selector)) {
+        if (!(el instanceof Element)) continue;
+        if (el.closest('[data-knots]')?.getAttribute('display') === 'none') continue;
+        const box = el.getBoundingClientRect();
+        if (box.width < 1 && box.height < 1) continue;
+        const reach = Math.max(box.width, box.height) / 2 + pad;
+        if (Math.hypot(event.clientX - (box.left + box.width / 2), event.clientY - (box.top + box.height / 2)) <= reach) return true;
+      }
+      return false;
+    };
+    return near('[data-knot="1"]', 28) || near('[data-kind="player"]', 22);
+  }
+
+  function fingerSpan(points: Map<number, { x: number; y: number }>): { dist: number; x: number; y: number } | null {
+    const all = [...points.values()];
+    if (all.length < 2) return null;
+    const [a, b] = all;
+    const dist = Math.hypot(a.x - b.x, a.y - b.y);
+    if (!(dist > 0)) return null;
+    return { dist, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
   }
 
   $effect(() => {
@@ -701,10 +760,116 @@
 
   $effect(() => {
     const host = lens;
+    const live = editing;
     if (!host) return;
     const listen = (event: WheelEvent) => onWheel(event);
     host.addEventListener('wheel', listen, { passive: false });
-    return () => host.removeEventListener('wheel', listen);
+    const points = new Map<number, { x: number; y: number }>();
+    let pinch: { dist: number; ppm: number; world: { x: number; y: number } } | null = null;
+    let slide: { id: number; x: number; y: number; moved: boolean } | null = null;
+    let press: { id: number; x: number; y: number } | null = null;
+    let hold = 0;
+    let quiet = 0;
+    const cancelHold = () => { window.clearTimeout(hold); hold = 0; quiet = 0; };
+    const armHold = (id: number, x: number, y: number) => {
+      cancelHold();
+      quiet = id;
+      hold = window.setTimeout(() => {
+        hold = 0;
+        if (quiet !== id) return;
+        const target = document.elementFromPoint(x, y);
+        if (!(target instanceof Element)) return;
+        target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+      }, 550);
+    };
+    const track = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') return;
+      points.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    };
+    const down = (event: PointerEvent) => {
+      if (!live || event.pointerType !== 'touch') return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('[data-act]')) return;
+      track(event);
+      if (points.size >= 2) {
+        slide = null;
+        press = null;
+        cancelHold();
+        event.preventDefault();
+        event.stopPropagation();
+        untrack(() => onpinch)?.([...points.keys()]);
+        const span = fingerSpan(points);
+        const world = span ? worldAt({ clientX: span.x, clientY: span.y }) : null;
+        const ppm = camera?.ppm ?? zoom;
+        if (!span || !world || !(ppm > 0)) return;
+        pinch = { dist: span.dist, ppm, world };
+        return;
+      }
+      press = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      armHold(event.pointerId, event.clientX, event.clientY);
+      if (touchGrabs(host, event)) return;
+      slide = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+      event.stopPropagation();
+      untrack(() => onfinger)?.();
+    };
+    const move = (event: PointerEvent) => {
+      if (!points.has(event.pointerId)) return;
+      const previous = points.get(event.pointerId);
+      track(event);
+      if (pinch && points.size >= 2) {
+        event.preventDefault();
+        event.stopPropagation();
+        const span = fingerSpan(points);
+        if (!span) return;
+        const floor = (basePpm || pinch.ppm) * 0.2;
+        const ceil = (basePpm || pinch.ppm) * 12;
+        const next = Math.min(ceil, Math.max(floor, pinch.ppm * (span.dist / pinch.dist)));
+        zoomToward(span.x, span.y, next, pinch.world);
+        return;
+      }
+      if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 8) {
+        press = null;
+        cancelHold();
+      }
+      if (!slide || slide.id !== event.pointerId || points.size !== 1 || !previous) return;
+      const dx = event.clientX - previous.x;
+      const dy = event.clientY - previous.y;
+      if (!slide.moved && Math.hypot(event.clientX - slide.x, event.clientY - slide.y) < 8) return;
+      if (!slide.moved) {
+        cancelHold();
+        untrack(() => onfinger)?.();
+      }
+      slide.moved = true;
+      event.preventDefault();
+      event.stopPropagation();
+      try { host.setPointerCapture(event.pointerId); } catch { /* pointeur déjà pris */ }
+      slideBy(-dx, -dy);
+    };
+    const up = (event: PointerEvent) => {
+      points.delete(event.pointerId);
+      if (press?.id === event.pointerId) press = null;
+      if (quiet === event.pointerId || slide?.id === event.pointerId) cancelHold();
+      if (slide?.id === event.pointerId) {
+        slide = null;
+        try { if (host.hasPointerCapture(event.pointerId)) host.releasePointerCapture(event.pointerId); } catch { /* déjà lâché */ }
+      }
+      if (points.size < 2) pinch = null;
+    };
+    const blockGesture = (event: Event) => event.preventDefault();
+    host.addEventListener('pointerdown', down, { capture: true });
+    host.addEventListener('gesturestart', blockGesture);
+    window.addEventListener('pointermove', move, { capture: true });
+    window.addEventListener('pointerup', up, { capture: true });
+    window.addEventListener('pointercancel', up, { capture: true });
+    return () => {
+      host.removeEventListener('wheel', listen);
+      host.removeEventListener('pointerdown', down, { capture: true });
+      host.removeEventListener('gesturestart', blockGesture);
+      window.removeEventListener('pointermove', move, { capture: true });
+      window.removeEventListener('pointerup', up, { capture: true });
+      window.removeEventListener('pointercancel', up, { capture: true });
+      cancelHold();
+    };
   });
 </script>
 
@@ -717,6 +882,7 @@
   <div
     class="lens"
     class:compact
+    class:pinch={editing}
     bind:this={lens}
     role="presentation"
     onpointermove={ruled ? trackCursor : undefined}
@@ -786,6 +952,7 @@
     min-height: 0;
     overflow: auto;
   }
+  .lens.pinch { touch-action: none; }
   .lens.compact { flex: none; height: 7.5rem; margin: auto; }
   .sheet { width: 100%; height: 100%; }
   .sheet.covered { position: absolute; }

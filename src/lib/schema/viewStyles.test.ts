@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
 import { ACTION_SPEED } from './play';
-import { DEFAULT_PITCH, DEFAULT_PITCHES, DEFAULT_PROPERTIES, DEFAULT_VISIBILITY, formatSettings, readSettings } from './viewStyles';
+import { readFileSync } from 'node:fs';
+import { DEFAULT_PITCH, DEFAULT_PITCHES, DEFAULT_PROPERTIES, DEFAULT_TOOLBAR, DEFAULT_VISIBILITY, formatPalette, formatSettings, readPalette, readSettings } from './viewStyles';
 
 const visibility = {
   schema: { ...DEFAULT_VISIBILITY.schema },
@@ -125,5 +126,9 @@ const round = readSettings({
 });
 assert.ok(round);
 assert.deepEqual(readSettings(round), round);
+
+const shared = readPalette(parse(readFileSync(new URL('../../../data/components/palette.yaml', import.meta.url), 'utf8')));
+assert.deepEqual(shared, DEFAULT_TOOLBAR);
+assert.deepEqual(readPalette(parse(formatPalette(shared!))), shared);
 
 console.log('view settings ok');

@@ -432,7 +432,7 @@ async function readLibrary() {
       if (entry.isDirectory()) {
         out.push({ path: itemPath, name: entry.name, kind: 'folder' });
         await walk(path.join(dir, entry.name), next);
-      } else if (/\.ya?ml$/i.test(entry.name)) {
+      } else if (/\.ya?ml$/i.test(entry.name) && entry.name !== 'palette.yaml') {
         out.push({ path: itemPath, name: entry.name, kind: 'yaml' });
       } else if (/\.svg$/i.test(entry.name)) {
         out.push({ path: itemPath, name: entry.name, kind: 'svg' });
@@ -1399,14 +1399,18 @@ const postWorkspace: RequestHandler = async ({ request, cookies, url }) => {
     return json({ id: sessionId, name, folder: id });
   }
   if (body.type === 'create-practice') {
-    const session = themeSession(await catalog(), String(body.session || '').trim());
-    if (!session) return json({ error: 'Ce principe n’existe pas.' }, { status: 404 });
     try {
+      const account = await requireAccount(cookies.get(ACCOUNT_COOKIE));
+      const sessionId = String(body.session || '').trim();
+      const session = await withProfile(account, async () => themeSession(await catalog(), sessionId));
+      if (!session) return json({ error: 'Ce principe n’existe pas.' }, { status: 404 });
       const created = await createPracticeDir(session.absDir, String(body.markdown || ''), await readInputFile('practice.yaml'));
       invalidateCatalog();
       return json(created);
     } catch (error) {
       if (error instanceof Error && error.message === 'titre') return json({ error: 'Le texte commence par un titre.' }, { status: 400 });
+      const message = error instanceof Error ? error.message : 'Enregistrement impossible.';
+      if (message.includes('Connexion')) return json({ error: message }, { status: 403 });
       return json({ error: 'Enregistrement impossible.' }, { status: 500 });
     }
   }

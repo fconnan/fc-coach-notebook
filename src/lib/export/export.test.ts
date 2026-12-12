@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fillTemplate } from './template';
 import { readSheetMap } from './map';
 import { parseAddress } from '../ods/sheet';
-import { sessionFields, seasonCategory } from '../workspace/sheetFields';
+import { markdownSections, seasonCategory, sessionFields } from '../workspace/sheetFields';
 import { parseExerciseDocument } from '../workspace/exerciseFile';
 
 const escaped = fillTemplate('<p>{{title}}</p>', { title: 'A < B & C' });
@@ -43,6 +43,10 @@ assert.match(bmf, /data-id="\{\{id\}\}"/);
 assert.match(bmf, /sessionStorage/);
 assert.match(bmf, /bmf-turn:/);
 assert.match(bmf, /Tourner le terrain/);
+assert.match(bmf, /\{\{#bilan\}\}/);
+assert.match(bmf, /\{\{title\}\}/);
+assert.match(bmf, /\{\{\{html\}\}\}/);
+assert.equal(bmf.includes("Évaluation de l'entraînement"), false);
 
 const map = readSheetMap(readFileSync(path.resolve('data/templates/ods/bmf.yaml'), 'utf8'));
 assert.equal(map.sheet, 'S1');
@@ -81,6 +85,20 @@ assert.equal(session.principle, 'Conserver pour progresser');
 assert.equal(session.means, 'Passe avant');
 assert.equal(session.evaluation, 'Le thème est passé.');
 assert.equal(session.observations, 'Revoir la première touche.');
+const sections = markdownSections(`# Conserver
+
+## Évaluation de l'entraînement
+
+Le thème est passé.
+
+## Observations - remédiations
+
+Revoir la première touche.
+`);
+assert.equal(sections[0]?.title, "Évaluation de l'entraînement");
+assert.equal(sections[0]?.body, 'Le thème est passé.');
+assert.equal(sections[1]?.title, 'Observations - remédiations');
+assert.equal(sections[1]?.body, 'Revoir la première touche.');
 assert.equal(seasonCategory('# Saison\n\n- Catégorie : U14\n'), 'U14');
 assert.equal(seasonCategory('# Saison\n'), '');
 

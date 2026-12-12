@@ -212,4 +212,44 @@ const kept = buildScene({ ...doc, past: true }, library, later).arrows.filter(ar
 assert.equal(gone.length, 0);
 assert.equal(kept.length, 2);
 
+const drive = {
+  id: 'drive',
+  type: 'sample',
+  width: 40,
+  length: 40,
+  items: [{
+    player: {
+      name: 3,
+      team: 'blue',
+      ball: true,
+      x: 0,
+      y: 0,
+      actions: [
+        { dribble: { to: { x: 10, y: 0 } } },
+        { shoot: { to: { x: 10, y: 12 } } }
+      ]
+    }
+  }]
+} as SchemaDoc;
+const dribbleEnd = Math.max(0.2, 10 / ACTION_SPEED.dribble);
+const closing = buildScene(drive, library, dribbleEnd - 0.4);
+const nearer = closing.players.find(item => item.id === 'blue:3');
+assert.ok(nearer && closing.balls.length === 1);
+const closingBall = closing.balls[0];
+const closingLead = Math.hypot(closingBall.x - nearer.x, closingBall.y - nearer.y);
+assert.ok(closingLead > 1.1, `écart entier en approche ${closingLead}`);
+assert.ok(closingBall.x > nearer.x + 0.6, `devant en approche ${closingBall.x}`);
+const finishing = buildScene(drive, library, dribbleEnd - 0.05);
+const three = finishing.players.find(item => item.id === 'blue:3');
+assert.ok(three && finishing.balls.length === 1);
+const led = finishing.balls[0];
+const lead = Math.hypot(led.x - three.x, led.y - three.y);
+assert.ok(lead > 0.8, `ballon devant ${lead}`);
+assert.ok(led.x > three.x + 0.4, `dans l'axe ${led.x} contre ${three.x}`);
+assert.ok(Math.abs(led.y - three.y) < 0.35, `pas vers le tir ${led.y}`);
+const shooting = buildScene(drive, library, dribbleEnd + 0.15);
+const striker = shooting.players.find(item => item.id === 'blue:3');
+assert.ok(striker);
+assert.ok(shooting.balls[0].y > striker.y + 0.3, `vers le but ${shooting.balls[0].y}`);
+
 console.log('phase ok');

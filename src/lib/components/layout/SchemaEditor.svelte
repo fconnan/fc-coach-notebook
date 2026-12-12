@@ -5,7 +5,7 @@
   import { parse } from 'yaml';
   import { pivotTurn, readSchema } from '$lib/schema/layout';
   import { insertElement, insertLine, insertShape, pitchOfSource } from '$lib/schema/assist';
-  import { actionAimsPlayer, addAction, addVia, appendBody, clearArg, cloneItem, ensureId, groupBlocksUngroup, groupChildRefs, groupHasBox, groupItems, groupSchema, inlineGroup, itemAnchor, itemAt, itemBody, itemOffset, moveKnot, movePoint, passAimsAt, raiseFront, readArg, readKnotTitle, readTitleAt, recenter, rekind, relocate, removeAction, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, retargetPass, setAngle, setArg, setSize, setTravel, shiftEnd, shiftItem, unbindEnd, ungroupItems, writeArg, writeArgToken, writeArrowStyle, writeEngine, writeKnotTitle, writeShape, writeStyle, writeTitle, type KnotRole } from '$lib/schema/edit';
+  import { actionAimsPlayer, addAction, addVia, appendBody, clearArg, cloneItem, ensureId, groupBlocksUngroup, groupChildRefs, groupHasBox, groupItems, groupSchema, inlineGroup, itemAnchor, itemAt, itemBody, itemOffset, moveKnot, movePoint, passAimsAt, raiseFront, readArg, readKnotTitle, readTitleAt, recenter, rekind, relocate, removeAction, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, retargetPass, seatBeside, seatFree, seatShift, setAngle, setArg, setSize, setTravel, shiftEnd, shiftItem, unbindEnd, ungroupItems, writeArg, writeArgToken, writeArrowStyle, writeEngine, writeKnotTitle, writeShape, writeStyle, writeTitle, type KnotRole } from '$lib/schema/edit';
   import { genreHits } from '$lib/schema/items';
   import { refreshLibrary } from '$lib/schema/preview';
   import { directoryNameIssue } from '$lib/workspace/model';
@@ -16,7 +16,7 @@
   import type { LibraryEntry } from '$lib/schema/types';
   import { toolbarTiles, type ToolbarTile } from '$lib/schema/toolbar';
   import { arrowWrites, styleKind, styleWrites, type ArrowStyle, type ShapeStyle } from '$lib/schema/shapeStyle';
-  import { clearSettings, pitchArgs, PREVIEW_PIXELS, publishSettings, settings, settingsAsk, storeSettings } from '$lib/schema/viewStyles';
+  import { clearSettings, loadPalette, palette, pitchArgs, PREVIEW_PIXELS, publishSettings, settings, settingsAsk, storeSettings } from '$lib/schema/viewStyles';
   import { behaviorOf } from '$lib/schema/behavior';
   import { argsAt, genreOf } from '$lib/schema/items';
   import { engineField } from '$lib/schema/engineFields';
@@ -237,7 +237,20 @@
   });
 
   const currentPitch = $derived(pitchOfSource(source));
-  const pickerCategory = $derived(picker === null ? null : $settings.toolbar[picker] || null);
+  let openedPitch: string | null = null;
+  $effect(() => {
+    const pitch = currentPitch;
+    if (!browser) return;
+    if (openedPitch === null) {
+      openedPitch = pitch;
+      return;
+    }
+    const previous = openedPitch;
+    openedPitch = pitch;
+    if (!previous || !pitch || previous === pitch) return;
+    untrack(() => requestAnimationFrame(() => requestAnimationFrame(() => fitZoom?.())));
+  });
+  const pickerCategory = $derived(picker === null ? null : $palette[picker] || null);
   const pickerTiles = $derived(pickerCategory ? toolbarTiles(pickerCategory, shownLibrary, $uiDark ? 'dark' : 'light').filter(tile => tile.entry) : []);
   const pickerTitle = $derived(pickerCategory?.name || 'Éléments');
   const elementChoices = $derived<ChoiceTile[]>(pickerTiles.map((tile, index) => ({
@@ -633,10 +646,11 @@
     if (focus) revealItem(focus, false);
   }
 
-  function insertTile(tile: ToolbarTile) {
+  async function insertTile(tile: ToolbarTile) {
     const entry = tile.entry;
     if (!entry) return;
-    if (behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && entry.id === currentPitch) return;
+    const frame = behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame;
+    if (frame && entry.id === currentPitch) return;
     const current = yamlEditor?.getValue() || source;
     let next = insertElement(current, entry, shownLibrary, look, tile.args);
     const ref = lastRootRef(next);
@@ -644,6 +658,9 @@
     fault = '';
     writeYaml(next);
     if (ref) selectDrawn([ref]);
+    if (!frame) return;
+    await tick();
+    requestAnimationFrame(() => fitZoom?.());
   }
 
   function groupSelection() {
@@ -866,6 +883,7 @@
 
   async function reloadLibrary() {
     refreshLibrary();
+    void loadPalette();
     const response = await fetch('/api/schema?part=library');
     if (!response.ok) return;
     const body = await response.json() as { library?: LibraryEntry[] };
@@ -1308,43 +1326,98 @@
     return Number.isInteger(index) ? index : -1;
   }
 
-  function listKey(ref: string): string {
-    return ref.split('/').slice(0, -2).join('/');
+  function anchorsOf(text: string): { x: number; y: number }[] {
+    try {
+      return genreHits(parse(text) as { items?: unknown[] })
+        .map(hit => itemAnchor(text, hit.ref))
+        .filter((point): point is { x: number; y: number } => !!point);
+    } catch {
+      return [];
+    }
   }
 
-  /** Décale une copie déjà créée quand un item est inséré devant elle, dans la même liste. */
-  function bumpClone(ref: string, at: number): string {
-    const index = listIndex(ref);
-    if (index <= at) return ref;
-    const parts = ref.split('/');
-    parts[parts.length - 2] = String(index + 1);
-    return parts.join('/');
+  function playerTeam(text: string, ref: string, entry: LibraryEntry): string {
+    const written = readArg(text, ref, 'team');
+    if (written) return written;
+    return declaredParams(entry, shownLibrary).find(item => item.key === 'team')?.value || 'blue';
+  }
+
+  /** Mêmes arguments qu’une vignette : l’équipe d’un joueur, rien de son ballon ni de ses actions. */
+  function paletteArgs(text: string, ref: string, entry: LibraryEntry): Record<string, string | number> {
+    const behavior = behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item])));
+    if (behavior.insert !== 'number') return {};
+    return { team: playerTeam(text, ref, entry) };
+  }
+
+  /** Pose une copie comme si on l’avait prise dans la palette. */
+  function dropFresh(text: string, ref: string, at: { x: number; y: number }): { source: string; ref: string } | null {
+    const id = ref.split('/').pop() || '';
+    if (ref.includes('/actions/')) return cloneItem(text, ref);
+    if (genreOf(id) === 'pitch') return null;
+    const entry = shownLibrary.find(item => item.id === id);
+    const kind = genreOf(id);
+    if (entry && kind !== 'svg' && kind !== 'group' && kind !== '') {
+      let next = insertElement(text, entry, shownLibrary, { x: at.x, y: at.y, span: look?.span }, paletteArgs(text, ref, entry));
+      const created = lastRootRef(next);
+      if (!created) return null;
+      next = raiseFront(next, created, shownLibrary);
+      return { source: next, ref: created };
+    }
+    return cloneItem(text, ref, { atEnd: true, to: at });
+  }
+
+  function placeCopies(text: string, ordered: string[], spots: { x: number; y: number }[]): { source: string; refs: string[] } {
+    let current = text;
+    const created: string[] = [];
+    ordered.forEach((ref, index) => {
+      const at = spots[index];
+      if (!at) return;
+      const placed = dropFresh(current, ref, at);
+      if (!placed) return;
+      current = placed.source;
+      created.push(placed.ref);
+    });
+    return { source: current, refs: created };
+  }
+
+  function cloneSpots(text: string, ordered: string[]): { x: number; y: number }[] {
+    const origins = ordered.map(ref => itemAnchor(text, ref));
+    const known = origins.filter((point): point is { x: number; y: number } => !!point);
+    const taken = anchorsOf(text);
+    const shift = seatShift(known, taken);
+    if (shift) {
+      return origins.map(point => point
+        ? { x: Math.round((point.x + shift.dx) * 100) / 100, y: Math.round((point.y + shift.dy) * 100) / 100 }
+        : seatBeside({ x: 0, y: 0 }, taken));
+    }
+    const seats: { x: number; y: number }[] = [];
+    const busy = [...taken];
+    for (const point of origins) {
+      const origin = point || (look && Number.isFinite(look.x) && Number.isFinite(look.y) ? { x: look.x, y: look.y } : { x: 0, y: 0 });
+      const seat = seatBeside(origin, busy);
+      seats.push(seat);
+      busy.push(seat);
+    }
+    return seats;
   }
 
   function cloneRefs(refs: string[]): string[] {
     const editor = yamlEditor;
     let current = editor?.getValue() || source;
-    const ordered = [...new Set(refs)].filter(Boolean).sort((a, b) => listIndex(b) - listIndex(a));
-    const created: string[] = [];
-    for (const ref of ordered) {
-      const cloned = cloneItem(current, ref);
-      if (!cloned) continue;
-      current = cloned.source;
-      const key = listKey(ref);
-      const at = listIndex(ref);
-      for (let i = 0; i < created.length; i++) {
-        if (listKey(created[i]) === key) created[i] = bumpClone(created[i], at);
-      }
-      created.push(cloned.ref);
-    }
-    if (!created.length) return [];
+    const ordered = [...new Set(refs)]
+      .filter(ref => ref && !/\/actions\/\d+\/(?:run|dribble|pass|shoot)$/.test(ref))
+      .sort((a, b) => listIndex(a) - listIndex(b));
+    if (!ordered.length) return [];
+    const placed = placeCopies(current, ordered, cloneSpots(current, ordered));
+    if (!placed.refs.length) return [];
     fault = '';
-    writeYaml(current);
-    selectDrawn(created);
-    return created;
+    writeYaml(placed.source);
+    selectDrawn(placed.refs);
+    return placed.refs;
   }
 
   function cloneDrawn(ref: string) {
+    if (/\/actions\/\d+\/(?:run|dribble|pass|shoot)$/.test(ref)) return;
     cloneRefs([ref]);
   }
 
@@ -1404,22 +1477,37 @@
   function stampDrawn(refs: string[], at: { x: number; y: number }): string[] {
     const ordered = selectionRefs(refs).sort((a, b) => listIndex(a) - listIndex(b));
     if (!ordered.length) return [];
-    let current = yamlEditor?.getValue() || source;
+    const current = yamlEditor?.getValue() || source;
     const primary = (picked && ordered.includes(picked) ? picked : ordered[0]);
     const base = itemAnchor(current, primary) || at;
-    const created: string[] = [];
-    for (const ref of ordered) {
-      const from = itemAnchor(current, ref) || base;
-      const to = { x: at.x + (from.x - base.x), y: at.y + (from.y - base.y) };
-      const cloned = cloneItem(current, ref, { atEnd: true, to });
-      if (!cloned) continue;
-      current = raiseFront(cloned.source, cloned.ref, shownLibrary);
-      created.push(cloned.ref);
+    const origins = ordered.map(ref => itemAnchor(current, ref) || base);
+    const taken = anchorsOf(current);
+    const piled = !seatShift(origins, taken);
+    let spots: { x: number; y: number }[];
+    if (ordered.length === 1 || piled) {
+      const busy = [...taken];
+      const around = ordered.length > 1 ? at : seatFree(at, busy);
+      spots = [];
+      if (ordered.length === 1) spots = [around];
+      else {
+        for (let index = 0; index < ordered.length; index += 1) {
+          const seat = seatBeside(at, busy);
+          spots.push(seat);
+          busy.push(seat);
+        }
+      }
+    } else {
+      const spot = seatFree(at, taken);
+      spots = origins.map(from => ({
+        x: Math.round((spot.x + from.x - base.x) * 100) / 100,
+        y: Math.round((spot.y + from.y - base.y) * 100) / 100
+      }));
     }
-    if (!created.length) return [];
+    const placed = placeCopies(current, ordered, spots);
+    if (!placed.refs.length) return [];
     fault = '';
-    writeYaml(current);
-    return created;
+    writeYaml(placed.source);
+    return placed.refs;
   }
 
   function forgetDrawn(ref: string | string[]) {

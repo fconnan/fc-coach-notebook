@@ -1,16 +1,6 @@
 <script lang="ts">
-  import {
-    CircleMinusOutline,
-    CirclePlusOutline,
-    CompressOutline,
-    ExpandOutline,
-    FileCloneOutline,
-    LockOpenOutline,
-    LockOutline,
-    MinimizeOutline,
-    PaletteOutline,
-    TrashBinOutline
-  } from 'flowbite-svelte-icons';
+  import { MinimizeOutline, PaletteOutline } from 'flowbite-svelte-icons';
+  import ActionIcon from './ActionIcon.svelte';
 
   let {
     x,
@@ -19,6 +9,7 @@
     canRemove = false,
     canGroup = false,
     canUngroup = false,
+    canClone = true,
     ungroupTitle = '',
     lockLabel = '',
     background = false,
@@ -49,6 +40,8 @@
     canRemove?: boolean;
     canGroup?: boolean;
     canUngroup?: boolean;
+    /** Une action ne se duplique pas. */
+    canClone?: boolean;
     ungroupTitle?: string;
     lockLabel?: string;
     /** Clic sur le fond : styles du schéma et recentrage. */
@@ -87,6 +80,7 @@
 
   const own = $derived(canAdd || canRemove);
   const unlocking = $derived(lockLabel.startsWith('Débloquer'));
+  const lockId = $derived(unlocking ? 'unlock' : 'lock');
   const changes = [
     { id: 'run' as const, label: 'Course' },
     { id: 'dribble' as const, label: 'Conduite' },
@@ -122,18 +116,23 @@
     {#if player}
       <div class="group" role="group" aria-label="Action">
         <button type="button" role="menuitem" onclick={() => onball?.(!player.ball)}>
+          <ActionIcon id={player.ball ? 'ball-off' : 'ball'} />
           <span class="label">{player.ball ? 'Retirer le ballon' : 'Donner le ballon'}</span>
         </button>
         <button type="button" role="menuitem" onclick={() => onact?.('run')} disabled={player.owns} title={player.owns ? 'a le ballon' : undefined}>
+          <ActionIcon id="run" />
           <span class="label">Course</span>
         </button>
         <button type="button" role="menuitem" onclick={() => onact?.('dribble')} disabled={!player.owns} title={player.owns ? undefined : "n'a pas le ballon"}>
+          <ActionIcon id="dribble" />
           <span class="label">Conduite</span>
         </button>
         <button type="button" role="menuitem" onclick={() => onact?.('pass')} disabled={!player.owns} title={player.owns ? undefined : "n'a pas le ballon"}>
+          <ActionIcon id="pass" />
           <span class="label">Passe</span>
         </button>
         <button type="button" role="menuitem" onclick={() => onact?.('shoot')} disabled={!player.owns} title={player.owns ? undefined : "n'a pas le ballon"}>
+          <ActionIcon id="shoot" />
           <span class="label">Tir</span>
         </button>
       </div>
@@ -141,6 +140,7 @@
     {/if}
     {#if unbind}
       <button type="button" role="menuitem" onclick={() => onunbind?.()}>
+        <ActionIcon id="unbind" />
         <span class="label">Enlever la liaison</span>
       </button>
       <div class="rule" role="separator"></div>
@@ -150,6 +150,7 @@
         {#each changes as item (item.id)}
           {#if item.id !== kind}
             <button type="button" role="menuitem" disabled={playerTarget && item.id !== 'pass'} onclick={() => onrekind?.(item.id)}>
+              <ActionIcon id="rekind-{item.id}" />
               <span class="label">{item.label}</span>
             </button>
           {/if}
@@ -159,16 +160,17 @@
     {/if}
     {#if meet != null}
       <button type="button" role="menuitem" onclick={() => onmeet?.(!meet)}>
+        <ActionIcon id={meet ? 'meet-off' : 'meet'} />
         <span class="label">{meet ? 'La passe attend la course' : 'Arriver avec le ballon'}</span>
       </button>
       <div class="rule" role="separator"></div>
     {/if}
     {#if action}
       <div class="group" role="group" aria-label="Enchaîner">
-        <button type="button" role="menuitem" onclick={() => onact?.('run')}><span class="label">Enchaîner une course</span></button>
-        <button type="button" role="menuitem" onclick={() => onact?.('dribble')}><span class="label">Enchaîner une conduite</span></button>
-        <button type="button" role="menuitem" onclick={() => onact?.('pass')}><span class="label">Enchaîner une passe</span></button>
-        <button type="button" role="menuitem" onclick={() => onact?.('shoot')}><span class="label">Enchaîner un tir</span></button>
+        <button type="button" role="menuitem" onclick={() => onact?.('run')}><ActionIcon id="chain-run" /><span class="label">Enchaîner une course</span></button>
+        <button type="button" role="menuitem" onclick={() => onact?.('dribble')}><ActionIcon id="chain-dribble" /><span class="label">Enchaîner une conduite</span></button>
+        <button type="button" role="menuitem" onclick={() => onact?.('pass')}><ActionIcon id="chain-pass" /><span class="label">Enchaîner une passe</span></button>
+        <button type="button" role="menuitem" onclick={() => onact?.('shoot')}><ActionIcon id="chain-shoot" /><span class="label">Enchaîner un tir</span></button>
       </div>
       <div class="rule" role="separator"></div>
     {/if}
@@ -176,13 +178,13 @@
       <div class="group" role="group" aria-label="Objet">
         {#if canAdd}
           <button type="button" role="menuitem" onclick={onadd}>
-            <CirclePlusOutline />
+            <ActionIcon id="add" />
             <span class="label">Ajouter un point</span>
           </button>
         {/if}
         {#if canRemove}
           <button type="button" role="menuitem" onclick={onremove}>
-            <CircleMinusOutline />
+            <ActionIcon id="remove" />
             <span class="label">Enlever un point</span>
           </button>
         {/if}
@@ -192,29 +194,31 @@
     <div class="group" role="group" aria-label="Page">
       {#if lockLabel}
         <button type="button" role="menuitem" onclick={onlock}>
-          {#if unlocking}<LockOpenOutline />{:else}<LockOutline />{/if}
+          <ActionIcon id={lockId} />
           <span class="label">{lockLabel}</span>
         </button>
       {/if}
       <button type="button" role="menuitem" onclick={ondelete} aria-keyshortcuts="Delete">
-        <TrashBinOutline />
+        <ActionIcon id="delete" />
         <span class="label">{action ? "Supprimer l'action" : 'Supprimer'}</span>
         <span class="kbd">Suppr</span>
       </button>
-      <button type="button" role="menuitem" onclick={onclone} aria-keyshortcuts="c Control+c">
-        <FileCloneOutline />
-        <span class="label">Clone</span>
-        <span class="kbd">C</span>
-      </button>
+      {#if canClone}
+        <button type="button" role="menuitem" onclick={onclone} aria-keyshortcuts="c Control+c">
+          <ActionIcon id="clone" />
+          <span class="label">Clone</span>
+          <span class="kbd">C</span>
+        </button>
+      {/if}
       {#if canGroup}
         <button type="button" role="menuitem" onclick={ongroup}>
-          <CompressOutline />
+          <ActionIcon id="group" />
           <span class="label">Grouper</span>
         </button>
       {/if}
       {#if canUngroup}
         <button type="button" role="menuitem" onclick={onungroup} title={ungroupTitle || undefined} disabled={Boolean(ungroupTitle)}>
-          <ExpandOutline />
+          <ActionIcon id="ungroup" />
           <span class="label">Dégrouper</span>
         </button>
       {/if}
@@ -253,7 +257,7 @@
     text-align: left;
     cursor: pointer;
   }
-  button :global(svg) { width: 1rem; height: 1rem; flex: none; }
+  button > :global(svg) { width: 1rem; height: 1rem; flex: none; }
   .label { flex: 1 1 auto; }
   .kbd {
     flex: none;

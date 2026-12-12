@@ -159,7 +159,7 @@ async function walk(dir: string, out: string[]) {
     if (entry.name.startsWith('.')) continue;
     const next = path.join(dir, entry.name);
     if (entry.isDirectory()) await walk(next, out);
-    else if (entry.isFile() && /\.ya?ml$/i.test(entry.name)) out.push(next);
+    else if (entry.isFile() && /\.ya?ml$/i.test(entry.name) && entry.name !== 'palette.yaml') out.push(next);
   }
 }
 

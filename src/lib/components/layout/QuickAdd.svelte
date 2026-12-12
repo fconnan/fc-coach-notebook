@@ -5,6 +5,7 @@
   import { CalendarMonthOutline, PlusOutline } from 'flowbite-svelte-icons';
   import { THEMES_DIR } from '$lib/workspace/catalog';
   import { preferExerciseSchema } from '$lib/workspace/exerciseDraft';
+  import { account, accountThemes, viewedProfile } from '$lib/workspace/profiles';
   import { createPracticeIn, createSlotIn, editSeasonOnOpen, lastPrinciple, loadFolderMarkdown, openCreatedPractice, saveSessionMarkdown, seasons, themes } from '$lib/workspace/state';
   import { fillTemplate, readTemplate } from '$lib/workspace/templates';
   import ActionMenu from './ActionMenu.svelte';
@@ -33,6 +34,11 @@
     id: session.id,
     label: `${theme.name} · ${session.name}`
   }))));
+  /** Bibliothèque du compte connecté, même si un administrateur consulte un autre coach. */
+  const ownPrinciples = $derived(($account && $viewedProfile && $account !== $viewedProfile ? $accountThemes : $themes).flatMap(theme => theme.sessions.map(session => ({
+    id: session.id,
+    label: `${theme.name} · ${session.name}`
+  }))));
   const categories = $derived($seasons.flatMap(season => season.categories.map(category => ({
     path: `${season.id}/${category.id}`,
     label: `${season.name} · ${category.name}`,
@@ -53,10 +59,10 @@
       practiceArmed = true;
       practiceError = '';
       practiceReady = false;
-      principleId = preferredPrinciple();
+      principleId = preferredOwnPrinciple();
       void loadPracticeTemplate();
-    } else if (!principles.some(item => item.id === principleId)) {
-      principleId = preferredPrinciple();
+    } else if (!ownPrinciples.some(item => item.id === principleId)) {
+      principleId = preferredOwnPrinciple();
     }
   });
 
@@ -88,6 +94,11 @@
   function preferredPrinciple(): string {
     const known = lastPrinciple();
     return principles.some(item => item.id === known) ? known : (principles[0]?.id || '');
+  }
+
+  function preferredOwnPrinciple(): string {
+    const known = lastPrinciple();
+    return ownPrinciples.some(item => item.id === known) ? known : (ownPrinciples[0]?.id || '');
   }
 
   function today(): string {
@@ -168,8 +179,8 @@
   }
 
   async function savePractice() {
-    if (!principleId) {
-      practiceError = 'Choisis un principe.';
+    if (!principleId || !ownPrinciples.some(item => item.id === principleId)) {
+      practiceError = ownPrinciples.length ? 'Choisis un principe.' : 'Aucun principe dans ta bibliothèque.';
       return;
     }
     saving = true;
@@ -247,7 +258,7 @@
     <div class="quick-form">
       <label class="field">Principe
         <select bind:value={principleId}>
-          {#each principles as item (item.id)}
+          {#each ownPrinciples as item (item.id)}
             <option value={item.id}>{item.label}</option>
           {/each}
         </select>

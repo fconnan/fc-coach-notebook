@@ -3,7 +3,7 @@ import { pages, type Page } from '$lib/stores/workspace';
 import type { SeasonInfo } from '$lib/workspace/catalog';
 import { consignesCell, splitMarkdown, trainerLabel } from '$lib/workspace/model';
 import { renderMarkdown } from '$lib/workspace/markdownHtml';
-import { sessionFields } from '$lib/workspace/sheetFields';
+import { markdownSections, sessionFields } from '$lib/workspace/sheetFields';
 import { exercisePaths, navArea, navChild, navItem, seanceHeader, seasonSelection, seasons, trainer } from '$lib/workspace/state';
 import { schemaFigure } from './schemaFigure';
 import { selectPages } from './select';
@@ -52,6 +52,7 @@ export interface ExportContext {
   means: string;
   evaluation: string;
   observations: string;
+  bilan: { title: string; body: string; html: string }[];
   coach: string;
   date: string;
   category: string;
@@ -163,6 +164,11 @@ export async function buildExportContext(onSchema?: (index: number, name: string
     means: fields.means || header.means || '',
     evaluation: fields.evaluation,
     observations: fields.observations,
+    bilan: markdownSections(header.markdown || '').map(section => ({
+      title: section.title,
+      body: section.body,
+      html: htmlOf(section.body)
+    })),
     coach: trainerLabel(get(trainer)),
     date: dates || header.date || '',
     category: category?.name || '',

@@ -70,7 +70,7 @@
     let editor: { dispose: () => void; getModel: () => { dispose: () => void } | null } | null = null;
     void import('$lib/schema/monaco').then(monaco => {
       if (dead) return;
-      editor = monaco.mountMarkdown(node, started, text => { draft = text; }, `file:///duplicate/${crypto.randomUUID()}.md`);
+      editor = monaco.mountMarkdown(node, started, text => { draft = text; }, monaco.nextModelUri('duplicate'));
     }).catch(() => { error = 'Éditeur indisponible'; });
     return () => {
       dead = true;

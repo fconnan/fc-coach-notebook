@@ -48,6 +48,38 @@ export function sessionFields(markdown: string): SessionFields {
   return fields;
 }
 
+export interface MarkdownSection {
+  title: string;
+  body: string;
+}
+
+/** Titres de niveau 2 et leur texte. Le titre est la clé qui remplit l’export. */
+export function markdownSections(markdown: string): MarkdownSection[] {
+  const sections: MarkdownSection[] = [];
+  let title = '';
+  let bucket: string[] = [];
+  const flush = () => {
+    if (!title) {
+      bucket = [];
+      return;
+    }
+    sections.push({ title, body: bucket.join('\n').trim() });
+    title = '';
+    bucket = [];
+  };
+  for (const line of (markdown || '').replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const heading = /^#{2,6}\s+(.*)$/.exec(line);
+    if (heading) {
+      flush();
+      title = heading[1].trim();
+      continue;
+    }
+    if (title) bucket.push(line);
+  }
+  flush();
+  return sections;
+}
+
 /** Catégorie écrite dans le texte de la saison. */
 export function seasonCategory(markdown: string): string {
   for (const line of (markdown || '').split(/\r?\n/)) {

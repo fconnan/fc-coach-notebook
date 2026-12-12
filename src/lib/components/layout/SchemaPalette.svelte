@@ -3,7 +3,7 @@
   import { callPreview, groundColor, libraryFor, previewBox } from '$lib/schema/scene';
   import { toolbarTiles, type ToolbarTile } from '$lib/schema/toolbar';
   import { uiDark } from '$lib/schema/chrome';
-  import { settings } from '$lib/schema/viewStyles';
+  import { palette, settings } from '$lib/schema/viewStyles';
   import type { LibraryEntry } from '$lib/schema/types';
 
   let {
@@ -22,6 +22,7 @@
   } = $props();
 
   const shapes = $derived(drawOnly ? [...DRAW_SHAPES, TEXT_SHAPE] : DRAW_SHAPES);
+  const toolbar = $derived($palette);
 
   let closed = $state<Record<string, boolean>>({});
   let card = $state<{ label: string; html: string; left: number; top: number; width: number; height: number } | null>(null);
@@ -79,8 +80,8 @@
 <aside class="palette">
     <div class="head"><span>Composants</span></div>
   <div class="body" onscroll={hideCard}>
-    {#if !drawOnly && $settings.toolbar.length}
-      {#each $settings.toolbar as category, index (`${category.name}:${index}`)}
+    {#if !drawOnly && toolbar.length}
+      {#each toolbar as category, index (`${category.name}:${index}`)}
         {@const tiles = toolbarTiles(category, library, $uiDark ? 'dark' : 'light', { ppm: 0, pixels: 36, rules: $settings.visibility.thumb }).filter(tile => tile.entry)}
         <section>
           <button type="button" class="group" aria-expanded={!shut(category.name)} onclick={() => toggle(category.name)}>

@@ -23,6 +23,18 @@ export interface ToolbarCategory {
   items: ToolbarCall[];
 }
 
+/** Palette commune, si `components/palette.yaml` est absent. */
+export const DEFAULT_TOOLBAR: ToolbarCategory[] = [
+  { name: 'Tracés', prefix: 'arrow', items: [] },
+  { name: 'Compositions', prefix: 'formation', items: [] },
+  { name: 'Matériel', prefix: 'object', items: [] },
+  { name: 'Terrains', prefix: 'pitch', items: [] },
+  { name: 'Joueurs', prefix: 'player', vary: ['team'], items: [] },
+  { name: 'Dispositifs', prefix: 'shape', items: [] },
+  { name: 'Zones', prefix: 'zone', items: [] },
+  { name: 'Exemples', prefix: 'sample', items: [] }
+];
+
 /** Minimums d'affichage, en pixels CSS. Une clé absente n'impose rien. */
 export interface VisibilityFloor {
   line?: number;
@@ -321,6 +333,62 @@ function readToolbar(value: unknown): ToolbarCategory[] | null {
   return toolbar;
 }
 
+/** Palette partagée : le document est la liste des catégories. */
+export function readPalette(value: unknown): ToolbarCategory[] | null {
+  return readToolbar(value);
+}
+
+function toolbarNode(categories: ToolbarCategory[]): YAMLSeq {
+  const toolbar = new YAMLSeq();
+  for (const category of categories) {
+    const cat = new YAMLMap();
+    cat.flow = true;
+    cat.set('name', category.name);
+    if (category.prefix) cat.set('prefix', category.prefix);
+    if (category.vary?.length === 1) cat.set('vary', category.vary[0]);
+    else if (category.vary?.length) {
+      const vary = new YAMLSeq();
+      vary.flow = true;
+      for (const name of category.vary) vary.add(name);
+      cat.set('vary', vary);
+    }
+    if (!category.items.length) {
+      toolbar.add(cat);
+      continue;
+    }
+    const items = new YAMLSeq();
+    items.flow = true;
+    for (const item of category.items) {
+      const key = Object.keys(item)[0];
+      const body = item[key] || {};
+      const args = Object.keys(body);
+      if (!key || !args.length) {
+        items.add(new Scalar(key));
+        continue;
+      }
+      const call = new YAMLMap();
+      const values = new YAMLMap();
+      values.flow = true;
+      for (const arg of args) values.set(arg, body[arg]);
+      call.flow = true;
+      call.set(key, values);
+      items.add(call);
+    }
+    cat.set('items', items);
+    toolbar.add(cat);
+  }
+  return toolbar;
+}
+
+/** YAML de la palette commune. */
+export function formatPalette(categories: ToolbarCategory[]): string {
+  const doc = new Document();
+  doc.contents = toolbarNode(categories);
+  let next = doc.toString({ lineWidth: 0 });
+  if (!next.endsWith('\n')) next += '\n';
+  return next;
+}
+
 function readColor(value: unknown): string | null {
   if (typeof value !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(value)) return null;
   return value.toLowerCase();
@@ -547,45 +615,7 @@ export function formatSettings(settings: AppSettings): string {
     pitches.add(node);
   }
   root.set('pitches', pitches);
-  const toolbar = new YAMLSeq();
-  for (const category of settings.toolbar) {
-    const cat = new YAMLMap();
-    cat.flow = true;
-    cat.set('name', category.name);
-    if (category.prefix) cat.set('prefix', category.prefix);
-    if (category.vary?.length === 1) cat.set('vary', category.vary[0]);
-    else if (category.vary?.length) {
-      const vary = new YAMLSeq();
-      vary.flow = true;
-      for (const name of category.vary) vary.add(name);
-      cat.set('vary', vary);
-    }
-    if (!category.items.length) {
-      toolbar.add(cat);
-      continue;
-    }
-    const items = new YAMLSeq();
-    items.flow = true;
-    for (const item of category.items) {
-      const key = Object.keys(item)[0];
-      const body = item[key] || {};
-      const args = Object.keys(body);
-      if (!key || !args.length) {
-        items.add(new Scalar(key));
-        continue;
-      }
-      const call = new YAMLMap();
-      const values = new YAMLMap();
-      values.flow = true;
-      for (const arg of args) values.set(arg, body[arg]);
-      call.flow = true;
-      call.set(key, values);
-      items.add(call);
-    }
-    cat.set('items', items);
-    toolbar.add(cat);
-  }
-  root.set('toolbar', toolbar);
+  root.set('toolbar', toolbarNode(settings.toolbar));
   if (settings.styles.length) {
     const styles = new YAMLSeq();
     for (const style of settings.styles) {
@@ -674,6 +704,36 @@ function loadSettings(): AppSettings {
 }
 
 export const settings = writable<AppSettings>(loadSettings());
+
+/** Palette commune, lue dans `data/components/palette.yaml`. */
+export const palette = writable<ToolbarCategory[]>(DEFAULT_TOOLBAR);
+
+export async function loadPalette(): Promise<void> {
+  try {
+    const response = await fetch('/api/schema?part=palette');
+    if (!response.ok) return;
+    const body = await response.json() as { toolbar?: unknown };
+    const next = readPalette(body.toolbar);
+    if (next) palette.set(next);
+  } catch { /* la palette par défaut reste */ }
+}
+
+export async function storePalette(next: ToolbarCategory[]): Promise<boolean> {
+  try {
+    const response = await fetch('/api/schema?part=palette', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ toolbar: next })
+    });
+    if (!response.ok) return false;
+    const body = await response.json() as { toolbar?: unknown };
+    const saved = readPalette(body.toolbar);
+    palette.set(saved || next);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Paramètres d'affichage. Ils ne modifient pas le fichier du schéma. */
 export const viewSession = derived(settings, value => value.params);

@@ -51,7 +51,7 @@
     let editor: { dispose: () => void; getModel: () => { dispose: () => void } | null } | null = null;
     void import('$lib/schema/monaco').then(monaco => {
       if (dead) return;
-      editor = monaco.mountMarkdown(node, started, text => { draft = text; }, `file:///dialog/${crypto.randomUUID()}.md`);
+      editor = monaco.mountMarkdown(node, started, text => { draft = text; }, monaco.nextModelUri('dialog'));
     }).catch(() => { error = 'Éditeur indisponible'; });
     return () => {
       dead = true;
@@ -92,7 +92,7 @@
     <div class="md-split">
       {#if phone}
         <div class="md-phone-bar">
-          <Button size="sm" color="alternative" onclick={() => { preview = !preview; }}>{preview ? 'Éditer' : 'Aperçu'}</Button>
+          <Button size="sm" color="alternative" onclick={() => { preview = !preview; }}>{preview ? 'Modifier' : 'Aperçu'}</Button>
         </div>
         {#if preview}
           <div class="md-pane md-preview">{@html renderMarkdown(draft)}</div>
@@ -128,7 +128,7 @@
     }
     .md-split { height: auto; min-height: 0; flex: 1 1 auto; }
     .md-pane { flex: 1 1 auto; height: auto; min-height: 0; display: flex; flex-direction: column; }
-    .md-monaco { flex: 1 1 auto; height: auto; min-height: 0; }
+    .md-monaco { flex: 1 1 auto; height: auto; min-height: 12rem; }
     .md-preview { flex: 1 1 auto; min-height: 0; }
   }
   .md-pane { height: 100%; min-height: 0; overflow: auto; }

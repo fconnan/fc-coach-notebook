@@ -155,7 +155,18 @@ function dropAt(source: string, library: LibraryEntry[], view?: { x: number; y: 
   return pitchCenter(source, library);
 }
 
-function nextPlayer(source: string): number {
+function declaredTeam(entry: LibraryEntry): string {
+  let team = 'blue';
+  for (const item of entry.doc.parameters || []) {
+    if (!item || typeof item !== 'object') continue;
+    const value = item.team;
+    if (typeof value === 'string' && value) team = value;
+  }
+  return team;
+}
+
+/** Prochain numéro libre de cette équipe. Une équipe sans numéro écrit compte pour `fallback`. */
+function nextPlayer(source: string, team: string, fallback = 'blue'): number {
   let doc: SchemaDoc = {};
   try { doc = readSchema(source); } catch { /* 1 */ }
   const used = new Set<number>();
@@ -163,9 +174,15 @@ function nextPlayer(source: string): number {
     if (!node) return;
     for (const hit of genreHits(node)) {
       const player = hit.item.player;
-      const name = typeof player === 'object' && player ? player.name : player;
-      const number = typeof name === 'number' ? name : Number(name);
-      if (Number.isInteger(number)) used.add(number);
+      if (player !== undefined && player !== null) {
+        const args = typeof player === 'object' ? player : {};
+        const own = typeof args.team === 'string' && args.team ? args.team : fallback;
+        if (own === team) {
+          const name = typeof player === 'object' ? player.name : player;
+          const number = typeof name === 'number' ? name : Number(name);
+          if (Number.isInteger(number)) used.add(number);
+        }
+      }
       const call = callOf(hit.item);
       if (call) walk(call.args);
     }
@@ -182,6 +199,13 @@ function meters(value: number): number {
 
 /** Géométrie d’une zone posée, en mètres. `x`/`y` est le centre, comme le rectangle. */
 function zoneBody(x: number, y: number, viewSpan = 0): Record<string, unknown> {
+  const seen = viewSpan > 0 ? viewSpan : 10;
+  const span = meters(seen * 0.12);
+  return { x: meters(x), y: meters(y), w: span, h: meters(span * 0.7), unit: 'meters' };
+}
+
+/** Rectangle libre, en mètres. `x`/`y` est le centre, comme un rectangle dessiné. */
+function outlineBody(x: number, y: number, viewSpan = 0): Record<string, unknown> {
   const seen = viewSpan > 0 ? viewSpan : 10;
   const span = meters(seen * 0.12);
   return { x: meters(x), y: meters(y), w: span, h: meters(span * 0.7), unit: 'meters' };
@@ -316,21 +340,29 @@ export function insertElement(
     });
   }
   if (behavior.insert === 'group') {
+    const at = dropAt(source, library, view);
+    const body = behavior.fill && genreOf(entry.id) === 'shape'
+      ? { ...outlineBody(at.x, at.y, view?.span || 0), ...givenArgs(args) }
+      : null;
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      doc.addIn([key], entry.id);
+      doc.addIn([key], body ? { [entry.id]: body } : entry.id);
     });
   }
   const at = dropAt(source, library, view);
   if (behavior.insert === 'number') {
-    const name = nextPlayer(source);
     const link = inheritedCall(entry);
+    const extras = givenArgs(args);
+    const fallback = declaredTeam(entry);
+    const linked = typeof link?.args.team === 'string' ? link.args.team : '';
+    const team = String(extras.team ?? linked ?? fallback);
+    const name = nextPlayer(source, team, fallback);
     const body: Record<string, unknown> = { name, x: at.x, y: at.y };
     for (const [key, value] of Object.entries(link?.args || {})) {
       if (typeof value === 'string' || typeof value === 'number') body[key] = value;
     }
-    Object.assign(body, givenArgs(args));
+    Object.assign(body, extras);
     body.name = name;
     return rewrite(source, doc => {
       const key = placedKey();

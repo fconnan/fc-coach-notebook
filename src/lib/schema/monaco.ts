@@ -15,6 +15,30 @@ self.MonacoEnvironment = {
 
 let yamlHandle: ReturnType<typeof configureMonacoYaml> | null = null;
 let formatting: monaco.IDisposable | null = null;
+let modelSeq = 0;
+
+/** Identifiant de modèle sans `crypto.randomUUID`, absent hors contexte sûr (HTTP sur le téléphone). */
+export function nextModelUri(kind: string): string {
+  modelSeq += 1;
+  return `file:///${kind}/${modelSeq}.md`;
+}
+
+/** Chrome Android plante au montage ou à la saisie quand EditContext est actif. */
+function preferTextArea(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  if (/Android/i.test(navigator.userAgent)) return true;
+  return window.matchMedia('(pointer: coarse)').matches && window.matchMedia('(max-width: 639px)').matches;
+}
+
+function createEditor(host: HTMLElement, options: monaco.editor.IStandaloneEditorConstructionOptions) {
+  const next = preferTextArea() ? { ...options, editContext: false } : options;
+  try {
+    return monaco.editor.create(host, next);
+  } catch (error) {
+    if (next.editContext === false) throw error;
+    return monaco.editor.create(host, { ...next, editContext: false });
+  }
+}
 
 function installFormatter() {
   if (formatting) return;
@@ -51,7 +75,7 @@ export function mountYaml(
   const address = monaco.Uri.parse(modelUri);
   monaco.editor.getModel(address)?.dispose();
   const model = monaco.editor.createModel(value, 'yaml', address);
-  const editor = monaco.editor.create(host, {
+  const editor = createEditor(host, {
     model,
     automaticLayout: true,
     minimap: { enabled: false },
@@ -70,7 +94,7 @@ export function mountXml(host: HTMLElement, value: string, onChange: (text: stri
   const modelUri = monaco.Uri.parse('file:///element/drawing.svg');
   monaco.editor.getModel(modelUri)?.dispose();
   const model = monaco.editor.createModel(value, 'xml', modelUri);
-  const editor = monaco.editor.create(host, {
+  const editor = createEditor(host, {
     model,
     automaticLayout: true,
     minimap: { enabled: false },
@@ -90,7 +114,7 @@ export function mountMarkdown(host: HTMLElement, value: string, onChange: (text:
   monaco.editor.getModel(modelUri)?.dispose();
   const model = monaco.editor.createModel(value, 'markdown', modelUri);
   const narrow = window.matchMedia('(max-width: 639px)').matches;
-  const editor = monaco.editor.create(host, {
+  const editor = createEditor(host, {
     model,
     automaticLayout: true,
     minimap: { enabled: false },

@@ -1699,7 +1699,9 @@ function placeCall(
         h: slot.h
       }
     : seat ? seatArgs(args, parentXform, local, parent, inset ? undefined : def?.doc, intrinsic, bag.library) : args;
-  const boxes = boxOf(placed, along, slot ? 'meters' : local, intrinsic, inset);
+  const framed = genreOf(id) === 'shape' && inset && typeof placed.w === 'number' && typeof placed.h === 'number';
+  const geometry = framed ? seatedZone(placed, slot ? 'meters' : local, def?.doc).args : placed;
+  const boxes = boxOf(geometry, along, slot ? 'meters' : local, intrinsic, inset);
   if (!boxes) return;
   const border = transformBox(boxes.border, along, parentXform);
   const content = transformBox(boxes.content, along, parentXform);
@@ -1734,6 +1736,26 @@ function placeCall(
       link: typeof args.id === 'string' ? args.id : undefined
     });
     rememberAnchor(bag, args.id, border[0], border[1], border[2], border[3]);
+  }
+  if (framed && own && ref) {
+    const host = transformBox(along, along, parentXform);
+    const fractionalZone = fractional(slot ? 'meters' : local);
+    const [liftX, liftY] = fractionalZone ? [0, 0] : liftAt(parentXform, along, false);
+    bag.zones.push({
+      name: '',
+      x: border[0],
+      y: border[1],
+      w: border[2],
+      h: border[3],
+      ref,
+      z,
+      guard,
+      ox: host[0] + liftX,
+      oy: host[1] + liftY,
+      sx: host[2],
+      sy: host[3],
+      relative: fractionalZone
+    });
   }
   bag.docs.push(callDefaults(def?.doc));
   bag.parents.unshift(stringArgs(args));
@@ -1771,7 +1793,7 @@ function placeCall(
       const childBase = own && ref ? `${ref}/` : undefined;
       placeLists(inline, content, inheritedUnit(inline), { ...xform, lift: liftOf(inline, bag.library) }, bag, depth + 1, childBase, childBase ? undefined : ref, params, ink);
     } else if (def) {
-      placeLists(def.doc, content, inheritedUnit(def.doc), { ...xform, lift: liftOf(def.doc, bag.library) }, bag, depth + 1, undefined, ref, params, ink);
+      placeLists(def.doc, content, inheritedUnit(def.doc), { ...xform, lift: liftOf(def.doc, bag.library) }, bag, depth + 1, undefined, framed ? undefined : ref, params, ink);
     }
     if (!inline && own && ref) {
       bag.held = false;
@@ -2490,6 +2512,40 @@ function actionMarks(actions: ResolvedAction[], paints: Map<string, ActionPaint>
   });
 }
 
+/** Conduite ou course en cours, ou tout juste finie si rien n’a commencé après. */
+function carryRide(actions: ResolvedAction[], carrier: string, time: number): ResolvedAction | null {
+  const live = actions.find(action =>
+    action.playerId === carrier
+    && (action.kind === 'run' || action.kind === 'dribble')
+    && time + 1e-6 >= action.start
+    && time < action.end - 1e-9
+  );
+  if (live) return live;
+  const done = [...actions].reverse().find(action =>
+    action.playerId === carrier
+    && (action.kind === 'run' || action.kind === 'dribble')
+    && time + 1e-6 >= action.end
+  );
+  if (!done) return null;
+  const followed = actions.some(action =>
+    action.playerId === carrier
+    && action.index > done.index
+    && time + 1e-6 >= action.start
+  );
+  return followed ? null : done;
+}
+
+/** Point assez loin devant le joueur pour que l’écart porté reste entier. */
+function aheadOf(who: { x: number; y: number }, action: ResolvedAction, gap: number): { x: number; y: number } {
+  const from = action.via.length ? action.via[action.via.length - 1] : action.from;
+  const dx = who.x - from.x;
+  const dy = who.y - from.y;
+  const len = Math.hypot(dx, dy);
+  const reach = gap / 0.45 + 1;
+  if (len < 1e-4) return { x: who.x + reach, y: who.y };
+  return { x: who.x + (dx / len) * reach, y: who.y + (dy / len) * reach };
+}
+
 /** Ballon porté : décalé du jeton vers la cible de l'action en cours. */
 function sampleBall(item: SampleBall, bag: PlaceBag, actions: ResolvedAction[], time: number, span: number, crowd: number): PlacedBall {
   const free = item.ref ? bag.freeBalls.find(ball => ball.ref === item.ref) : undefined;
@@ -2514,7 +2570,10 @@ function sampleBall(item: SampleBall, bag: PlaceBag, actions: ResolvedAction[], 
       const playerR = (who.radius ?? playerTokenRadius) * playerGlyph(who, span, bag.view, crowd);
       const ballR = face.radius * ballScale(face, bag.players, span, bag.view, crowd);
       const gap = playerR + ballR * 0.4;
-      const aim = next?.to || leaving?.to;
+      const riding = carryRide(actions, carrier, time);
+      let aim = next?.to || leaving?.to;
+      const towardRide = Boolean(riding && aim && Math.hypot(aim.x - riding.to.x, aim.y - riding.to.y) < 0.25);
+      if (towardRide && riding && Math.hypot(aim.x - who.x, aim.y - who.y) < gap / 0.45) aim = aheadOf(who, riding, gap);
       if (aim) {
         const beside = ballBeside(who.x, who.y, aim.x, aim.y, gap);
         x = beside.x;
@@ -3638,10 +3697,11 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     const uy = (mark.uy ?? 1) * factor;
     const drawn = wrapUpright(raiseStrokes(mark.svg, Math.abs(ux) || 1, scene.view), mark.upright, angle, ux, -uy);
     const held = mark.fixed ? ' data-fixed="1"' : '';
+    const quiet = mark.ref ? '' : ' style="pointer-events:none"';
     return {
       z: mark.z ?? 0,
       ref: mark.ref || '',
-      markup: `<g transform="translate(${mark.x} ${mark.y}) rotate(${angle})" data-x="${mark.x}" data-y="${mark.y}" data-angle="${angle}"${mark.link ? ` data-link="${escAttr(mark.link)}"` : ''} data-glyph="${factor}" data-ux="${mark.ux ?? 1}" data-uy="${mark.uy ?? 1}" data-min="${mark.min ?? 0}" data-span="${span}" data-u="${u}"${rules}${held}${picks && !mark.fixed ? paramAttrs(mark) + pickAttrs(mark, 'mark') : ''}>
+      markup: `<g transform="translate(${mark.x} ${mark.y}) rotate(${angle})" data-x="${mark.x}" data-y="${mark.y}" data-angle="${angle}"${mark.link ? ` data-link="${escAttr(mark.link)}"` : ''}${quiet} data-glyph="${factor}" data-ux="${mark.ux ?? 1}" data-uy="${mark.uy ?? 1}" data-min="${mark.min ?? 0}" data-span="${span}" data-u="${u}"${rules}${held}${picks && !mark.fixed ? paramAttrs(mark) + pickAttrs(mark, 'mark') : ''}>
       <g data-draw="1" transform="scale(${ux} ${-uy})">${drawn}</g>${frame}
     </g>`
     };

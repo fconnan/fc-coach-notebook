@@ -62,7 +62,7 @@ import {
 import { settingsPage } from '$lib/schema/viewStyles';
 import { armAddress, bindAddress, currentAddress, followAddress, parseAddress, publishAddress, type AddressTarget } from './address';
 import { confirmLeaveEditors } from './editorLeave';
-import { account, applyProfilePayload, canEdit, selectViewedProfile, viewedProfile } from './profiles';
+import { account, accountThemes, applyProfilePayload, canEdit, selectViewedProfile, viewedProfile } from './profiles';
 import type { CoachCard } from './profiles';
 
 const HANDLE_KEY = 'workspace_dir';
@@ -2582,7 +2582,7 @@ export async function createExercise(markdown: string): Promise<string | null> {
 export async function createPracticeIn(sessionId: string, markdown: string): Promise<{ id?: string; error?: string }> {
   const titled = titledMarkdown(markdown);
   if (!titled) return { error: 'Le texte commence par un titre.' };
-  if (!knownPrinciple(sessionId)) return { error: 'Ce principe n’existe pas.' };
+  if (!knownPrinciple(sessionId) && !ownPrinciple(sessionId)) return { error: 'Ce principe n’existe pas.' };
   let id = '';
   if (root && await ensureAccess(true)) {
     const dir = await principleDir(sessionId);
@@ -2596,6 +2596,11 @@ export async function createPracticeIn(sessionId: string, markdown: string): Pro
     id = sent.data.id;
   }
   rememberPrinciple(sessionId);
+  const mine = get(account);
+  if (mine && get(viewedProfile) !== mine && ownPrinciple(sessionId)) {
+    const switched = await selectViewedProfile(mine);
+    if (switched) return { error: switched };
+  }
   await reloadBrowse();
   if (get(seanceHeader).id === sessionId && get(screen) === 'seance') await loadSessionScreen(sessionId, undefined, true);
   return { id };
@@ -2659,6 +2664,10 @@ export async function moveExercise(id: string, to: string): Promise<string | nul
 
 function knownPrinciple(sessionId: string): boolean {
   return get(themes).some(item => item.sessions.some(session => session.id === sessionId));
+}
+
+function ownPrinciple(sessionId: string): boolean {
+  return get(accountThemes).some(item => item.sessions.some(session => session.id === sessionId));
 }
 
 async function principleDir(sessionId: string): Promise<Dir | null> {

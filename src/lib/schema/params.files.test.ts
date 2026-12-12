@@ -9,7 +9,7 @@ async function yamlFiles(dir: string, out: string[]) {
   for (const entry of entries) {
     const next = path.join(dir, entry.name);
     if (entry.isDirectory()) await yamlFiles(next, out);
-    else if (/\.ya?ml$/i.test(entry.name)) out.push(next);
+    else if (/\.ya?ml$/i.test(entry.name) && entry.name !== 'palette.yaml') out.push(next);
   }
 }
 

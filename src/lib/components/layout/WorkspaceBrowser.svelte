@@ -1013,12 +1013,12 @@ async function moveSession(id: string, dir: -1 | 1) {
       {/each}
     </div>
   {:else if !$navDoor}
-    <PortraitCard class="mb-6" photo={$portraitUrl} name={$trainer.name} editable={$canEdit} menuInText onphoto={onCoachPhoto} onname={commitCoachName} onerror={reportPhoto} />
+    <PortraitCard class="mb-6" heading="Coach" photo={$portraitUrl} name={$trainer.name} editable={$canEdit} onphoto={onCoachPhoto} onname={commitCoachName} onerror={reportPhoto} />
     {@render photoBanner('mb-6')}
     <div class="mb-6 grid gap-3 sm:grid-cols-2">
       {#each WORKSPACE_DOORS as item (item.id)}
         <div class="flex min-w-0 flex-col">
-          {@render panelTitle(item.label)}
+          {@render panelTitle(item.id === 'season' ? 'Saisons' : item.label)}
           <Card size="xl" class="flex flex-1 cursor-pointer flex-col overflow-hidden p-0" onclick={() => openDoor(item.id)}>
             <img src={doorArt[item.id]} alt="" class="aspect-[5/4] w-full object-cover" />
             <div class="flex flex-1 px-5 pt-3 pb-4">
@@ -1035,7 +1035,7 @@ async function moveSession(id: string, dir: -1 | 1) {
       {/each}
     </div>
   {:else if $navArea === 'seasons' && !openedSeason}
-    {@render panelTitle('Séances', $canEdit ? () => openMarkdown('Ajouter une saison', '# \n', createSeason) : undefined, 'Ajouter une saison')}
+    {@render panelTitle('Saisons', $canEdit ? () => openMarkdown('Ajouter une saison', '# \n', createSeason) : undefined, 'Ajouter une saison')}
     <Card size="xl" class="p-6">
       <SearchTable bind:query placeholder="Rechercher une saison">
         <TableHead>
@@ -1056,7 +1056,7 @@ async function moveSession(id: string, dir: -1 | 1) {
     </Card>
   {:else if openedSeason && !openedCategory}
     <div class="mb-3 flex items-center justify-between gap-2">
-      <Heading tag="h2" class="text-xl">{openedSeason.name}</Heading>
+      <Heading tag="h2" class="text-xl">Catégories</Heading>
       {#if $canEdit}
       <ActionMenu>
         <button type="button" role="menuitem" onclick={() => openMarkdown('Modifier la saison', openedSeason?.markdown || `# ${openedSeason?.name || ''}\n`, saveSeasonMarkdownText)}>
@@ -1192,7 +1192,7 @@ async function moveSession(id: string, dir: -1 | 1) {
       {/if}
     </div>
   {:else if openedCategory && currentPlayer}
-    <PortraitCard class="mb-6" photo={playerPhoto} name={currentPlayer.name} editable={$canEdit} menuInText onphoto={onPlayerPhoto} onname={(value) => renamePlayer(currentPlayer.id, value)} onerror={reportPhoto} />
+    <PortraitCard class="mb-6" heading="Joueur" photo={playerPhoto} name={currentPlayer.name} editable={$canEdit} onphoto={onPlayerPhoto} onname={(value) => renamePlayer(currentPlayer.id, value)} onerror={reportPhoto} />
     {@render photoBanner('mb-6')}
     {@render panelTitle('Évaluations', $canEdit ? startEvaluation : undefined, 'Ajouter une évaluation')}
     <Card size="xl" class="p-6">

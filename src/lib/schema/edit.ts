@@ -1413,6 +1413,67 @@ function refIndex(ref: string): number {
 
 const CLONE_NUDGE = 2;
 
+type SeatPoint = { x: number; y: number };
+
+const SEAT_STEP = 5;
+
+const SEAT_DIRS: Array<[number, number]> = [
+  [1, 0], [0, -1], [-1, 0], [0, 1],
+  [1, -1], [-1, -1], [-1, 1], [1, 1]
+];
+
+function seatRound(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function seatBusy(spot: SeatPoint, taken: SeatPoint[], step: number): boolean {
+  return taken.some(point => Math.hypot(point.x - spot.x, point.y - spot.y) < step * 0.75);
+}
+
+/** Première place libre autour du point : à droite, puis autour, puis un anneau plus loin. */
+export function seatBeside(origin: SeatPoint, taken: SeatPoint[], step = SEAT_STEP): SeatPoint {
+  for (let ring = 1; ring <= 4; ring += 1) {
+    for (const [dx, dy] of SEAT_DIRS) {
+      const spot = { x: seatRound(origin.x + dx * step * ring), y: seatRound(origin.y + dy * step * ring) };
+      if (!seatBusy(spot, taken, step)) return spot;
+    }
+  }
+  return { x: seatRound(origin.x + step), y: seatRound(origin.y) };
+}
+
+/** Le point demandé, ou la place libre autour s’il est déjà pris. */
+export function seatFree(at: SeatPoint, taken: SeatPoint[], step = SEAT_STEP): SeatPoint {
+  if (!seatBusy(at, taken, step)) return { x: seatRound(at.x), y: seatRound(at.y) };
+  return seatBeside(at, taken, step);
+}
+
+/** Décale un groupe à côté de lui-même. `null` si les points sont empilés : les poser autour. */
+export function seatShift(anchors: SeatPoint[], taken: SeatPoint[], step = SEAT_STEP): { dx: number; dy: number } | null {
+  if (anchors.length < 2) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const point of anchors) {
+    minX = Math.min(minX, point.x);
+    minY = Math.min(minY, point.y);
+    maxX = Math.max(maxX, point.x);
+    maxY = Math.max(maxY, point.y);
+  }
+  const width = maxX - minX;
+  const height = maxY - minY;
+  if (Math.hypot(width, height) < step * 0.5) return null;
+  for (let ring = 1; ring <= 3; ring += 1) {
+    for (const [dx, dy] of SEAT_DIRS) {
+      const shiftX = seatRound(dx === 0 ? 0 : dx * (width + step) * ring);
+      const shiftY = seatRound(dy === 0 ? 0 : dy * (height + step) * ring);
+      const moved = anchors.map(point => ({ x: point.x + shiftX, y: point.y + shiftY }));
+      if (moved.every(point => !seatBusy(point, taken, step))) return { dx: shiftX, dy: shiftY };
+    }
+  }
+  return { dx: seatRound(width + step), dy: 0 };
+}
+
 export type CloneOptions = {
   /** Met la copie en fin de liste (dessus), au lieu de juste après la source. */
   atEnd?: boolean;

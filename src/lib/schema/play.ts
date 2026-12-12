@@ -427,7 +427,7 @@ function meetingArrival(node: Node, nodes: Node[], byPlayer: Map<string, Node[]>
   return null;
 }
 
-function schedule(nodes: Node[], byPlayer: Map<string, Node[]>, byId: Map<string, Node>, errors: string[]) {
+function schedule(nodes: Node[], byPlayer: Map<string, Node[]>, byId: Map<string, Node>, errors: string[], hasBall: Set<string>) {
   const filled = new Map<string, Node>();
   for (const node of nodes) {
     if (node.slot) filled.set(`${node.slot.playerId}:${node.slot.atAction}`, node);
@@ -442,7 +442,10 @@ function schedule(nodes: Node[], byPlayer: Map<string, Node[]>, byId: Map<string
       let ready = chainReady(node, prev, byId, round === 0 ? errors : []);
       if (needsBall(node.action.kind)) {
         const pass = filled.get(`${node.playerId}:${node.index}`);
-        if (pass) ready = Math.max(ready, pass.end);
+        // Le joueur qui part avec le ballon joue son premier geste sans attendre
+        // une remise vers son placement. Sinon un un-deux se poursuit lui-même.
+        const opening = node.index === 0 && hasBall.has(node.playerId);
+        if (pass && !opening) ready = Math.max(ready, pass.end);
       }
       ready = Math.max(0, ready);
       const incoming = (node.action.kind === 'run' || node.action.kind === 'dribble') && node.action.meet === 'hold'
@@ -675,7 +678,7 @@ export function resolvePlay(players: PlayPlayer[], balls: PlayBall[], speed: Act
   const errors: string[] = [];
   const { nodes, byPlayer } = lay(players, errors, speed);
   const byId = breakCycles(nodes, byPlayer, errors);
-  schedule(nodes, byPlayer, byId, errors);
+  schedule(nodes, byPlayer, byId, errors, new Set(players.filter(player => player.ball).map(player => player.id)));
   const live = settleBalls(players, balls, nodes, errors);
   const duration = Math.max(0, ...nodes.map(node => node.end), 0);
   const received = new Map(receptionHosts(players).map(item => [item.ref, item.end]));

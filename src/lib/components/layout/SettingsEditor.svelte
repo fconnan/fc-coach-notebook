@@ -13,8 +13,10 @@
     paramCatalog,
     pitchArgs,
     PREVIEW_PIXELS,
+    palette,
     readSettings,
     replaceSettings,
+    storePalette,
     type AppSettings,
     type PitchStyle,
     type ToolbarCategory
@@ -388,9 +390,10 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     patch({ ...model, styles });
   }
 
-  function setToolbar(toolbar: ToolbarCategory[]) {
-    if (!model) return;
-    patch({ ...model, toolbar });
+  async function setToolbar(toolbar: ToolbarCategory[]) {
+    const ok = await storePalette(toolbar);
+    if (!ok) fault = 'Palette commune illisible.';
+    else if (fault === 'Palette commune illisible.') fault = '';
   }
 
   async function save(): Promise<boolean> {
@@ -534,7 +537,8 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
           onstyles={onstyles}
         >
           {#snippet toolbar()}
-            <ToolbarPane categories={model?.toolbar || []} library={$elementCatalog} onchange={setToolbar} />
+            <p class="mb-3 text-sm text-gray-500 dark:text-gray-400">Palette commune à tous les coaches.</p>
+            <ToolbarPane categories={$palette} library={$elementCatalog} onchange={setToolbar} />
           {/snippet}
         </SchemaInspector>
       {/if}

@@ -83,6 +83,23 @@ const worn = parse(insertElement(source, player, [], null, { team: 'red', name: 
 assert.equal(worn.items[0].player.team, 'red');
 assert.equal(worn.items[0].player.name, 1);
 
+const numbered = `version: fccn-schema:1
+items:
+  - player: { name: 1, team: blue, x: 0, y: 0 }
+  - player: { name: 2, team: red, x: 4, y: 0 }
+`;
+const nextBlue = parse(insertElement(numbered, player, [], { x: 8, y: 0 }, { team: 'blue' })) as {
+  items: Array<{ player: { name: number; team: string } }>;
+};
+const nextRed = parse(insertElement(numbered, player, [], { x: 8, y: 0 }, { team: 'red' })) as {
+  items: Array<{ player: { name: number; team: string } }>;
+};
+assert.equal(nextBlue.items[2].player.team, 'blue');
+assert.equal(nextBlue.items[2].player.name, 2);
+assert.equal(nextRed.items[2].player.team, 'red');
+assert.equal(nextRed.items[2].player.name, 1);
+assert.equal(nextBlue.items[2].player.x, 8);
+
 const wash: LibraryEntry = {
   id: 'zone.rect',
   name: 'rect',
@@ -100,6 +117,46 @@ assert.equal(dropped.items[0]['zone.rect'].y, 2);
 assert.equal(dropped.items[0]['zone.rect'].w, 1.2);
 assert.equal(dropped.items[0]['zone.rect'].h, 0.84);
 assert.equal(dropped.items[0]['zone.rect'].unit, 'meters');
+
+const plot: LibraryEntry = {
+  id: 'shape.plot-rect',
+  name: 'plot-rect',
+  type: 'shape',
+  dir: 'elements/setups',
+  file: 'shape.plot-rect.yaml',
+  doc: { fill: 'parent', units: 'relative', insert: 'group', id: 'shape.plot-rect', type: 'shape' },
+  svgs: []
+};
+const outlined = parse(insertElement(source, plot, [], { x: 10, y: 20, span: 10 })) as {
+  items: Array<{ 'shape.plot-rect': { x: number; y: number; w: number; h: number; unit: string } }>;
+};
+assert.equal(outlined.items[0]['shape.plot-rect'].w, 1.2);
+assert.equal(outlined.items[0]['shape.plot-rect'].h, 0.84);
+assert.equal(outlined.items[0]['shape.plot-rect'].x, 10);
+assert.equal(outlined.items[0]['shape.plot-rect'].y, 20);
+assert.equal(outlined.items[0]['shape.plot-rect'].unit, 'meters');
+
+const gate: LibraryEntry = {
+  id: 'shape.gate',
+  name: 'gate',
+  type: 'shape',
+  dir: 'elements/setups',
+  file: 'shape.gate.yaml',
+  doc: { fill: 'parent', units: 'relative', insert: 'group' },
+  svgs: []
+};
+const placedGate = parse(insertElement(source, gate, [], { x: 4, y: 6, span: 10 })) as {
+  items: Array<{ 'shape.gate': { x: number; y: number; w: number; h: number; unit: string } }>;
+};
+assert.equal(placedGate.items[0]['shape.gate'].x, 4);
+assert.equal(placedGate.items[0]['shape.gate'].y, 6);
+assert.equal(placedGate.items[0]['shape.gate'].w, 1.2);
+assert.equal(placedGate.items[0]['shape.gate'].h, 0.84);
+assert.equal(placedGate.items[0]['shape.gate'].unit, 'meters');
+
+const loose: LibraryEntry = { ...gate, id: 'shape.note', doc: { insert: 'group' } };
+const plain = parse(insertElement(source, loose, [])) as { items: string[] };
+assert.equal(plain.items[0], 'shape.note');
 
 const run: LibraryEntry = {
   id: 'arrow.run',

@@ -1,5 +1,5 @@
 <script lang="ts">
-import { Alert, Button, Card, Input, Label, Modal } from 'flowbite-svelte';
+import { Alert, Button, Card, Heading, Input, Label, Modal } from 'flowbite-svelte';
 import { PenOutline } from 'flowbite-svelte-icons';
 import ActionMenu from './ActionMenu.svelte';
 
@@ -11,6 +11,7 @@ import ActionMenu from './ActionMenu.svelte';
     onname,
     onerror,
     menuInText = false,
+    heading = '',
     class: className = ''
   } = $props<{
     photo?: string;
@@ -20,6 +21,7 @@ import ActionMenu from './ActionMenu.svelte';
     onname?: (name: string) => void | Promise<string | null | void>;
     onerror?: (message: string) => void;
     menuInText?: boolean;
+    heading?: string;
     class?: string;
   }>();
 
@@ -142,24 +144,34 @@ let fileInput = $state<HTMLInputElement | null>(null);
 <svelte:window onpaste={pastedImage} />
 
 {#snippet editMenu()}
-  <div class="absolute end-3 top-3 z-10">
-    <ActionMenu>
-      <button type="button" role="menuitem" onclick={openEdit}>
-        <PenOutline class="h-4 w-4 shrink-0" />
-        Modifier
-      </button>
-    </ActionMenu>
-  </div>
+  <ActionMenu>
+    <button type="button" role="menuitem" onclick={openEdit}>
+      <PenOutline class="h-4 w-4 shrink-0" />
+      Modifier
+    </button>
+  </ActionMenu>
 {/snippet}
 
-<Card size="xl" class="overflow-hidden p-0 {className}">
-  <div class="panel relative flex flex-col sm:flex-row sm:items-stretch">
-    {#if editable && !menuInText}
+{#if heading}
+  <div class="mb-3 flex items-center justify-between gap-2">
+    <Heading tag="h2" class="text-xl">{heading}</Heading>
+    {#if editable}
       {@render editMenu()}
     {/if}
-    <div class="relative flex min-w-0 flex-1 items-center gap-2 px-4 py-4 pe-16 sm:px-6">
-      {#if editable && menuInText}
+  </div>
+{/if}
+<Card size="xl" class="overflow-hidden p-0 {className}">
+  <div class="panel relative flex flex-col sm:flex-row sm:items-stretch">
+    {#if editable && !heading && !menuInText}
+      <div class="absolute end-3 top-3 z-10">
         {@render editMenu()}
+      </div>
+    {/if}
+    <div class="relative flex min-w-0 flex-1 items-center gap-2 px-4 py-4 sm:px-6" class:pe-16={editable && !heading}>
+      {#if editable && !heading && menuInText}
+        <div class="absolute end-3 top-3 z-10">
+          {@render editMenu()}
+        </div>
       {/if}
       <p class="min-w-0 text-2xl font-semibold break-words text-heading">{name}</p>
     </div>

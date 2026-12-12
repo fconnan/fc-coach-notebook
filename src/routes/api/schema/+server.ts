@@ -1,8 +1,10 @@
 import { json } from '@sveltejs/kit';
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { parse } from 'yaml';
 import type { RequestHandler } from './$types';
 import { loadLibrary, svgOwnerProps } from '$lib/schema/library';
+import { DEFAULT_TOOLBAR, formatPalette, readPalette } from '$lib/schema/viewStyles';
 import { elementScene, libraryFor } from '$lib/schema/scene';
 import type { LibraryEntry } from '$lib/schema/types';
 import { ACCOUNT_COOKIE } from '$lib/server/auth';
@@ -12,6 +14,19 @@ import { renameToTitle } from '$lib/workspace/renameFolder';
 
 function shared() {
   return sharedRoot();
+}
+
+function paletteFile(): string {
+  return path.join(shared(), 'components', 'palette.yaml');
+}
+
+async function sharedPalette() {
+  try {
+    const toolbar = readPalette(parse(await readFile(paletteFile(), 'utf8')));
+    return toolbar || DEFAULT_TOOLBAR;
+  } catch {
+    return DEFAULT_TOOLBAR;
+  }
 }
 
 function home() {
@@ -73,6 +88,7 @@ async function readLibrary(skip = ''): Promise<LibraryEntry[]> {
 
 export const GET: RequestHandler = async ({ url }) => {
   const part = url.searchParams.get('part') || 'all';
+  if (part === 'palette') return json({ toolbar: await sharedPalette() });
   if (part === 'library') return json({ library: await readLibrary() });
   if (part === 'svg-meta') return json(await svgOwnerProps(shared(), url.searchParams.get('file') || ''));
   const at = url.searchParams.get('at') || '';
@@ -87,7 +103,19 @@ export const GET: RequestHandler = async ({ url }) => {
   return json({ source, markdown, library: await readLibrary(schemaPath) });
 };
 
-export const PUT: RequestHandler = async ({ request, cookies }) => {
+export const PUT: RequestHandler = async ({ request, url, cookies }) => {
+  if (url.searchParams.get('part') === 'palette') {
+    try { await requireAdmin(cookies.get(ACCOUNT_COOKIE)); }
+    catch (error) {
+      const message = error instanceof Error ? error.message : 'Réservé à l’administrateur';
+      return json({ error: message }, { status: 403 });
+    }
+    const body = await request.json().catch(() => null) as { toolbar?: unknown } | null;
+    const toolbar = readPalette(body?.toolbar);
+    if (!toolbar) return json({ error: 'Palette invalide.' }, { status: 400 });
+    await writeFile(paletteFile(), formatPalette(toolbar), 'utf8');
+    return json({ toolbar });
+  }
   const body = await request.json() as { at?: string; id?: string; source?: string; markdown?: string };
   const at = String(body.at || '');
   const sharedComponent = at.startsWith('components/') || at.startsWith('elements/');

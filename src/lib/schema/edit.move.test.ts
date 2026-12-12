@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
-import { appendBody, clearArg, cloneItem, itemAnchor, itemBody, movePoint, raiseFront, recenter, relocate, setArg, shiftItem, writeSetting } from './edit';
+import { appendBody, clearArg, cloneItem, itemAnchor, itemBody, movePoint, raiseFront, recenter, relocate, seatBeside, seatFree, seatShift, setArg, shiftItem, writeSetting } from './edit';
 
 const source = `version: fccn-schema:1
 items:
@@ -216,5 +216,13 @@ items:
   - player: { name: 1, x: 0, y: 0 }
 `;
 assert.match(writeSetting(plain, 'perspective', 20), /params:\n  - \$view\.perspective: 20\n/);
+
+const occupied = [{ x: 0, y: 0 }, { x: 5, y: 0 }];
+assert.deepEqual(seatBeside({ x: 0, y: 0 }, occupied, 5), { x: 0, y: -5 });
+assert.deepEqual(seatFree({ x: 9, y: 1 }, occupied, 5), { x: 9, y: 1 });
+assert.deepEqual(seatFree({ x: 0, y: 0 }, occupied, 5), { x: 0, y: -5 });
+const pair = seatShift([{ x: 0, y: 0 }, { x: 10, y: 0 }], [{ x: 0, y: 0 }, { x: 10, y: 0 }], 5);
+assert.deepEqual(pair, { dx: 15, dy: 0 });
+assert.equal(seatShift([{ x: 0, y: 0 }, { x: 1, y: 0 }], [{ x: 0, y: 0 }, { x: 1, y: 0 }], 5), null);
 
 console.log('edit move ok');

@@ -1,12 +1,13 @@
 <script lang="ts">
   import { mount, unmount, untrack, type Snippet } from 'svelte';
   import ItemContextMenu from './ItemContextMenu.svelte';
+  import SelectionActions from './SelectionActions.svelte';
   import { coverScale, perspectiveDepth, schemaFrame, spanCamera, unprojectView, worldOnPlane, type Camera } from '$lib/editor/board';
   import { insertAnchor, nearestSegment, pathAnchors, pathHint, pathKind, removeAnchor, setPathKind, stampPath } from '$lib/editor/pathEdit';
   import { SNAP_PX, boxPoints, snapShift, type SnapGuide, type SnapPoint } from '$lib/editor/snap';
   import { bindShapeControls, holdRotateCursor, openStroke, pointerAngle, shapeAngle } from '$lib/editor/shapeHandles';
   import { fitShape, moveShapeKnot, rotateShape, shapeCenter, shapeKnots, translateShape, type FittedShape, type ShapeAttrs } from '$lib/editor/shapeModel';
-  import { ratioBox, type FitMode } from '$lib/schema/fit';
+  import { ratioBox, squareBox, type FitMode } from '$lib/schema/fit';
   import { passAimsAt, readArg, readShape } from '$lib/schema/edit';
   import { genreOf } from '$lib/schema/items';
   import { readArrowStyle, readStyle, type ShapeStyle } from '$lib/schema/shapeStyle';
@@ -882,6 +883,70 @@
     ghost.setAttribute('d', curvePath(knotPoints(group)));
   }
 
+  /** Le joueur sous la pointe change de teinte : relâcher l’associe. */
+  function markAim(hit: { link?: string; owner?: string } | null) {
+    const root = sheetEl;
+    if (!root) return;
+    for (const node of root.querySelectorAll('[data-aim]')) node.remove();
+    for (const node of root.querySelectorAll('.fc-aim')) node.classList.remove('fc-aim');
+    if (!hit) return;
+    let player: Element | null = null;
+    if (hit.link?.includes(':')) {
+      player = root.querySelector(`[data-kind="player"][data-link="${CSS.escape(hit.link)}"]`);
+    }
+    if (!player && hit.owner) {
+      const playerRef = hit.owner.replace(/\/actions\/\d+\/[^/]+$/, '');
+      if (playerRef !== hit.owner) player = root.querySelector(`[data-kind="player"][data-pick="${CSS.escape(playerRef)}"]`);
+    }
+    if (!(player instanceof SVGGElement)) return;
+    player.classList.add('fc-aim');
+    const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    const radius = Number(player.getAttribute('data-radius'));
+    ring.setAttribute('data-aim', '1');
+    ring.setAttribute('r', String((Number.isFinite(radius) && radius > 0 ? radius : playerTokenRadius) * 1.08));
+    ring.setAttribute('fill', '#f59e0b');
+    ring.setAttribute('fill-opacity', '0.34');
+    ring.setAttribute('stroke', '#f59e0b');
+    ring.setAttribute('stroke-width', '0.14');
+    ring.setAttribute('pointer-events', 'none');
+    player.appendChild(ring);
+  }
+
+  /** Pointe libérée, en retrait du joueur, le long du dernier segment. */
+  function freedSpot(ref: string, end: 'start' | 'end', link: string): { x: number; y: number } | undefined {
+    if (!link.includes(':') || !sheetEl) return undefined;
+    const player = sheetEl.querySelector(`[data-kind="player"][data-link="${CSS.escape(link)}"]`);
+    const px = Number(player?.getAttribute('data-x'));
+    const py = Number(player?.getAttribute('data-y'));
+    if (!Number.isFinite(px) || !Number.isFinite(py)) return undefined;
+    const radius = Number(player?.getAttribute('data-radius'));
+    const token = (Number.isFinite(radius) && radius > 0 ? radius : playerTokenRadius) + 0.4;
+    const host = knotGroup(ref);
+    const points = host ? knotPoints(host) : [];
+    const arrow = sheetEl.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(ref)}"]`);
+    const fallback = end === 'end'
+      ? { x: Number(arrow?.getAttribute('data-x1')), y: Number(arrow?.getAttribute('data-y1')) }
+      : { x: Number(arrow?.getAttribute('data-x2')), y: Number(arrow?.getAttribute('data-y2')) };
+    const tip = end === 'end' ? points[points.length - 1] : points[0];
+    const seen = tip && Number.isFinite(tip.x) ? Math.hypot(tip.x - px, tip.y - py) : 0;
+    const keep = Math.max(token, seen + 0.45);
+    const from = end === 'end' ? points[points.length - 2] : points[1];
+    const ox = from && Number.isFinite(from.x) ? from.x : fallback.x;
+    const oy = from && Number.isFinite(from.y) ? from.y : fallback.y;
+    if (!Number.isFinite(ox) || !Number.isFinite(oy)) return { x: round3(px - keep), y: round3(py) };
+    const dx = px - ox;
+    const dy = py - oy;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-4) return { x: round3(px - keep), y: round3(py) };
+    const back = Math.min(keep, Math.max(0.2, len - 0.35));
+    return { x: round3(px - (dx / len) * back), y: round3(py - (dy / len) * back) };
+  }
+
+  function releaseLink(ref: string, end: 'start' | 'end') {
+    const bond = source ? bondOf(source, ref, end) : null;
+    onunbind?.(ref, end, bond ? freedSpot(ref, end, bond.link) : undefined);
+  }
+
   /** Le tracé suit le bout tout de suite, pour que le cadre se recalcule avant le relâchement. */
   function paintArrowLive(ref: string) {
     const knots = knotGroup(ref);
@@ -961,7 +1026,7 @@
   }
 
   /** Bout le plus proche, dans la bande du cadre. Sert quand le trait du cadre recouvre l’extrémité. */
-  function knotNear(clientX: number, clientY: number): Element | null {
+  function knotNear(clientX: number, clientY: number, extra = 9): Element | null {
     const root = sheetEl;
     if (!root) return null;
     let best: Element | null = null;
@@ -973,7 +1038,26 @@
       const radius = Math.max(box.width, box.height) / 2;
       if (radius < 1) continue;
       const d = Math.hypot(clientX - (box.left + box.width / 2), clientY - (box.top + box.height / 2));
-      if (d <= radius + 9 && d < bestD) {
+      if (d <= radius + extra && d < bestD) {
+        best = node;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  /** Joueur le plus proche, pour un doigt plus large que le jeton. */
+  function playerNear(clientX: number, clientY: number, pad: number): Element | null {
+    const root = sheetEl;
+    if (!root) return null;
+    let best: Element | null = null;
+    let bestD = Infinity;
+    for (const node of root.querySelectorAll('[data-kind="player"]')) {
+      if (!(node instanceof Element)) continue;
+      const box = node.getBoundingClientRect();
+      if (box.width < 1 && box.height < 1) continue;
+      const d = Math.hypot(clientX - (box.left + box.width / 2), clientY - (box.top + box.height / 2));
+      if (d <= Math.max(box.width, box.height) / 2 + pad && d < bestD) {
         best = node;
         bestD = d;
       }
@@ -1078,13 +1162,27 @@
     }
     const knotHit = target?.closest('[data-knot]') ?? knotStacked(event.clientX, event.clientY);
     if (knotHit && beginKnot(event, knotHit)) return;
+    if (event.pointerType === 'touch') {
+      const fat = knotNear(event.clientX, event.clientY, 28);
+      if (fat && beginKnot(event, fat)) return;
+    }
     knot = null;
     if (target?.closest('[data-selection]') && marks.length) {
       const near = knotNear(event.clientX, event.clientY);
       if (!near || !beginKnot(event, near)) startBlock(event);
       return;
     }
-    const open = objectHits(event).find(hit => !hit.node.closest('[data-locked]'));
+    let hits = objectHits(event);
+    if (event.pointerType === 'touch') {
+      const player = playerNear(event.clientX, event.clientY, 22);
+      const pref = player?.getAttribute('data-pick') || '';
+      if (player && pref) {
+        const known = hits.find(hit => hit.ref === pref);
+        const hit = known ?? { ref: pref, node: player, z: Number(player.getAttribute('data-z') || 0) };
+        hits = [hit, ...hits.filter(item => item.ref !== pref)];
+      }
+    }
+    const open = hits.find(hit => !hit.node.closest('[data-locked]'));
     const node = open?.node ?? null;
     let ref = open?.ref || '';
     if (event.detail < 2) ref = outerGroup(ref);
@@ -1547,7 +1645,8 @@
     start: { minX: number; minY: number; maxX: number; maxY: number },
     edge: string,
     point: { x: number; y: number },
-    lock: boolean
+    lock: boolean,
+    square = false
   ) {
     const flip = (box: { minX: number; minY: number; maxX: number; maxY: number }) => ({
       minX: box.minX,
@@ -1555,7 +1654,11 @@
       minY: -box.maxY,
       maxY: -box.minY
     });
-    const next = lock ? ratioBox(flip(start), edge, { x: point.x, y: -point.y }) : resizedBox(flip(start), edge, { x: point.x, y: -point.y });
+    const at = { x: point.x, y: -point.y };
+    const turned = flip(start);
+    const next = square
+      ? squareBox(turned, edge, at)
+      : lock ? ratioBox(turned, edge, at) : resizedBox(turned, edge, at);
     return flip(next);
   }
 
@@ -2104,14 +2207,22 @@
     return kind === 'player' || kind === 'mark' || kind === 'svg';
   }
 
+  /** Maj sur un dispositif : le cadre devient un carré. */
+  function squareFrame(current: NonNullable<typeof drag>, shift: boolean): boolean {
+    if (!shift) return false;
+    return genreOf(current.ref.split('/').pop() || '') === 'shape';
+  }
+
   function nextBox(
     current: NonNullable<typeof drag>,
-    world: { x: number; y: number }
+    world: { x: number; y: number },
+    shift = false
   ): { minX: number; minY: number; maxX: number; maxY: number } | null {
     if (!current.box || !current.edge) return current.box ?? null;
-    const lock = current.fitted?.tag === 'circle' || current.fitted?.fit !== 'free';
+    const square = squareFrame(current, shift);
+    const lock = !square && (current.fitted?.tag === 'circle' || current.fitted?.fit !== 'free');
     // Le cadre est retourné : « n » est le petit y, « s » le grand y.
-    if (current.fitted?.kind === 'shape' || current.fitted?.kind === 'zone') return localSized(current.box, current.edge, world, lock);
+    if (current.fitted?.kind === 'shape' || current.fitted?.kind === 'zone') return localSized(current.box, current.edge, world, lock, square);
     return lock ? ratioBox(current.box, current.edge, world) : resizedBox(current.box, current.edge, world);
   }
 
@@ -2695,7 +2806,7 @@
       const pointer = snapPointer(event, current);
       const world = current.fitted?.kind === 'shape' ? nodePoint(current.fitted.node, pointer, current.plane) : worldAt(pointer);
       if (!world || !current.box || !current.edge) return;
-      const next = nextBox(current, world);
+      const next = nextBox(current, world, event.shiftKey);
       if (next) applyBox(current, next);
       placeSelection();
       return;
@@ -2711,6 +2822,7 @@
       const world = worldAt(pointer);
       if (!world) return;
       current.knotLink = event.altKey ? null : aimed ?? magnet(pointer, current.snap?.targets || []);
+      markAim(current.knotLink);
       paintKnot(current.ref, current.role, current.index, world);
       paintArrowLive(current.ref);
       placeSelection();
@@ -2772,6 +2884,7 @@
     const current = drag;
     drag = null;
     grabbing = false;
+    markAim(null);
     releaseSpin?.();
     releaseSpin = null;
     try {
@@ -2783,7 +2896,7 @@
     if (current.mode === 'box') {
       if (current.moved && current.box && current.edge && current.fitted) {
         const world = current.fitted.kind === 'shape' ? nodePoint(current.fitted.node, pointer, current.plane) : worldAt(pointer);
-        const next = world ? nextBox(current, world) : current.box;
+        const next = world ? nextBox(current, world, event.shiftKey) : current.box;
         if (!next) return;
         const shaped = applyBox(current, next);
         if (current.fitted.kind === 'shape' && shaped) {
@@ -2803,8 +2916,9 @@
           const rel = node.getAttribute('data-rel') === '1';
           const part = (value: number, origin: number, span: number) => rel ? (span ? (value - origin) / span : 0) : value - origin;
           const edge = current.edge || '';
-          const across = edge.includes('e') || edge.includes('w');
-          const along = edge.includes('n') || edge.includes('s');
+          const square = squareFrame(current, event.shiftKey);
+          const across = square || edge.includes('e') || edge.includes('w');
+          const along = square || edge.includes('n') || edge.includes('s');
           onresize?.(
             current.ref,
             across ? part(next.maxX, ox, sx) - part(next.minX, ox, sx) : null,
@@ -3348,20 +3462,13 @@
           onmeet?.(ref, hold);
         },
         unbind: menu.unbind === 'start' || menu.unbind === 'end',
+        canClone: !menu.action,
         onunbind: () => {
           const ref = menu.ref;
           const end = menu.unbind;
           itemMenu = null;
           if (end !== 'start' && end !== 'end') return;
-          const bond = source ? bondOf(source, ref, end) : null;
-          let point: { x: number; y: number } | undefined;
-          if (bond?.link.includes(':')) {
-            const player = sheetEl?.querySelector(`[data-link="${CSS.escape(bond.link)}"]`);
-            const x = Number(player?.getAttribute('data-x'));
-            const y = Number(player?.getAttribute('data-y'));
-            if (Number.isFinite(x) && Number.isFinite(y)) point = { x, y };
-          }
-          onunbind?.(ref, end, point);
+          releaseLink(ref, end);
         },
         onrekind: (kind) => {
           const ref = menu.ref;
@@ -3435,6 +3542,19 @@
   function pickAt(event: MouseEvent) {
     if (!editable) return;
     openItemMenu(event);
+  }
+
+  function releasePinch(ids: number[]) {
+    drag = null;
+    grabbing = false;
+    band = null;
+    releaseSpin?.();
+    releaseSpin = null;
+    const host = sheetEl;
+    if (!host) return;
+    for (const id of ids) {
+      try { if (host.hasPointerCapture(id)) host.releasePointerCapture(id); } catch { /* pointeur déjà lâché */ }
+    }
   }
 
   function toolsFor(ref: string, text: string): ObjectTools | null {
@@ -3627,6 +3747,113 @@
     svg;
     sheetEl;
     objectTools = ref ? toolsFor(ref, text) : null;
+  });
+
+  const selectionActs = $derived.by(() => {
+    if (!editable || compact || marks.length < 1) return [];
+    const ref = marks.length === 1 ? marks[0] : '';
+    const acts: { id: string; label: string; group?: string; run: () => void }[] = [];
+    const actionRef = /\/actions\/\d+\/(?:run|dribble|pass|shoot)$/.test(ref);
+    if (ref && !isPitch(ref)) {
+      const playerNode = sheetEl?.querySelector(`[data-kind="player"][data-pick="${CSS.escape(ref)}"]`);
+      const player = playerNode?.hasAttribute('data-ref')
+        ? { owns: playerNode.getAttribute('data-owns') === '1', ball: playerNode.getAttribute('data-ball') === '1' }
+        : null;
+      if (player) {
+        acts.push({
+          id: player.ball ? 'ball-off' : 'ball',
+          group: 'gesture',
+          label: player.ball ? 'Retirer le ballon' : 'Donner le ballon',
+          run: () => onball?.(ref, !player.ball)
+        });
+        const gesture = (kind: 'run' | 'dribble' | 'pass' | 'shoot', label: string) => {
+          if (kind === 'run' ? player.owns : !player.owns) return;
+          acts.push({ id: kind, group: 'gesture', label, run: () => onact?.(ref, kind, actionTarget(ref, null)) });
+        };
+        gesture('run', 'Course');
+        gesture('dribble', 'Conduite');
+        gesture('pass', 'Passe');
+        gesture('shoot', 'Tir');
+      }
+      const leaf = ref.split('/').pop();
+      const kind = leaf === 'run' || leaf === 'dribble' || leaf === 'pass' || leaf === 'shoot' ? leaf : '';
+      if (actionRef && kind) {
+        const boundEnd = source && bondOf(source, ref, 'end') ? 'end' : source && bondOf(source, ref, 'start') ? 'start' : null;
+        if (boundEnd) {
+          acts.push({
+            id: 'unbind',
+            group: 'unbind',
+            label: 'Enlever la liaison',
+            run: () => releaseLink(ref, boundEnd)
+          });
+        }
+        const aims = actionAimsPlayer(source || '', ref);
+        const name = { run: 'Course', dribble: 'Conduite', pass: 'Passe', shoot: 'Tir' } as const;
+        const chain = { run: 'Enchaîner une course', dribble: 'Enchaîner une conduite', pass: 'Enchaîner une passe', shoot: 'Enchaîner un tir' } as const;
+        for (const item of ['run', 'dribble', 'pass', 'shoot'] as const) {
+          if (item === kind || (aims && item !== 'pass')) continue;
+          acts.push({ id: `rekind-${item}`, group: 'rekind', label: name[item], run: () => onrekind?.(ref, item) });
+        }
+        const meet = (kind === 'run' || kind === 'dribble') && passAimsAt(source || '', ref)
+          ? readArg(source || '', ref, 'meet') === 'hold'
+          : null;
+        if (meet != null) {
+          acts.push({
+            id: meet ? 'meet-off' : 'meet',
+            group: 'meet',
+            label: meet ? 'La passe attend la course' : 'Arriver avec le ballon',
+            run: () => onmeet?.(ref, !meet)
+          });
+        }
+        const playerRef = ref.replace(/\/actions\/\d+\/[^/]+$/, '');
+        const index = Number(ref.match(/\/actions\/(\d+)\//)?.[1]);
+        const arrow = sheetEl?.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(ref)}"]`) || null;
+        for (const item of ['run', 'dribble', 'pass', 'shoot'] as const) {
+          acts.push({
+            id: `chain-${item}`,
+            group: 'chain',
+            label: chain[item],
+            run: () => onact?.(playerRef, item, actionTarget(playerRef, arrow), Number.isInteger(index) ? index + 1 : undefined)
+          });
+        }
+      }
+      const tools = objectTools;
+      const toolLeaf = ref.split('/').pop() || '';
+      if (tools && tools.kind === toolLeaf && (tools.shape?.canAdd || tools.arrow?.canAdd)) {
+        acts.push({ id: 'add', group: 'points', label: 'Ajouter un point', run: () => tools.addPoint() });
+      }
+      if (tools && tools.kind === toolLeaf && (tools.shape?.canRemove || tools.arrow?.canRemove)) {
+        acts.push({ id: 'remove', group: 'points', label: 'Enlever un point', run: () => tools.removePoint() });
+      }
+    }
+    if (ref) {
+      const locked = selectionLocked(ref);
+      acts.push(
+        { id: locked ? 'unlock' : 'lock', group: 'page', label: locked ? 'Débloquer la sélection' : 'Bloquer la sélection', run: () => onlock?.(ref, !locked) },
+        { id: 'delete', group: 'page', label: 'Supprimer', run: () => onforget?.(ref) }
+      );
+      if (!actionRef) acts.push({ id: 'clone', group: 'page', label: 'Clone', run: () => onclone?.(ref) });
+    }
+    if (sameList(marks)) acts.push({ id: 'group', group: 'page', label: 'Grouper', run: () => ongroup?.([...marks]) });
+    if (marks.length === 1 && marks[0].endsWith('/group') && !groupHasBox(source || '', marks[0]) && !groupBlocksUngroup(source || '', marks[0])) {
+      const current = marks[0];
+      acts.push({
+        id: 'ungroup',
+        group: 'page',
+        label: 'Dégrouper',
+        run: () => {
+          const frame = groupFrame(current);
+          const children = groupChildRefs(source || '', current);
+          if (!frame) return;
+          if (children.length) {
+            primary = children[0];
+            marks = children;
+          }
+          onungroup?.(current, frame);
+        }
+      });
+    }
+    return acts;
   });
 
   $effect(() => {
@@ -3897,6 +4124,8 @@
         onpointercancel={editable ? up : undefined}
         ondblclick={editable ? twice : undefined}
         oncontextmenu={editable ? pickAt : undefined}
+        onpinch={editable ? releasePinch : undefined}
+        onfinger={editable ? () => { itemMenu = null; } : undefined}
       >
         {@html svg}
         {#snippet overlay()}
@@ -3913,6 +4142,11 @@
           </div>
           {#if band}
             <div class="marquee fc-marquee" aria-hidden="true" style:left="{band.left}px" style:top="{band.top}px" style:width="{band.width}px" style:height="{band.height}px"></div>
+          {/if}
+          {#if selectionActs.length}
+            <div class="act-bar" role="toolbar" aria-label="Actions de la sélection" onpointerdown={(event) => event.stopPropagation()}>
+              <SelectionActions actions={selectionActs} />
+            </div>
           {/if}
         {/snippet}
       </DrawingBoard>
@@ -3945,6 +4179,9 @@
     background: var(--ground, #f4f5f7);
   }
   .pitch :global(.fc-ground) { fill: var(--ground, #f4f5f7); }
+  .pitch :global([data-kind="player"].fc-aim) {
+    filter: brightness(1.25) drop-shadow(0 0 0.35rem #f59e0b);
+  }
   :global(html.dark) .pitch { background: var(--ground, #1f2937); }
   :global(html.dark) .pitch :global(.fc-ground) { fill: var(--ground, #1f2937); }
   .titles {
@@ -3967,6 +4204,15 @@
   .seat-center { transform: translate(-50%, -50%); }
   .seat-above { transform: translate(-50%, -100%); }
   .seat-top { transform: translate(-50%, 0); }
+  .act-bar {
+    position: absolute;
+    z-index: 6;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    pointer-events: none;
+  }
+  .act-bar :global(.acts) { pointer-events: auto; }
   .marquee {
     position: absolute;
     z-index: 3;
