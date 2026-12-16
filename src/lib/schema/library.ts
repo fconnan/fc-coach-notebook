@@ -1,11 +1,12 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { baseId } from './family';
 import { fitMode } from './fit';
 import { expandRecord, readSchema } from './layout';
 import { callOf, dottedId, elementKind } from './scene';
 import { parseShare } from './size';
 import { hasStretch } from './stretch';
-import { readSvg } from './svg';
+import { readSvg, readViews } from './svg';
 import { isSvgTag } from './svgShape';
 import { SCHEMA_VERSION, type CallArgs, type LibraryEntry, type SchemaDoc, type SizeSpec, type StretchSpec, type SvgAsset } from './types';
 
@@ -133,6 +134,14 @@ function itemParams(args: CallArgs, declared: Set<string>): Record<string, strin
   return out;
 }
 
+/** Identifiant d’un fichier. Un nom court partagé, ou une balise SVG, n’est pas un id : c’est l’alias. */
+export function fileElementId(filename: string, alias: string | undefined, shared: boolean): string {
+  const short = dottedId(filename);
+  if (!short) return '';
+  if (!shared && !isSvgTag(short)) return short;
+  return typeof alias === 'string' ? alias.trim() : '';
+}
+
 function inheritOf(doc: SchemaDoc): { type: string; args: CallArgs } | null {
   const items = doc.items || [];
   if (items.length !== 1) return null;
@@ -143,8 +152,18 @@ function inheritOf(doc: SchemaDoc): { type: string; args: CallArgs } | null {
   return call;
 }
 
+const FAMILY_KIND = new Set(['object', 'pitch', 'shape', 'setup', 'equipement', 'formation', 'zone', 'player', 'arrow', 'sample']);
+
+function familyKind(id: string): string {
+  const head = elementKind(id);
+  return FAMILY_KIND.has(head) ? head : '';
+}
+
 function resolveRaw(type: string, raws: Map<string, RawElement>): RawElement | undefined {
   if (raws.has(type)) return raws.get(type);
+  for (const raw of raws.values()) {
+    if (raw.doc.alias === type) return raw;
+  }
   if (!type.includes('.')) {
     if (raws.has(`object.${type}`)) return raws.get(`object.${type}`);
     if (raws.has(`pitch.${type}`)) return raws.get(`pitch.${type}`);
@@ -195,10 +214,25 @@ async function collectSvgs(
     try {
       const parsed = readSvg(await readFile(abs, 'utf8'));
       if (!parsed.markup && !parsed.viewBox) continue;
+      const params = itemParams(args, declared);
+      const parts = svgParts(args);
+      const views = readViews(parsed.markup);
+      if (views.length) {
+        for (const view of views) {
+          assets.push({
+            when: { ...when, angle: String(view.angle) },
+            params,
+            parts,
+            markup: view.markup,
+            viewBox: parsed.viewBox
+          });
+        }
+        continue;
+      }
       assets.push({
         when: { ...when },
-        params: itemParams(args, declared),
-        parts: svgParts(args),
+        params,
+        parts,
         markup: parsed.markup,
         viewBox: parsed.viewBox
       });
@@ -218,25 +252,47 @@ export async function loadLibrary(dataRoot: string, skip = ''): Promise<LibraryE
   const files: string[] = [];
   try { await walk(home, files); } catch { return []; }
   const raws = new Map<string, RawElement>();
+  const pending: { file: string; doc: SchemaDoc; short: string }[] = [];
+  const counts = new Map<string, number>();
   for (const file of files) {
     if (skip && path.resolve(file) === path.resolve(skip)) continue;
-    const id = dottedId(path.basename(file));
-    if (!id || raws.has(id)) continue;
+    const short = dottedId(path.basename(file));
+    if (!short) continue;
     try {
       const parsed = readSchema(await readFile(file, 'utf8'));
       if (parsed.version !== SCHEMA_VERSION) continue;
-      parsed.type = elementKind(id);
-      parsed.id = id;
-      const rel = path.relative(dataRoot, file).replaceAll('\\', '/');
-      raws.set(id, {
-        id,
-        file,
-        dir: path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel),
-        doc: parsed
-      });
+      pending.push({ file, doc: parsed, short });
+      counts.set(short, (counts.get(short) || 0) + 1);
     } catch (err) {
       console.warn(`${path.basename(file)} : ${err instanceof Error ? err.message : 'yaml illisible'}`);
     }
+  }
+  for (const item of pending) {
+    const shared = (counts.get(item.short) || 0) > 1;
+    const id = fileElementId(path.basename(item.file), item.doc.alias, shared);
+    if (!id) {
+      const why = isSvgTag(item.short) ? 'réservé' : 'partagé';
+      console.warn(`${path.basename(item.file)} : nom court « ${item.short} » ${why}, $alias manquant`);
+      continue;
+    }
+    if (raws.has(id)) {
+      console.warn(`${path.basename(item.file)} : identifiant ${id} déjà pris`);
+      continue;
+    }
+    item.doc.type = elementKind(id);
+    item.doc.id = id;
+    const rel = path.relative(dataRoot, item.file).replaceAll('\\', '/');
+    raws.set(id, {
+      id,
+      file: item.file,
+      dir: path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel),
+      doc: item.doc
+    });
+  }
+  for (const raw of raws.values()) {
+    if (familyKind(raw.id)) continue;
+    const kind = familyKind(baseId(raw.doc));
+    if (kind) raw.doc.type = kind;
   }
   const stack = new Set<string>();
   async function assetsOf(raw: RawElement): Promise<SvgAsset[]> {
@@ -244,7 +300,8 @@ export async function loadLibrary(dataRoot: string, skip = ''): Promise<LibraryE
     stack.add(raw.id);
     const own = await loadSvgs(raw, home);
     const link = !own.length ? inheritOf(raw.doc) : null;
-    const base = link ? resolveRaw(link.type, raws) : undefined;
+    const viaBase = !link && !own.length && !(raw.doc.items || []).length ? baseId(raw.doc) : '';
+    const base = link ? resolveRaw(link.type, raws) : viaBase ? resolveRaw(viaBase, raws) : undefined;
     let assets: SvgAsset[];
     if (base && base.id !== raw.id && !link?.type.startsWith('pitch.')) {
       const inherited = await assetsOf(base);

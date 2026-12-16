@@ -1,7 +1,6 @@
 import { get, writable } from 'svelte/store';
 import { idbGet, idbSet } from '$lib/storage/idb';
 import {
-  commitToActiveFrame,
   currentPageId,
   isDirty,
   migratePage,
@@ -266,7 +265,6 @@ function within<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
 function currentSeance(): SeanceFile | null {
   const header = get(seanceHeader);
   if (!header.id) return null;
-  commitToActiveFrame();
   return {
     ...header,
     name: get(tacticName) || header.name || 'Séance',

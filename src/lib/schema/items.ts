@@ -1,5 +1,6 @@
+import { baseChain, namedEntry } from './family';
 import { isSvgTag } from './svgShape';
-import type { CallArgs, ItemSpec } from './types';
+import type { CallArgs, ItemSpec, LibraryEntry } from './types';
 
 export const GENRES = ['zone', 'formation', 'shape', 'object'] as const;
 export type Genre = typeof GENRES[number];
@@ -29,6 +30,23 @@ export function callOf(item: unknown): { type: string; args: CallArgs } | null {
   return null;
 }
 
+const PLACEMENT = new Set(['x', 'y', 'z-index', 'name', 'id']);
+
+/** Scalaires de style à recopier : paramètres déclarés et taille, pas la place ni le nom. */
+export function styleArgs(
+  args: Record<string, unknown> | null | undefined,
+  declared: readonly string[]
+): Record<string, string | number> {
+  const keep = new Set<string>([...declared, 'w', 'h']);
+  const out: Record<string, string | number> = {};
+  if (!args) return out;
+  for (const [key, value] of Object.entries(args)) {
+    if (PLACEMENT.has(key) || !keep.has(key)) continue;
+    if (typeof value === 'string' || typeof value === 'number') out[key] = value;
+  }
+  return out;
+}
+
 /** Arguments normalisés de l’appel désigné par `items/0/player`. */
 export function argsAt(root: { items?: unknown[] } | null | undefined, ref: string): Record<string, unknown> | null {
   if (!root || !ref) return null;
@@ -52,17 +70,34 @@ export function argsAt(root: { items?: unknown[] } | null | undefined, ref: stri
   return null;
 }
 
-/** Genre porté par le préfixe. `player` n’a pas de point : `player.yaml` existe. */
-export function genreOf(type: string): Genre | 'pitch' | 'player' | 'arrow' | 'group' | 'svg' | '' {
+type ElementGenre = Genre | 'pitch' | 'player' | 'arrow' | 'sample' | 'group' | 'svg' | '';
+
+function prefixGenre(type: string): ElementGenre {
   if (!type) return '';
   if (type === 'group') return 'group';
   if (type === 'svg' || isSvgTag(type)) return 'svg';
   if (type === 'player') return 'player';
   const head = type.split('.')[0];
+  if (head === 'setup') return 'shape';
+  if (head === 'equipement') return 'object';
   if (
     head === 'zone' || head === 'formation' || head === 'shape' || head === 'object'
-    || head === 'pitch' || head === 'arrow' || head === 'player'
+    || head === 'pitch' || head === 'arrow' || head === 'player' || head === 'sample'
   ) return head;
+  return '';
+}
+
+/** Genre porté par le préfixe. Sans préfixe connu, il vient de `$base`. */
+export function genreOf(type: string, library?: Map<string, LibraryEntry> | LibraryEntry[]): ElementGenre {
+  const own = prefixGenre(type);
+  if (own || !library) return own;
+  const map = library instanceof Map ? library : new Map(library.map(entry => [entry.id, entry]));
+  const entry = namedEntry(map, type);
+  if (!entry) return '';
+  for (const step of baseChain(entry, map)) {
+    const genre = prefixGenre(step.id);
+    if (genre) return genre;
+  }
   return '';
 }
 

@@ -26,6 +26,32 @@ const height = Number(box[2]);
 assert.ok(width > 29.5, `largeur ${width}`);
 assert.ok(height > 52.5, `hauteur ${height}`);
 
+const artboard: Scene = {
+  width: 40,
+  length: 20,
+  margin: 0,
+  drawing: '',
+  ink: '',
+  inkBounds: [],
+  zones: [],
+  players: [],
+  marks: [{
+    x: 12,
+    y: 8,
+    ux: 0.01,
+    uy: 0.01,
+    svg: '<g transform="translate(-400 -700)"><polygon points="400 700, 500 700, 500 800, 400 800"/></g>'
+  }],
+  arrows: [],
+  balls: [],
+  duration: 0
+};
+const fitted = renderSvg(artboard);
+const fittedBox = fitted.match(/viewBox="0 0 ([0-9.]+) ([0-9.]+)"/);
+assert.ok(fittedBox);
+assert.ok(Number(fittedBox[1]) < 50, `largeur ${fittedBox[1]}`);
+assert.ok(Number(fittedBox[2]) < 30, `hauteur ${fittedBox[2]}`);
+
 const rect: LibraryEntry = {
   id: 'pitch.rect',
   name: 'rect',

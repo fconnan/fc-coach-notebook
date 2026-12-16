@@ -15,6 +15,14 @@ const painted = partValues(
 assert.equal(painted['body.fill'], '#2563eb');
 assert.equal(painted['body.stroke'], '#111827');
 assert.equal(painted['label.fill'], 'none');
+const band = partValues(
+  { band: { fill: 'band', display: 'captain' } },
+  { band: '#facc15', captain: 'false' },
+  new Set(['band', 'captain'])
+);
+assert.equal(band['band.fill'], '#facc15');
+assert.equal(band['band.display'], 'none');
+assert.equal(partValues({ band: { display: 'captain' } }, { captain: 'true' }, new Set(['captain']))['band.display'], 'inline');
 
 const kept = applyStyle('<circle r="1" fill="#111827"/>', { 'body.fill': '#ffffff' });
 assert.equal(kept, '<circle r="1" fill="#111827"/>');
@@ -50,8 +58,8 @@ assert.equal(paramValues(arrow, { team: 'white', '$render.theme': 'light' }, [ar
 assert.equal(paramValues(arrow, { team: 'white', '$render.theme': 'dark' }, [arrow]).line, undefined);
 
 const library = await loadLibrary(path.resolve('data'));
-const goal = library.find(entry => entry.id === 'object.goal');
-const mini = library.find(entry => entry.id === 'object.mini-goal-2');
+const goal = library.find(entry => entry.id === 'goal');
+const mini = library.find(entry => entry.id === 'mini-goal-2');
 assert.equal(goal?.svgs[0]?.parts?.frame.fill, 'post');
 assert.equal(mini?.svgs[0]?.parts?.frame.fill, 'post');
 assert.equal(mini?.svgs[0]?.parts?.net.stroke, 'net');

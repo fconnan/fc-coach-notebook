@@ -3,7 +3,7 @@ import path from 'node:path';
 import { loadLibrary } from './library';
 import { elementScene } from './scene';
 import type { SchemaDoc } from './types';
-import { partCenter, uprightAngle, uprightMatrix, wrapUpright } from './upright';
+import { partCenter, uprightMatrix, wrapUpright } from './upright';
 
 type Mat = [number, number, number, number, number, number];
 

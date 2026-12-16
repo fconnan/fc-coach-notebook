@@ -110,7 +110,6 @@
             "type": "object",
             "description": "La page.",
             "properties": {
-              "pivot": { "type": "number", "description": "Rotation, en degrés." },
               "perspective": { "type": "number", "description": "Inclinaison, de 0 à 60." }
             }
           },
@@ -119,7 +118,8 @@
             "description": "Affichage des objets du schéma.",
             "properties": {
               "scale": { "type": "number", "description": "Multiplie les minimums. 0 laisse la taille réelle." },
-              "min": { "type": "object", "description": "Minimum par élément. player: 7%.", "additionalProperties": { "description": "Part du grand côté." } }
+              "min": { "type": "object", "description": "Minimum par élément. player: 7%.", "additionalProperties": { "description": "Part du grand côté." } },
+              "numbers": { "type": "boolean", "description": "false cache le numéro sur le jeton. Absent, il s'affiche. Le numéro reste l'adresse d'une passe." }
             }
           }
         },

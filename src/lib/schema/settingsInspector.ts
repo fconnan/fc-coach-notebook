@@ -85,6 +85,15 @@ function numberField(id: string, label: string, own: number | undefined, base: n
 function defaultField(slot: DefaultSlot, inherited: SettingsValues['inherited']): InspectorField {
   const fromApp = inherited?.params[slot.element]?.[slot.key] || '';
   const shown = fromApp || slot.declared;
+  if (!slot.names.length && !(slot.options && slot.options.length) && (slot.key === 'color' || slot.key === 'fill' || slot.key === 'ink')) {
+    return {
+      id: `default:${slot.element}:${slot.key}`,
+      label: slot.key === 'ink' ? 'Encre' : 'Couleur',
+      kind: 'color',
+      value: slot.current || shown,
+      inherited: Boolean(inherited) && !slot.current
+    };
+  }
   const named: InspectorOption[] = slot.options?.length
     ? slot.options
     : slot.names.map(name => ({ value: name, label: name }));

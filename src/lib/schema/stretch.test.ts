@@ -5,7 +5,7 @@ import { layoutAxis, parseStretch, stretchSvg } from './stretch';
 import { readSvg } from './svg';
 
 const ladder = readSvg(readFileSync(new URL('../../../data/components/equipment/ladder.svg', import.meta.url), 'utf8'));
-const doc = readSchema(readFileSync(new URL('../../../data/components/equipment/object.ladder.yaml', import.meta.url), 'utf8'));
+const doc = readSchema(readFileSync(new URL('../../../data/components/equipment/ladder.yaml', import.meta.url), 'utf8'));
 const asset = { markup: ladder.markup, viewBox: ladder.viewBox, stretch: { x: doc['stretch-x'], y: doc['stretch-y'] } };
 
 function lines(markup: string): number[] {

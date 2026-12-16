@@ -246,7 +246,8 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
       if (!moved && Math.hypot(pointer.clientX - event.clientX, pointer.clientY - event.clientY) < 3) return;
       moved = true;
       const shifted = magnet && binding.snap ? binding.snap(pointer, event, magnet) : pointer;
-      const next = update(Object.assign({}, shifted, { altKey: pointer.altKey }));
+      // clientX n’est pas copiable par Object.assign : c’est un accesseur du PointerEvent.
+      const next = update({ clientX: shifted.clientX, clientY: shifted.clientY, altKey: pointer.altKey });
       if (next) {
         latest = next;
         preview(next);

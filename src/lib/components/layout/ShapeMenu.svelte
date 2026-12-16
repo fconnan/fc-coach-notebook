@@ -94,7 +94,7 @@
   </label>
   <button type="button" role="menuitem" onclick={ondelete}>Supprimer</button>
   {/if}
-  {#each sections as section (section.key)}
+  {#each sections.filter(section => section.names.length) as section (section.key)}
     <p class="title">{section.key}</p>
     <button type="button" role="menuitemradio" aria-checked={!section.current} class:on={!section.current} onclick={() => onparam?.(section.key, '')}>
       <span class="tick">{!section.current ? '✓' : ''}</span>Défaut

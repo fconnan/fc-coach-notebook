@@ -236,7 +236,7 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     const map = libraryFor('', $elementCatalog);
     const mode = $uiDark ? 'dark' : 'light';
     return $paramCatalog.filter(choice => choice.key !== 'team').map(choice => {
-      const entry = $elementCatalog.find(item => item.id === choice.element);
+      const entry = $elementCatalog.find(item => item.id === choice.element || item.doc.alias === choice.element);
       const declared = entry ? (declaredParams(entry, $elementCatalog).find(item => item.key === choice.key)?.value || '') : '';
       return {
         element: choice.element,

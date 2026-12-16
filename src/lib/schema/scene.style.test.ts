@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { namedEntry } from './family';
 import { loadLibrary } from './library';
 import { elementScene } from './scene';
 import type { SchemaDoc } from './types';
@@ -24,7 +25,7 @@ assert.match(onPitch, /data-part="frame"[^>]*fill="#ffffff"/);
 const schemaLight = draw({ mode: 'light', items: [{ 'object.goal': { x: 1, y: 1 } }] }, 'dark');
 assert.match(schemaLight, /data-part="frame"[^>]*fill="#111827"/);
 
-const penalty = library.find(entry => entry.id === 'pitch.penalty');
+const penalty = namedEntry(map, 'pitch.penalty');
 assert.ok(penalty);
 assert.match(elementScene(penalty.doc, map), /data-stripes="1"/);
 

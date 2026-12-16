@@ -1,10 +1,11 @@
 import { Document, isMap, isScalar, isSeq, parse, parseDocument, YAMLMap, YAMLSeq } from 'yaml';
+import { bandOf, namedEntry } from './family';
 import { genreOf } from './items';
 import { mapPath } from './svgGeometry';
 import { moveShapeKnot, shapeKnots } from '$lib/editor/shapeModel';
 import { isSvgTag, svgAttrsFromYaml, yamlAttrsFromSvg } from './svgShape';
 import { formatSchema } from './format';
-import type { CallArgs } from './types';
+import type { CallArgs, LibraryEntry } from './types';
 import { isPlayerTarget, playerKey, receptionHosts, type PlayAction, type PlayPlayer, type PlayTarget } from './play';
 import { readTitle, type TitleValue } from './title';
 
@@ -421,8 +422,8 @@ function writeOrigin(source: string, x: number, y: number): string {
   return writeEngine(source, 'field.origin', { x: Number(round(x)), y: Number(round(y)) });
 }
 
-/** Écrit `$view.pivot` ou `$view.perspective`. `null` retire la clé. */
-export function writeSetting(source: string, key: 'pivot' | 'perspective', value: number | null): string {
+/** Écrit `$view.perspective`. `null` retire la clé. */
+export function writeSetting(source: string, key: 'perspective', value: number | null): string {
   return writeEngine(source, `view.${key}`, value);
 }
 
@@ -1559,6 +1560,9 @@ export function raiseFront(
 ): string {
   const doc = parseDocument(source);
   if (doc.errors.length || !isMap(doc.contents)) return source;
+  const byId = new Map<string, LibraryEntry>(library.map(entry => [entry.id, entry as LibraryEntry]));
+  const mine = ref.split('/').pop() || '';
+  const band = bandOf(namedEntry(byId, mine), byId);
   const defaults = new Map(
     library.map(entry => [entry.id, typeof entry.doc?.['z-index'] === 'number' ? entry.doc['z-index'] as number : 0])
   );
@@ -1568,9 +1572,12 @@ export function raiseFront(
     for (const item of seq.items) {
       const call = callOf(item);
       if (!call) continue;
-      const written = readNum(call.args.get('z-index', true));
-      const base = written ?? defaults.get(call.key) ?? 0;
-      if (base > max) max = base;
+      const other = namedEntry(byId, call.key);
+      if (bandOf(other, byId) === band) {
+        const written = readNum(call.args.get('z-index', true));
+        const base = written ?? (other ? defaults.get(other.id) : undefined) ?? 0;
+        if (base > max) max = base;
+      }
       walk(call.args.get('items', true));
     }
   };
@@ -1770,6 +1777,14 @@ export function writeArg(source: string, ref: string, key: string, value: string
 export function writeArgToken(source: string, ref: string, key: string, token: string): string {
   if (!/^\$?[\w.-]+$/.test(key) || !token.trim()) return source;
   return writeToken(source, ref, key, token.trim());
+}
+
+/** Le tampon d’un joueur sans numéro n’en invente pas un. Un numéro écrit garde le suivant. Le ballon se copie. */
+export function blankCopiedPlayer(before: string, from: string, after: string, created: string): string {
+  const raw = readArg(before, from, 'name');
+  let next = raw != null && raw.trim() !== '' ? after : writeArgToken(after, created, 'name', '""');
+  if (readArg(before, from, 'ball') === 'true') next = setArg(next, created, 'ball', 'true');
+  return next;
 }
 
 function cutRange(source: string, keyStart: number, valueEnd: number): Edit {

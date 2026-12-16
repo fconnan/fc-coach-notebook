@@ -105,9 +105,27 @@ export interface PropertyTab {
   blocks: PropertyBlock[];
 }
 
+/** Bouton rond sous le panneau. `id` vise un champ ou un bloc. `on` limite le type de sélection. */
+export interface PropertyShortcut {
+  id: string;
+  on?: string;
+  title?: string;
+}
+
+/** Boutons ronds quand le fichier de réglages n'en écrit pas. */
+export const DEFAULT_SHORTCUTS: PropertyShortcut[] = [
+  { id: 'engine:display.numbers', on: 'page' },
+  { id: 'place:angle', on: 'pitch' },
+  { id: 'param:team', on: 'actor' },
+  { id: 'param:color' },
+  { id: 'param:ink' },
+  { id: 'param:fill' },
+  { id: 'style' }
+];
+
 /** Disposition du fond d'un schéma quand le fichier n'en écrit pas. */
 export const DEFAULT_PROPERTIES: PropertyTab[] = [
-  { name: 'Paramètres', blocks: [{ id: 'actions' }, { id: 'author' }, { id: 'view' }] },
+  { name: 'Paramètres', blocks: [{ id: 'actions' }, { id: 'numbers' }, { id: 'author' }, { id: 'view' }] },
   { name: 'Défauts', blocks: [{ id: 'pitch' }, { id: 'player', title: 'Joueur' }, { id: 'object.ball', title: 'Ballon' }] },
   { name: 'Vitesses', blocks: [{ id: 'speed' }] },
   { name: 'Lisibilité', blocks: [{ id: 'visibility.schema' }, { id: 'visibility.thumb' }, { id: 'visibility.print' }] },
@@ -134,6 +152,8 @@ export interface AppSettings {
   visibility: VisibilitySettings;
   /** Onglets et blocs des propriétés d'un schéma. */
   properties: PropertyTab[];
+  /** Champs et blocs repris en boutons ronds sous le panneau. */
+  shortcuts: PropertyShortcut[];
   /** Image du club, adresse absolue ou chemin. */
   logo: string;
   /** Vignettes du bilan sur une ligne. */
@@ -160,6 +180,7 @@ const EMPTY: AppSettings = {
     print: { ...DEFAULT_VISIBILITY.print }
   },
   properties: copyProperties(DEFAULT_PROPERTIES),
+  shortcuts: copyShortcuts(DEFAULT_SHORTCUTS),
   logo: '',
   columns: DEFAULT_COLUMNS
 };
@@ -460,6 +481,70 @@ function readBlock(value: unknown): PropertyBlock | null {
   return { id: keys[0], title: title.trim() };
 }
 
+const SHORTCUT_ID = /^[\w.:-]+$/;
+const SHORTCUT_ON = /^[\w.-]+$/;
+
+function copyShortcuts(list: PropertyShortcut[]): PropertyShortcut[] {
+  return list.map(item => ({
+    id: item.id,
+    ...(item.on ? { on: item.on } : {}),
+    ...(item.title ? { title: item.title } : {})
+  }));
+}
+
+function readShortcut(value: unknown): PropertyShortcut | null {
+  if (typeof value === 'string') return SHORTCUT_ID.test(value) ? { id: value } : null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.id !== 'string' || !SHORTCUT_ID.test(raw.id)) return null;
+  if (Object.keys(raw).some(key => key !== 'id' && key !== 'on' && key !== 'title')) return null;
+  const shortcut: PropertyShortcut = { id: raw.id };
+  if (raw.on !== undefined) {
+    if (typeof raw.on !== 'string' || !SHORTCUT_ON.test(raw.on)) return null;
+    shortcut.on = raw.on;
+  }
+  if (raw.title !== undefined) {
+    if (typeof raw.title !== 'string' || !raw.title.trim()) return null;
+    shortcut.title = raw.title.trim();
+  }
+  return shortcut;
+}
+
+function readShortcuts(value: unknown): PropertyShortcut[] | null {
+  if (value === undefined) return copyShortcuts(DEFAULT_SHORTCUTS);
+  if (!Array.isArray(value)) return null;
+  const list: PropertyShortcut[] = [];
+  for (const item of value) {
+    const read = readShortcut(item);
+    if (!read) return null;
+    list.push(read);
+  }
+  return list;
+}
+
+function shortcutScalar(id: string): Scalar {
+  const scalar = new Scalar(id);
+  if (id.includes(':')) scalar.type = Scalar.QUOTE_DOUBLE;
+  return scalar;
+}
+
+function writeShortcuts(list: PropertyShortcut[]): YAMLSeq {
+  const seq = new YAMLSeq();
+  for (const item of list) {
+    if (!item.on && !item.title) {
+      seq.add(item.id.includes(':') ? shortcutScalar(item.id) : item.id);
+      continue;
+    }
+    const node = new YAMLMap();
+    node.flow = true;
+    node.set('id', shortcutScalar(item.id));
+    if (item.on) node.set('on', item.on);
+    if (item.title) node.set('title', item.title);
+    seq.add(node);
+  }
+  return seq;
+}
+
 function readProperties(value: unknown): PropertyTab[] | null {
   if (value === undefined) return copyProperties(DEFAULT_PROPERTIES);
   if (!Array.isArray(value)) return null;
@@ -514,7 +599,7 @@ function readPitchName(value: unknown, styles: PitchStyle[]): string | null {
 export function readSettings(value: unknown): AppSettings | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'visibility' && key !== 'pitch' && key !== 'pitches' && key !== 'properties' && key !== 'logo' && key !== 'columns')) return null;
+  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'visibility' && key !== 'pitch' && key !== 'pitches' && key !== 'properties' && key !== 'shortcuts' && key !== 'logo' && key !== 'columns')) return null;
   const logo = readLogo(raw.logo);
   if (logo === null) return null;
   const columns = readColumns(raw.columns);
@@ -547,7 +632,9 @@ export function readSettings(value: unknown): AppSettings | null {
   if (pitch === null) return null;
   const properties = readProperties(raw.properties);
   if (properties === null) return null;
-  return { params, toolbar, styles, pitch, pitches, speed, visibility, properties, logo, columns };
+  const shortcuts = readShortcuts(raw.shortcuts);
+  if (shortcuts === null) return null;
+  return { params, toolbar, styles, pitch, pitches, speed, visibility, properties, shortcuts, logo, columns };
 }
 
 function readColumns(value: unknown): number | null {
@@ -633,6 +720,7 @@ export function formatSettings(settings: AppSettings): string {
   const properties = writeProperties(settings.properties ?? DEFAULT_PROPERTIES);
   if (!properties.items.length) properties.flow = true;
   root.set('properties', properties);
+  root.set('shortcuts', writeShortcuts(settings.shortcuts ?? DEFAULT_SHORTCUTS));
   if (settings.logo) root.set('logo', settings.logo);
   if (settings.columns && settings.columns !== DEFAULT_COLUMNS) root.set('columns', settings.columns);
   doc.contents = root;
@@ -679,6 +767,7 @@ function copySettings(value: AppSettings): AppSettings {
       })
     })),
     properties: copyProperties(value.properties ?? DEFAULT_PROPERTIES),
+    shortcuts: copyShortcuts(value.shortcuts ?? DEFAULT_SHORTCUTS),
     logo: value.logo || '',
     columns: value.columns || DEFAULT_COLUMNS
   };
@@ -694,7 +783,7 @@ function loadSettings(): AppSettings {
       const legacy = readLegacy(JSON.parse(sessionStorage.getItem(LEGACY) || 'null'));
       if (Object.keys(legacy).length) {
         sessionStorage.removeItem(LEGACY);
-        return copySettings({ params: legacy, toolbar: [], styles: [], pitch: EMPTY.pitch, pitches: copyPitches(EMPTY.pitches), speed: { ...ACTION_SPEED }, visibility: EMPTY.visibility, properties: copyProperties(DEFAULT_PROPERTIES), logo: '', columns: DEFAULT_COLUMNS });
+        return copySettings({ params: legacy, toolbar: [], styles: [], pitch: EMPTY.pitch, pitches: copyPitches(EMPTY.pitches), speed: { ...ACTION_SPEED }, visibility: EMPTY.visibility, properties: copyProperties(DEFAULT_PROPERTIES), shortcuts: copyShortcuts(DEFAULT_SHORTCUTS), logo: '', columns: DEFAULT_COLUMNS });
       }
     }
     return current;

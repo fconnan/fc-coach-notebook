@@ -58,13 +58,14 @@ assert.equal(formatMeter(-0), '0');
 assert.deepEqual(wheelPixels({ deltaX: 0, deltaY: 40, deltaMode: 0, shiftKey: true }, 100, 80), { x: 40, y: 0 });
 assert.deepEqual(wheelPixels({ deltaX: 0, deltaY: 40, deltaMode: 0, shiftKey: false }, 100, 80), { x: 0, y: 40 });
 
-const pose = { turn: 90, tilt: 0, depth: perspectiveDepth(200, 100) };
+const pose = { tilt: 0, depth: perspectiveDepth(200, 100) };
 const projected = projectView(40, 70, 200, 100, pose);
 const back = unprojectView(projected.x, projected.y, 200, 100, pose);
 assert.ok(Math.abs(back.x - 40) < 1e-6);
 assert.ok(Math.abs(back.y - 70) < 1e-6);
-const tilted = { turn: 90, tilt: 40, depth: perspectiveDepth(200, 100) };
-const tiltedBack = unprojectView(projectView(40, 70, 200, 100, tilted).x, projectView(40, 70, 200, 100, tilted).y, 200, 100, tilted);
+const tilted = { tilt: 40, depth: perspectiveDepth(200, 100) };
+const tiltedSpot = projectView(40, 70, 200, 100, tilted);
+const tiltedBack = unprojectView(tiltedSpot.x, tiltedSpot.y, 200, 100, tilted);
 assert.ok(Math.abs(tiltedBack.x - 40) < 1e-6);
 assert.ok(Math.abs(tiltedBack.y - 70) < 1e-6);
 
@@ -72,18 +73,18 @@ const turned = fitView(schema, { minX: 0, minY: 0, maxX: 10, maxY: 4 }, 200, 100
 assert.ok(turned);
 assert.ok(Math.abs(turned.worldX - 5) < 0.05);
 assert.ok(Math.abs(turned.worldY - 2) < 0.05);
-assert.ok(Math.abs(turned.ppm - 10) < 0.15);
+assert.ok(Math.abs(turned.ppm - 20) < 0.15);
 
-const panned = panByScreen({ worldX: 0, worldY: 0, ppm: 10 }, schema, 200, 100, 20, 0, { turn: 0, tilt: 0, depth: 1 });
+const panned = panByScreen({ worldX: 0, worldY: 0, ppm: 10 }, schema, 200, 100, 20, 0, { tilt: 0, depth: 1 });
 assert.ok(Math.abs(panned.worldX - 2) < 1e-9);
 assert.ok(Math.abs(panned.worldY - 0) < 1e-9);
-const zoomed = zoomAbout({ worldX: 0, worldY: 0, ppm: 10 }, schema, 200, 100, 150, 40, { x: 4, y: 6 }, 20, { turn: 0, tilt: 0, depth: 1 });
+const zoomed = zoomAbout({ worldX: 0, worldY: 0, ppm: 10 }, schema, 200, 100, 150, 40, { x: 4, y: 6 }, 20, { tilt: 0, depth: 1 });
 assert.ok(Math.abs(zoomed.worldX - 1.5) < 1e-9);
 assert.ok(Math.abs(zoomed.worldY - 5.5) < 1e-9);
 
-const wide = { turn: 90, tilt: 60, depth: perspectiveDepth(844, 454) };
+const wide = { tilt: 60, depth: perspectiveDepth(844, 454) };
 const grown = coverScale(844, 454, wide);
-assert.equal(coverScale(844, 454, { turn: 90, tilt: 0, depth: wide.depth }), 1);
+assert.equal(coverScale(844, 454, { tilt: 0, depth: wide.depth }), 1);
 assert.ok(grown > 1);
 for (const [x, y] of [[0, 0], [844, 0], [0, 454], [844, 454], [422, 0], [422, 454]]) {
   const spot = unprojectView(x, y, 844, 454, wide);

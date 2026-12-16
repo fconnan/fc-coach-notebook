@@ -1,5 +1,6 @@
 import { isMap, isScalar, isSeq, parseDocument, YAMLMap, YAMLSeq } from 'yaml';
 import { behaviorOf } from './behavior';
+import { baseChain, namedEntry } from './family';
 import { formatSchema } from './format';
 import { callOf, plainItems } from './items';
 import type { CallArgs, ItemSpec, LibraryEntry, SchemaDoc, SvgAsset } from './types';
@@ -73,16 +74,17 @@ function textArgs(args: CallArgs | Record<string, unknown> | undefined): Record<
   const out: Record<string, string> = {};
   if (!args) return out;
   for (const [key, value] of Object.entries(args)) {
-    if (typeof value === 'string' || typeof value === 'number') out[key] = String(value);
+    if (typeof value === 'boolean') out[key] = value ? 'true' : 'false';
+    else if (typeof value === 'string' || typeof value === 'number') out[key] = String(value);
   }
   return out;
 }
 
 function findEntry(type: string, library: Map<string, LibraryEntry>, _genre = ''): LibraryEntry | undefined {
-  return type ? library.get(type) : undefined;
+  return type ? namedEntry(library, type) : undefined;
 }
 
-/** Un seul appel sans position : l’élément hérite de sa base. */
+/** Un seul appel sans position : l’élément reprend cet appel. `$base` ne passe pas par ici. */
 function inheritance(doc: SchemaDoc): ReadCall | null {
   const items = plainItems(doc.items).filter(item => {
     const call = readCall(item);
@@ -97,17 +99,7 @@ function inheritance(doc: SchemaDoc): ReadCall | null {
 }
 
 function lineage(entry: LibraryEntry | undefined, library: Map<string, LibraryEntry>): LibraryEntry[] {
-  const out: LibraryEntry[] = [];
-  const seen = new Set<string>();
-  let current = entry;
-  while (current && !seen.has(current.id)) {
-    seen.add(current.id);
-    out.push(current);
-    const link = inheritance(current.doc);
-    const next = link ? findEntry(link.type, library, current.type) : undefined;
-    current = next && next.id !== current.id ? next : undefined;
-  }
-  return out;
+  return baseChain(entry, library);
 }
 
 function pushName(names: string[], name: string) {
@@ -133,9 +125,13 @@ function collectTests(items: ItemSpec[] | undefined, bucket: Map<string, string[
   for (const item of items || []) {
     const test = testOf(item);
     if (!test) continue;
+    const body = item[test.raw];
+    if (test.key === 'angle') {
+      if (Array.isArray(body)) collectTests(body as ItemSpec[], bucket);
+      continue;
+    }
     if (!bucket.has(test.key)) bucket.set(test.key, []);
     pushName(bucket.get(test.key) || [], test.value);
-    const body = item[test.raw];
     if (Array.isArray(body)) collectTests(body as ItemSpec[], bucket);
   }
 }
@@ -161,16 +157,8 @@ export function paramChoices(entry: LibraryEntry | undefined, library: LibraryEn
   return [...bucket.entries()].filter(([, list]) => list.length).map(([key, list]) => ({ key, names: list }));
 }
 
-function linkArgs(entry: LibraryEntry | undefined, library: Map<string, LibraryEntry>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const step of lineage(entry, library)) {
-    const link = inheritance(step.doc);
-    if (!link) continue;
-    for (const [key, value] of Object.entries(textArgs(link.args))) {
-      if (out[key] === undefined) out[key] = value;
-    }
-  }
-  return out;
+function linkArgs(_entry: LibraryEntry | undefined, _library: Map<string, LibraryEntry>): Record<string, string> {
+  return {};
 }
 
 function matchKeys(entry: LibraryEntry | undefined, callType: string, library: Map<string, LibraryEntry>): string[] {
@@ -181,6 +169,7 @@ function matchKeys(entry: LibraryEntry | undefined, callType: string, library: M
   for (const step of lineage(entry, library)) {
     push(step.id);
     push(leafOf(step.id));
+    if (typeof step.doc.alias === 'string') push(step.doc.alias);
   }
   push(callType);
   const head = callType.split('.')[0] || '';
@@ -296,6 +285,25 @@ export function callDefaults(doc: SchemaDoc | null | undefined): Record<string, 
 /** Premier dessin dont chaque condition `when` est vraie. Sans condition, le dessin est pris. */
 export function pickAsset(assets: SvgAsset[] | undefined, params: Record<string, string>): SvgAsset | undefined {
   return (assets || []).find(asset => Object.entries(asset.when || {}).every(([key, value]) => params[key] === value));
+}
+
+/** Angle le plus proche parmi des pas, en degrés, ramené à [0, 360). */
+export function snapAngle(value: string, steps: number[]): string {
+  const raw = Number(value);
+  if (!Number.isFinite(raw) || !steps.length) return value;
+  const turn = ((raw % 360) + 360) % 360;
+  let best = ((steps[0] % 360) + 360) % 360;
+  let gap = 360;
+  for (const step of steps) {
+    const at = ((step % 360) + 360) % 360;
+    let delta = Math.abs(turn - at);
+    if (delta > 180) delta = 360 - delta;
+    if (delta < gap) {
+      gap = delta;
+      best = at;
+    }
+  }
+  return String(best);
 }
 
 function placedEntry(call: ReadCall, library: Map<string, LibraryEntry>, genre: string): LibraryEntry | undefined {

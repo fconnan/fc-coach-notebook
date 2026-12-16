@@ -200,15 +200,9 @@ params:
 items:
   - pitch.full
 `;
-const turned = writeSetting(page, 'pivot', 90);
-const both = writeSetting(turned, 'perspective', 40);
-const posed = parse(both) as { params: Array<Record<string, unknown>> };
-assert.deepEqual(posed.params.find(entry => '$view' in entry), { $view: { pivot: 90, perspective: 40 } });
-const stepped = writeSetting(both, 'pivot', 180);
-assert.match(stepped, /pivot: 180/);
-assert.equal(stepped.includes('pivot: 90'), false);
-const flat = writeSetting(writeSetting(both, 'pivot', null), 'perspective', null);
-assert.equal(flat.includes('pivot'), false);
+const both = writeSetting(page, 'perspective', 40);
+assert.match(both, /\$view\.perspective: 40/);
+const flat = writeSetting(both, 'perspective', null);
 assert.equal(flat.includes('perspective'), false);
 assert.match(flat, /inherit-origin: true/);
 const plain = `version: fccn-schema:1

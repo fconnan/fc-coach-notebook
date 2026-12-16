@@ -24,9 +24,9 @@ items:
 `);
 assert.equal(flat.fixed, true);
 assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $insert.unique: true\n').unique, true);
-const posed = readSchema('version: fccn-schema:1\nparams:\n  - $view.pivot: 90\n  - $view.perspective: 40\n');
-assert.equal(posed.pivot, 90);
+const posed = readSchema('version: fccn-schema:1\nparams:\n  - $view.perspective: 40\n');
 assert.equal(posed.perspective, 40);
+assert.throws(() => readSchema('version: fccn-schema:1\nparams:\n  - $view.pivot: 90\n'), SchemaLayoutError);
 assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $field.frame: true\n  - $layout.fill: parent\n  - $insert.kind: field\n').frame, true);
 const bareZone = behaviorOf({ type: 'zone', id: 'zone.box' }, new Map());
 assert.equal(bareZone.fill, false);
@@ -138,7 +138,7 @@ const library = new Map<string, LibraryEntry>([
     ],
     items: [{ 'object.goal': { x: 0, y: 0 } }]
   }, [{ when: {}, markup: '<rect/>', viewBox: '-36 -54.5 72 56.5' }]),
-  entry('pitch.half-attack', { items: [{ 'pitch.half-defense': { mirror: true } }] }),
+  entry('pitch.half-attack', { base: 'pitch.half-defense', items: [{ 'pitch.half-defense': { mirror: true } }] }),
   entry('pitch.full', {
     frame: true,
     box: 'full',
@@ -214,6 +214,9 @@ assert.equal(paced.speed?.dribble, undefined);
 const kept = readSchema('version: fccn-schema:1\nparams:\n  - $action.past: true\nitems: []\n');
 assert.equal(kept.past, true);
 assert.throws(() => readSchema('version: fccn-schema:1\nparams:\n  - $action.past: yes\n'), SchemaLayoutError);
+const hiddenNumbers = readSchema('version: fccn-schema:1\nparams:\n  - $display.numbers: false\nitems: []\n');
+assert.equal(hiddenNumbers.numbers, false);
+assert.throws(() => readSchema('version: fccn-schema:1\nparams:\n  - $display.numbers: yes\n'), SchemaLayoutError);
 assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $view.pivot: 270\n').pivot, 270);
 assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $view.pivot: 0\n').pivot, 0);
 assert.throws(() => readSchema('version: fccn-schema:1\nparams:\n  - $view.pivot: 45\n'), SchemaLayoutError);

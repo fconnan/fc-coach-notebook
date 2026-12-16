@@ -50,7 +50,6 @@
     home = $bindable(true),
     fitZoom = $bindable<(() => void) | undefined>(undefined),
     objectCenter = $bindable<(() => { x: number; y: number } | null) | undefined>(undefined),
-    turn = $bindable(0),
     tilt = $bindable(0),
     children,
     overlay
@@ -83,8 +82,6 @@
     fitZoom?: () => void;
     /** Centre du rectangle dessiné, en mètres. */
     objectCenter?: () => { x: number; y: number } | null;
-    /** Rotation de la page, en quarts de tour dans le sens horaire. */
-    turn?: number;
     /** Inclinaison de la page, de 0 à 60 degrés. */
     tilt?: number;
     children?: Snippet;
@@ -111,7 +108,7 @@
 
   function poseOf(): ViewPose {
     const host = lens;
-    return { turn, tilt, depth: perspectiveDepth(host?.clientWidth ?? 1, host?.clientHeight ?? 1) };
+    return { tilt, depth: perspectiveDepth(host?.clientWidth ?? 1, host?.clientHeight ?? 1) };
   }
 
   function paintPose(root: SVGSVGElement | null) {
@@ -119,14 +116,11 @@
     const pose = poseOf();
     root.style.transformBox = 'border-box';
     root.style.transformOrigin = 'center center';
-    if (!pose.turn && !pose.tilt) {
+    if (!pose.tilt) {
       root.style.transform = '';
       return;
     }
-    const parts: string[] = [];
-    if (pose.tilt) parts.push(`perspective(${pose.depth}px)`, `rotateX(${pose.tilt}deg)`);
-    if (pose.turn) parts.push(`rotate(${pose.turn}deg)`);
-    root.style.transform = parts.join(' ');
+    root.style.transform = `perspective(${pose.depth}px) rotateX(${pose.tilt}deg)`;
   }
 
   function liveBox(root: SVGSVGElement) {
@@ -237,7 +231,7 @@
       return;
     }
     const span = Number(root.dataset.length || 0);
-    if (seenSpan > 0 && span > 0 && (span > seenSpan * 2 || seenSpan > span * 2)) {
+    if (seenSpan > 0 && span > 0 && (span >= seenSpan * 2 || seenSpan >= span * 2)) {
       camera = null;
       basePpm = null;
     }
@@ -311,7 +305,7 @@
     ctxY.textBaseline = 'middle';
     ctxY.lineWidth = 1;
     const at = (worldX: number, worldY: number) => planeOnLens(frame, box, width, height, worldX, worldY, scale);
-    if (pose.turn || pose.tilt) {
+    if (pose.tilt) {
       const lensW = host.clientWidth;
       const lensH = host.clientHeight;
       const along = (t: number, horizontal: boolean) => {
@@ -508,11 +502,10 @@
 
   let posed = false;
   $effect(() => {
-    turn;
     tilt;
     const root = sheet?.querySelector('svg');
     if (root instanceof SVGSVGElement) paintPose(root);
-    const active = turn !== 0 || tilt !== 0;
+    const active = tilt !== 0;
     if (!ruled || (!active && !posed)) return;
     posed = active;
     untrack(() => fitObjects());
@@ -585,7 +578,10 @@
       const maxX = Math.max(...corners.map(corner => corner.x));
       const minY = Math.min(...corners.map(corner => corner.y));
       const maxY = Math.max(...corners.map(corner => corner.y));
-      if (node instanceof SVGRectElement) solids.push({ kind: 'box', minX, minY, maxX, maxY });
+      const owner = node.getAttribute('data-field') || '';
+      const pitch = /(?:^|\/)pitch(?:\.|\/|$)/.test(owner);
+      // Le terrain remplit son rectangle. Une ellipse inscrite laisserait ses coins hors de portée une fois zoomé.
+      if (node instanceof SVGRectElement || pitch) solids.push({ kind: 'box', minX, minY, maxX, maxY });
       else solids.push({ kind: 'disk', cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, rx: (maxX - minX) / 2, ry: (maxY - minY) / 2 });
     }
     return solids;

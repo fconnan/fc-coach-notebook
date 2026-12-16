@@ -15,12 +15,8 @@ assert.ok(-zone.y / 10 < 5, 'le texte reste à l’intérieur');
 
 const above = titleOffset('above', 0, 0, 8, { w: 0, h: 0, radius: 1.4 });
 assert.ok(above.y < 0, 'le joueur place le texte au-dessus');
-const pose = (turn: number) => ({ turn, tilt: 0, depth: 600 });
-const flat = projectView(100, 80, 200, 160, pose(0));
-const turned = projectView(100, 80, 200, 160, pose(90));
-assert.ok(flat.y + above.y < flat.y);
-assert.ok(turned.y + above.y < turned.y, 'la vue tournée laisse le texte au-dessus de l’écran');
-assert.equal(Math.round(turned.x + above.x - turned.x), Math.round(flat.x + above.x - flat.x));
+const flat = projectView(100, 80, 200, 160, { tilt: 0, depth: 600 });
+assert.ok(flat.y + above.y < flat.y, 'le texte reste au-dessus du joueur');
 
 const player: LibraryEntry = {
   id: 'player',

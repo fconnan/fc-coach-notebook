@@ -117,6 +117,8 @@ assert.equal(stretched.width, '2.5');
 assert.equal(stretched.height, '2.25');
 const turned = rotateShape('rect', stretched, 90);
 assert.match(turned.transform || '', /^rotate\(90 /);
+assert.equal(translateShape('rect', moved, Number.NaN, 1).x, '0.5');
+assert.equal(rotateShape('rect', moved, Number.NaN).transform, undefined);
 
 const written = writeShape(next, 'items/1/circle', { ...readShape(next, 'items/1/circle')!.attrs, cx: '1.5', cy: '2' });
 assert.equal(readShape(written, 'items/1/circle')?.attrs.cx, '1.5');

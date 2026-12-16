@@ -1,6 +1,7 @@
 import { curvePath } from '$lib/trajectory';
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import { behaviorOf, frameCall } from './behavior';
+import { inheritedValue, publishedCall } from './family';
 import { genreHits, genreOf, plainItems } from './items';
 import { readSchema } from './layout';
 import { parseShare } from './size';
@@ -139,7 +140,7 @@ function hostSpan(source: string, library: LibraryEntry[]): number {
 
 /** Longueur à l’insertion : `insert-length` du grand côté, sinon 3 m. */
 function insertReach(entry: LibraryEntry, source: string, library: LibraryEntry[]): number {
-  const part = parseShare(entry.doc['insert-length']);
+  const part = parseShare(inheritedValue(entry, libraryMap(library), 'insert-length'));
   const span = hostSpan(source, library);
   if (part === undefined || !(span > 0)) return 3;
   return Math.round(part * span * 100) / 100;
@@ -265,19 +266,6 @@ export function insertShape(
   });
 }
 
-/** L’unique appel sans position : la base, avec ses arguments. */
-function inheritedCall(entry: LibraryEntry): { type: string; args: Record<string, unknown> } | null {
-  const items = entry.doc.items || [];
-  if (items.length !== 1 || !items[0] || typeof items[0] !== 'object') return null;
-  const keys = Object.keys(items[0]);
-  if (keys.length !== 1 || keys[0].includes('=')) return null;
-  const value = items[0][keys[0]];
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const args = value as Record<string, unknown>;
-  if (args.x !== undefined || args.y !== undefined || args.p !== undefined) return null;
-  return { type: keys[0], args };
-}
-
 /** Arguments de la vignette. `name` est le libellé, pas une valeur du schéma. */
 function givenArgs(args?: Record<string, string | number>): Record<string, string | number> {
   const out: Record<string, string | number> = {};
@@ -320,54 +308,52 @@ export function insertElement(
   view?: { x: number; y: number; span?: number } | null,
   args?: Record<string, string | number>
 ): string {
-  const behavior = behaviorOf(entry.doc, libraryMap([entry, ...library]));
-  if (genreOf(entry.id) === 'zone') {
+  if (entry.doc.hidden === true) return source;
+  const names = libraryMap([entry, ...library]);
+  const behavior = behaviorOf(entry.doc, names);
+  const call = publishedCall(entry);
+  if (genreOf(entry.id, names) === 'zone') {
     const at = dropAt(source, library, view);
     const body = { ...zoneBody(at.x, at.y, view?.span || 0), ...givenArgs(args) };
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      doc.addIn([key], { [entry.id]: body });
+      doc.addIn([key], { [call]: body });
     });
   }
   if (behavior.insert === 'field') {
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      const item = entry.id;
-      if (entry.doc.unique) placeUnique(doc, key, entry.id, item);
+      const item = call;
+      if (inheritedValue(entry, libraryMap(library), 'unique')) placeUnique(doc, key, call, item);
       else doc.addIn([key], item);
     });
   }
   if (behavior.insert === 'group') {
     const at = dropAt(source, library, view);
-    const body = behavior.fill && genreOf(entry.id) === 'shape'
+    const body = behavior.fill && genreOf(entry.id, names) === 'shape'
       ? { ...outlineBody(at.x, at.y, view?.span || 0), ...givenArgs(args) }
       : null;
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      doc.addIn([key], body ? { [entry.id]: body } : entry.id);
+      doc.addIn([key], body ? { [call]: body } : call);
     });
   }
   const at = dropAt(source, library, view);
   if (behavior.insert === 'number') {
-    const link = inheritedCall(entry);
     const extras = givenArgs(args);
     const fallback = declaredTeam(entry);
-    const linked = typeof link?.args.team === 'string' ? link.args.team : '';
-    const team = String(extras.team ?? linked ?? fallback);
+    const team = String(extras.team ?? fallback);
     const name = nextPlayer(source, team, fallback);
     const body: Record<string, unknown> = { name, x: at.x, y: at.y };
-    for (const [key, value] of Object.entries(link?.args || {})) {
-      if (typeof value === 'string' || typeof value === 'number') body[key] = value;
-    }
     Object.assign(body, extras);
     body.name = name;
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      doc.addIn([key], { [entry.id]: body });
+      doc.addIn([key], { [call]: body });
     });
   }
   if (behavior.insert === 'path') {
@@ -375,12 +361,12 @@ export function insertElement(
     return rewrite(source, doc => {
       const key = placedKey();
       ensureList(doc, key);
-      doc.addIn([key], { [entry.id]: { p: { x: at.x, y: at.y }, to: { x: at.x + reach, y: at.y }, ...givenArgs(args) } });
+      doc.addIn([key], { [call]: { p: { x: at.x, y: at.y }, to: { x: at.x + reach, y: at.y }, ...givenArgs(args) } });
     });
   }
   const placed: Record<string, unknown> = { x: at.x, y: at.y, ...givenArgs(args) };
   if (behavior.insert === 'point' && (entry.doc['stretch-x'] || entry.doc['stretch-y'])) {
-    const part = parseShare(entry.doc['insert-length']);
+    const part = parseShare(inheritedValue(entry, libraryMap(library), 'insert-length'));
     const span = hostSpan(source, library);
     const real = Number(entry.doc['real-w']) || 0;
     if (part !== undefined && span > 0 && real > 0) placed.w = Math.max(real, Math.round(part * span * 100) / 100);
@@ -388,7 +374,7 @@ export function insertElement(
   return rewrite(source, doc => {
     const key = placedKey();
     ensureList(doc, key);
-    doc.addIn([key], { [entry.id]: placed });
+    doc.addIn([key], { [call]: placed });
   });
 }
 

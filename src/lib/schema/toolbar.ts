@@ -1,3 +1,5 @@
+import { namedEntry, publishedCall } from './family';
+import { genreOf } from './items';
 import { paramChoices, paramValues } from './parameters';
 import { callPreview, libraryFor, type PaintMode } from './scene';
 import type { View } from './size';
@@ -25,17 +27,20 @@ function elementName(entry: LibraryEntry): string {
 function baseCalls(category: ToolbarCategory, library: LibraryEntry[]): ToolbarCall[] {
   if (category.items.length || !category.prefix) return category.items;
   const prefix = category.prefix;
+  const byId = new Map(library.map(entry => [entry.id, entry]));
   return library
-    .filter(entry => entry.id === prefix || entry.id.startsWith(`${prefix}.`))
-    .sort((a, b) => a.id.localeCompare(b.id, 'fr'))
-    .map(entry => ({ [entry.id]: {} }));
+    .filter(entry => entry.doc.hidden !== true && (
+      entry.id === prefix || entry.id.startsWith(`${prefix}.`) || genreOf(entry.id, byId) === prefix
+    ))
+    .sort((a, b) => publishedCall(a).localeCompare(publishedCall(b), 'fr'))
+    .map(entry => ({ [publishedCall(entry)]: {} }));
 }
 
 /** Décline un appel pour chaque combinaison des paramètres de `vary` qu'il ne fixe pas. */
 function varyCall(call: ToolbarCall, vary: string[], library: LibraryEntry[], byId: Map<string, LibraryEntry>): ToolbarCall[] {
   const element = Object.keys(call)[0] || '';
   const body = { ...(call[element] || {}) };
-  const entry = byId.get(element);
+  const entry = namedEntry(byId, element);
   if (!entry) return [call];
   const choices = paramChoices(entry, library);
   const axes = vary.flatMap(key => {
@@ -79,7 +84,7 @@ export function toolbarTiles(category: ToolbarCategory, library: LibraryEntry[],
       args[key] = value;
       params[key] = String(value);
     }
-    const entry = byId.get(element) || null;
+    const entry = namedEntry(byId, element) || null;
     if (!entry) {
       tiles.push({ element, entry: null, args, label: name || element, name, fallback: element, preview: '' });
       continue;

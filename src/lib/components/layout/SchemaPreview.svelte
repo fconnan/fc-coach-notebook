@@ -15,15 +15,19 @@
   import AnimationBar from './AnimationBar.svelte';
   import { type ObjectTools } from './objectTools';
   import DrawingBoard from './DrawingBoard.svelte';
-  import { ballRadius, ballTransform, playerTokenRadius } from '$lib/schema/ball';
+  import { barButtons, type BarContext } from '$lib/schema/bar';
+  import { namedEntry, toolbarOf } from '$lib/schema/family';
+  import { ballOnPlayer, ballRadius, ballTransform, playerTokenRadius } from '$lib/schema/ball';
   import { crispStrokes } from '$lib/schema/crisp';
   import { mapPath } from '$lib/schema/svgGeometry';
   import { chrome, groundColor } from '$lib/schema/scene';
   import { chooseTarget } from '$lib/schema/order';
-  import { refreshUpright, uprightAngle } from '$lib/schema/upright';
+  import { refreshUpright } from '$lib/schema/upright';
   import { curvePath, generateTrajectory, type Point } from '$lib/trajectory';
   import { frameOfSize, stretchSvg } from '$lib/schema/stretch';
   import { readSchema } from '$lib/schema/layout';
+  import { declaredParams, snapAngle } from '$lib/schema/parameters';
+  import { isColorValue } from '$lib/schema/params';
   import { actionAimsPlayer, bondOf, groupBlocksUngroup, groupChildRefs, groupHasBox, type EndBond } from '$lib/schema/edit';
   import { draftOf, type TrajectoryDraft } from '$lib/schema/arrowDraft';
   import { liveElementPreview, liveExercisePreview, loadExercisePreview, type ExercisePreview, type TrajectoryOverlay } from '$lib/schema/preview';
@@ -82,7 +86,6 @@
     fitHome = $bindable(true),
     fitZoom = $bindable<(() => void) | undefined>(undefined),
     objectCenter = $bindable<(() => { x: number; y: number } | null) | undefined>(undefined),
-    pageTurn = $bindable(0),
     pageTilt = $bindable(0)
   }: {
     at?: string;
@@ -152,8 +155,6 @@
     fitZoom?: () => void;
     /** Centre du rectangle dessiné, en mètres. */
     objectCenter?: () => { x: number; y: number } | null;
-    /** Rotation de la page, en degrés dans le sens horaire. */
-    pageTurn?: number;
     /** Inclinaison de la page, en degrés. */
     pageTilt?: number;
   } = $props();
@@ -259,6 +260,8 @@
     knotLink?: { link?: string; at?: string; owner?: string } | null;
     /** Liaison déjà écrite sur cette extrémité, au début du geste. */
     endBond?: EndBond | null;
+    /** Objet verrouillé sous le pointeur : un clic sans glisser le sélectionne. */
+    lockedRef?: string;
     knotX?: number;
     knotY?: number;
   } | null = null;
@@ -410,7 +413,7 @@
     const rect = host.getBoundingClientRect();
     const box = svgNode.viewBox.baseVal;
     if (!(box.width > 0) || !(box.height > 0) || !(rect.width > 0) || !(rect.height > 0)) return null;
-    const pose = { turn: pageTurn, tilt: pageTilt, depth: perspectiveDepth(rect.width, rect.height) };
+    const pose = { tilt: pageTilt, depth: perspectiveDepth(rect.width, rect.height) };
     const pre = unprojectView(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height, pose);
     return worldOnPlane(frame, { x: box.x, y: box.y, width: box.width, height: box.height }, rect.width, rect.height, pre.x, pre.y, coverScale(rect.width, rect.height, pose));
   }
@@ -718,7 +721,11 @@
       } else if (node.tagName === 'rect') {
         node.setAttribute('x', String(x + Number(node.getAttribute('data-dx') || 0)));
         node.setAttribute('y', String(y + Number(node.getAttribute('data-dy') || 0)));
-      } else if (node.getAttribute('data-kind') === 'mark' || node.getAttribute('data-kind') === 'player') {
+      } else if (node.getAttribute('data-kind') === 'mark') {
+        node.setAttribute('data-x', String(x));
+        node.setAttribute('data-y', String(y));
+        faceMark(node);
+      } else if (node.getAttribute('data-kind') === 'player') {
         const angle = node.getAttribute('data-angle') || '0';
         node.setAttribute('data-x', String(x));
         node.setAttribute('data-y', String(y));
@@ -776,7 +783,7 @@
     const draw = group.querySelector('[data-draw]');
     if (draw instanceof SVGElement) {
       draw.setAttribute('transform', `scale(${factor * ux} ${-factor * uy})`);
-      refreshUpright(group, uprightAngle(Number(group.getAttribute('data-angle')) || 0, pageTurn));
+      refreshUpright(group, Number(group.getAttribute('data-angle')) || 0);
     }
     const pad = chrome.pad * u;
     const frame = frameOfSize({ x: vx, y: vy, w: vw, h: vh }, w, h);
@@ -1183,6 +1190,7 @@
       }
     }
     const open = hits.find(hit => !hit.node.closest('[data-locked]'));
+    const lockedHit = hits.find(hit => hit.node.closest('[data-locked]'));
     const node = open?.node ?? null;
     let ref = open?.ref || '';
     if (event.detail < 2) ref = outerGroup(ref);
@@ -1233,7 +1241,8 @@
         worldY: 0,
         members: [],
         shapes: [],
-        art: ''
+        art: '',
+        lockedRef: lockedHit ? (event.detail < 2 ? outerGroup(lockedHit.ref) : lockedHit.ref) : ''
       };
       return;
     }
@@ -1433,6 +1442,7 @@
   }
 
   function startBlock(event: PointerEvent) {
+    if (marks.length && marks.every(ref => selectionLocked(ref))) return;
     const world = worldAt(event);
     const block = collectBlock(marks);
     if (!world || (!block.members.length && !block.shapes.length)) return;
@@ -1505,7 +1515,7 @@
   /** Boîte locale, sans le transform de l’élément et sans la poignée de rotation. */
   function ownBox(node: SVGGraphicsElement): DOMRect | null {
     const hidden: Element[] = [];
-    for (const item of node.querySelectorAll('[data-rotate]')) {
+    for (const item of node.querySelectorAll('[data-rotate], [data-frame]')) {
       if (item.getAttribute('display') === 'none') continue;
       hidden.push(item);
       item.setAttribute('display', 'none');
@@ -1541,10 +1551,10 @@
 
   const HANDLE_PX = 8;
   const HANDLE_HIT_PX = 22;
-  const KNOB_PX = 9;
-  const KNOB_HIT_PX = 22;
+  const KNOB_PX = 14;
+  const KNOB_HIT_PX = 28;
   /** Écart minimal entre le bouton et le milieu du côté, pour un objet très plat. */
-  const KNOB_MIN_GAP_PX = 14;
+  const KNOB_MIN_GAP_PX = 28;
   /** La zone de clic s'arrête à cette distance du cadre. */
   const KNOB_CLEAR_PX = 4;
   const FRAME_PAD_PX = 2;
@@ -1788,10 +1798,11 @@
       const angle = fitted.node.getAttribute('data-angle');
       fitted.node.setAttribute('data-x', String(cx));
       fitted.node.setAttribute('data-y', String(cy));
-      fitted.node.setAttribute('transform', angle != null ? `translate(${cx} ${cy}) rotate(${angle})` : `translate(${cx} ${cy})`);
+      if (fitted.node.getAttribute('data-kind') === 'mark') faceMark(fitted.node);
+      else fitted.node.setAttribute('transform', angle != null ? `translate(${cx} ${cy}) rotate(${angle})` : `translate(${cx} ${cy})`);
       const inner = fitted.node.querySelector(':scope > g');
       if (inner instanceof SVGElement) inner.setAttribute('transform', `scale(${fitted.ux * sx} ${fitted.uy * sy})`);
-      refreshUpright(fitted.node, uprightAngle(Number(angle) || 0, pageTurn));
+      if (fitted.node.getAttribute('data-kind') !== 'mark') refreshUpright(fitted.node, Number(angle) || 0);
     }
     const ring = sheetEl?.querySelector(`circle[data-pick="${CSS.escape(current.ref)}"]`);
     if (ring instanceof SVGElement) {
@@ -2136,6 +2147,7 @@
   }
 
   function startBox(event: PointerEvent, edge: string, ref: string) {
+    if (selectionLocked(ref)) return;
     const root = sheetEl;
     const graphic = root ? graphicOf(root, ref) : null;
     if (!graphic || graphic.getAttribute('data-kind') === 'arrow') return;
@@ -2517,7 +2529,7 @@
     const root = sheetEl?.querySelector('svg');
     if (!(root instanceof SVGSVGElement) || !sheetEl) return;
     const host = root.querySelector('#svg-selection');
-    if (!marks.length) {
+    if (!marks.length || (marks.length === 1 && selectionLocked(marks[0]))) {
       host?.remove();
       return;
     }
@@ -2562,11 +2574,25 @@
       paintFrame(group, frameX, frameY, frameW, frameH, false, handles, space);
       if (canSpin(lone)) {
         const reach = Math.hypot(frameW * sx, frameH * sy) / 2;
-        const along = Math.max(reach, frameH * sy / 2 + KNOB_MIN_GAP_PX);
+        const along = Math.max(reach + 12, frameH * sy / 2 + KNOB_MIN_GAP_PX);
         const gap = along - frameH * sy / 2;
         const hitRadius = Math.max(KNOB_PX / 2 + 2, Math.min(KNOB_HIT_PX / 2, gap - KNOB_CLEAR_PX));
         const midX = frameX + frameW / 2;
-        placeStem(group, midX, frameY + frameH, midX, frameY + frameH / 2 + along / sy, space, hitRadius);
+        const midY = frameY + frameH / 2;
+        let x1 = midX;
+        let y1 = frameY + frameH;
+        let x2 = midX;
+        let y2 = midY + along / sy;
+        if (lone.getAttribute('data-baked') === '1') {
+          const spun = spinLocal(midX, midY, Number(lone.getAttribute('data-angle')) || 0);
+          const inner = spun(x1, y1);
+          const outer = spun(x2, y2);
+          x1 = inner.x;
+          y1 = inner.y;
+          x2 = outer.x;
+          y2 = outer.y;
+        }
+        placeStem(group, x1, y1, x2, y2, space, hitRadius);
       }
       root.appendChild(group);
       raiseSnap();
@@ -2715,6 +2741,7 @@
   }
 
   function startSpin(event: PointerEvent, ref: string) {
+    if (selectionLocked(ref)) return;
     const graphic = sheetEl ? graphicOf(sheetEl, ref) : null;
     if (!graphic || !canSpin(graphic)) return;
     playing = false;
@@ -2764,14 +2791,104 @@
     releaseSpin = holdRotateCursor();
   }
 
+  /** Même sens que `rotate()` du groupe : 0 laisse le point vers le bas local, donc en haut de l’écran. */
+  function spinLocal(cx: number, cy: number, deg: number): (x: number, y: number) => { x: number; y: number } {
+    const rad = deg * Math.PI / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    return (x, y) => {
+      const dx = x - cx;
+      const dy = y - cy;
+      return { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos };
+    };
+  }
+
+  /** Aligne le rectangle de clic sur le dessin visible. */
+  function fitFrame(group: SVGGraphicsElement) {
+    const rect = group.querySelector('[data-frame]');
+    if (!(rect instanceof SVGElement)) return;
+    const box = ownBox(group);
+    if (!box) return;
+    rect.setAttribute('x', String(box.x));
+    rect.setAttribute('y', String(box.y));
+    rect.setAttribute('width', String(box.width));
+    rect.setAttribute('height', String(box.height));
+  }
+
+  /** L'objet garde son angle. Une vue déjà dessinée suit cet angle. */
+  function faceMark(group: SVGElement) {
+    const own = Number(group.getAttribute('data-angle')) || 0;
+    const x = group.getAttribute('data-x') || '0';
+    const y = group.getAttribute('data-y') || '0';
+    if (group.getAttribute('data-baked') === '1') {
+      showPose(group, own);
+      group.setAttribute('transform', `translate(${x} ${y}) rotate(0)`);
+      return;
+    }
+    group.setAttribute('transform', `translate(${x} ${y}) rotate(${own})`);
+  }
+
+  /** Montre la vue opposée à l'angle de la poignée. Les autres restent masquées. */
+  function showPose(group: SVGElement, angle: number) {
+    const poses = [...group.querySelectorAll('[data-pose]')];
+    if (!poses.length) return;
+    const steps = poses.map(node => Number(node.getAttribute('data-pose'))).filter(step => Number.isFinite(step));
+    const snapped = Number(snapAngle(String(-angle), steps));
+    for (const node of poses) {
+      if (Number(node.getAttribute('data-pose')) === snapped) node.removeAttribute('display');
+      else node.setAttribute('display', 'none');
+    }
+    if (group instanceof SVGGraphicsElement) fitFrame(group);
+  }
+
+  /** Le ballon posé devant le joueur suit l'angle pendant le geste. */
+  function rideBall(player: SVGElement, from: number, to: number) {
+    const root = sheetEl;
+    if (!root || player.getAttribute('data-ball') !== '1') return;
+    const px = Number(player.getAttribute('data-x'));
+    const py = Number(player.getAttribute('data-y'));
+    const playerR = Number(player.getAttribute('data-radius')) || playerTokenRadius;
+    let ball: SVGElement | null = null;
+    let best = Infinity;
+    for (const node of root.querySelectorAll('g[data-ball="1"]')) {
+      if (!(node instanceof SVGElement) || node.getAttribute('data-kind') === 'player') continue;
+      const dist = Math.hypot(Number(node.getAttribute('data-x')) - px, Number(node.getAttribute('data-y')) - py);
+      if (dist < best) {
+        best = dist;
+        ball = node;
+      }
+    }
+    if (!ball || !(best > 0)) return;
+    const ballR = Number(ball.getAttribute('data-radius')) || ballRadius;
+    const gap = ballOnPlayer(playerR, ballR);
+    if (best > gap + Math.max(playerR, ballR) * 0.35) return;
+    const prior = (from * Math.PI) / 180;
+    const dx = Number(ball.getAttribute('data-x')) - px;
+    const dy = Number(ball.getAttribute('data-y')) - py;
+    const along = (dx * -Math.sin(prior) + dy * Math.cos(prior)) / best;
+    if (along < 0.9) return;
+    const facing = (to * Math.PI) / 180;
+    const x = px - Math.sin(facing) * gap;
+    const y = py + Math.cos(facing) * gap;
+    ball.setAttribute('data-x', String(x));
+    ball.setAttribute('data-y', String(y));
+    ball.setAttribute('transform', ballTransform(x, y, Number(ball.getAttribute('data-radius')) || undefined, Number(ball.getAttribute('data-radius-y')) || undefined));
+  }
+
   function turn(ref: string, x: number, y: number) {
     const current = drag;
     const group = sheetEl?.querySelector(`[data-kind="mark"][data-ref="${CSS.escape(ref)}"], [data-kind="player"][data-ref="${CSS.escape(ref)}"]`);
     if (!current || !(group instanceof SVGElement)) return;
+    const previous = Number(group.getAttribute('data-angle')) || 0;
     const angle = aim(current.ax, current.ay, x, y);
     group.setAttribute('data-angle', String(angle));
+    if (group.getAttribute('data-kind') === 'mark') {
+      faceMark(group);
+      return;
+    }
     group.setAttribute('transform', `translate(${current.ax} ${current.ay}) rotate(${angle})`);
-    refreshUpright(group, uprightAngle(angle, pageTurn));
+    refreshUpright(group, angle);
+    rideBall(group, previous, angle);
   }
 
   function resize(ref: string, world: { x: number; y: number }, current = drag) {
@@ -2946,9 +3063,15 @@
       band = null;
       if (!current.moved) {
         pinned = '';
-        primary = '';
-        marks = [];
-        onpick?.('');
+        if (current.lockedRef) {
+          primary = current.lockedRef;
+          marks = [current.lockedRef];
+          onpick?.(current.lockedRef, false);
+        } else {
+          primary = '';
+          marks = [];
+          onpick?.('');
+        }
       } else {
         choose(picksInside(current.startX, current.startY, event.clientX, event.clientY));
       }
@@ -3183,9 +3306,31 @@
     const host = elementHost(ref);
     const element = host?.getAttribute('data-element') || '';
     const current = readParams(host);
-    return (choicesOf?.(element) || [])
-      .filter(section => section.names.length)
-      .map(section => ({ key: section.key, names: section.names, current: current[section.key] || '' }));
+    const choices = (choicesOf?.(element) || []).filter(section => section.names.length);
+    const picked = choices.map(section => ({ key: section.key, names: section.names, current: current[section.key] || '' }));
+    return [...colorSections(element, current, choices), ...picked];
+  }
+
+  /** Cases et couleurs déclarées. La couleur d’équipe reste le choix d’équipe. */
+  function colorSections(element: string, current: Record<string, string>, choices: { key: string }[]): ParamSection[] {
+    if (!element) return [];
+    const entry = library.find(item => item.id === element || item.doc.alias === element);
+    if (!entry) return [];
+    const skip = new Set(choices.map(item => item.key));
+    const team = choices.some(item => item.key === 'team');
+    const out: ParamSection[] = [];
+    for (const param of declaredParams(entry, library)) {
+      if (skip.has(param.key)) continue;
+      const shown = current[param.key] ?? param.value;
+      if (shown === 'true' || shown === 'false') {
+        out.push({ key: param.key, names: [], current: shown, bool: true });
+        continue;
+      }
+      if (team && (param.key === 'color' || param.key === 'ink' || param.key === 'line')) continue;
+      if (!isColorValue(shown)) continue;
+      out.push({ key: param.key, names: [], current: shown, color: true });
+    }
+    return out;
   }
 
   /** Même sélection qu’un clic gauche : cadre, et poignées pour un tracé. */
@@ -3667,7 +3812,6 @@
   $effect(() => {
     titles;
     viewEpoch;
-    pageTurn;
     pageTilt;
     const surface = board;
     if (!surface) {
@@ -3752,108 +3896,104 @@
   const selectionActs = $derived.by(() => {
     if (!editable || compact || marks.length < 1) return [];
     const ref = marks.length === 1 ? marks[0] : '';
-    const acts: { id: string; label: string; group?: string; run: () => void }[] = [];
     const actionRef = /\/actions\/\d+\/(?:run|dribble|pass|shoot)$/.test(ref);
-    if (ref && !isPitch(ref)) {
-      const playerNode = sheetEl?.querySelector(`[data-kind="player"][data-pick="${CSS.escape(ref)}"]`);
-      const player = playerNode?.hasAttribute('data-ref')
-        ? { owns: playerNode.getAttribute('data-owns') === '1', ball: playerNode.getAttribute('data-ball') === '1' }
-        : null;
-      if (player) {
-        acts.push({
-          id: player.ball ? 'ball-off' : 'ball',
-          group: 'gesture',
-          label: player.ball ? 'Retirer le ballon' : 'Donner le ballon',
-          run: () => onball?.(ref, !player.ball)
-        });
-        const gesture = (kind: 'run' | 'dribble' | 'pass' | 'shoot', label: string) => {
-          if (kind === 'run' ? player.owns : !player.owns) return;
-          acts.push({ id: kind, group: 'gesture', label, run: () => onact?.(ref, kind, actionTarget(ref, null)) });
-        };
-        gesture('run', 'Course');
-        gesture('dribble', 'Conduite');
-        gesture('pass', 'Passe');
-        gesture('shoot', 'Tir');
+    const leaf = ref.split('/').pop() || '';
+    const kind = leaf === 'run' || leaf === 'dribble' || leaf === 'pass' || leaf === 'shoot' ? leaf : '';
+    const elementId = kind ? `arrow.${kind}` : leaf === 'group' ? 'object' : leaf;
+    const catalog = new Map(library.map(entry => [entry.id, entry]));
+    const entry = namedEntry(catalog, elementId) || catalog.get('object');
+    const playerNode = ref ? sheetEl?.querySelector(`[data-kind="player"][data-pick="${CSS.escape(ref)}"]`) : null;
+    const player = playerNode?.hasAttribute('data-ref')
+      ? { owns: playerNode.getAttribute('data-owns') === '1', ball: playerNode.getAttribute('data-ball') === '1' }
+      : null;
+    const tools = objectTools;
+    const toolLeaf = ref.split('/').pop() || '';
+    const ctx: BarContext = {
+      ref,
+      locked: ref ? selectionLocked(ref) : false,
+      action: actionRef,
+      actionKind: kind,
+      aimsPlayer: Boolean(kind && actionAimsPlayer(source || '', ref)),
+      meet: (kind === 'run' || kind === 'dribble') && passAimsAt(source || '', ref)
+        ? readArg(source || '', ref, 'meet') === 'hold'
+        : null,
+      bound: Boolean(source && ref && (bondOf(source, ref, 'end') || bondOf(source, ref, 'start'))),
+      player,
+      canAdd: Boolean(tools && tools.kind === toolLeaf && (tools.shape?.canAdd || tools.arrow?.canAdd)),
+      canRemove: Boolean(tools && tools.kind === toolLeaf && (tools.shape?.canRemove || tools.arrow?.canRemove)),
+      canGroup: sameList(marks),
+      canUngroup: marks.length === 1 && marks[0].endsWith('/group') && !groupHasBox(source || '', marks[0]) && !groupBlocksUngroup(source || '', marks[0])
+    };
+    const run = (id: string) => {
+      if (id === 'lock' || id === 'unlock') {
+        if (ref) onlock?.(ref, id === 'lock');
+        return;
       }
-      const leaf = ref.split('/').pop();
-      const kind = leaf === 'run' || leaf === 'dribble' || leaf === 'pass' || leaf === 'shoot' ? leaf : '';
-      if (actionRef && kind) {
-        const boundEnd = source && bondOf(source, ref, 'end') ? 'end' : source && bondOf(source, ref, 'start') ? 'start' : null;
-        if (boundEnd) {
-          acts.push({
-            id: 'unbind',
-            group: 'unbind',
-            label: 'Enlever la liaison',
-            run: () => releaseLink(ref, boundEnd)
-          });
+      if (id === 'delete') {
+        if (ref) onforget?.(ref);
+        return;
+      }
+      if (id === 'clone') {
+        if (ref) onclone?.(ref);
+        return;
+      }
+      if (id === 'group') {
+        ongroup?.([...marks]);
+        return;
+      }
+      if (id === 'ungroup' && ref) {
+        const frame = groupFrame(ref);
+        const children = groupChildRefs(source || '', ref);
+        if (!frame) return;
+        if (children.length) {
+          primary = children[0];
+          marks = children;
         }
-        const aims = actionAimsPlayer(source || '', ref);
-        const name = { run: 'Course', dribble: 'Conduite', pass: 'Passe', shoot: 'Tir' } as const;
-        const chain = { run: 'Enchaîner une course', dribble: 'Enchaîner une conduite', pass: 'Enchaîner une passe', shoot: 'Enchaîner un tir' } as const;
-        for (const item of ['run', 'dribble', 'pass', 'shoot'] as const) {
-          if (item === kind || (aims && item !== 'pass')) continue;
-          acts.push({ id: `rekind-${item}`, group: 'rekind', label: name[item], run: () => onrekind?.(ref, item) });
-        }
-        const meet = (kind === 'run' || kind === 'dribble') && passAimsAt(source || '', ref)
-          ? readArg(source || '', ref, 'meet') === 'hold'
-          : null;
-        if (meet != null) {
-          acts.push({
-            id: meet ? 'meet-off' : 'meet',
-            group: 'meet',
-            label: meet ? 'La passe attend la course' : 'Arriver avec le ballon',
-            run: () => onmeet?.(ref, !meet)
-          });
-        }
+        onungroup?.(ref, frame);
+        return;
+      }
+      if (id === 'ball' || id === 'ball-off') {
+        if (ref && player) onball?.(ref, !player.ball);
+        return;
+      }
+      if (id === 'add') {
+        tools?.addPoint();
+        return;
+      }
+      if (id === 'remove') {
+        tools?.removePoint();
+        return;
+      }
+      if (id === 'unbind' && ref) {
+        const end = source && bondOf(source, ref, 'end') ? 'end' : 'start';
+        releaseLink(ref, end);
+        return;
+      }
+      if (id === 'meet' || id === 'meet-off') {
+        if (ref) onmeet?.(ref, id === 'meet');
+        return;
+      }
+      if (id.startsWith('rekind-') && ref) {
+        const next = id.slice(7);
+        if (next === 'run' || next === 'dribble' || next === 'pass' || next === 'shoot') onrekind?.(ref, next);
+        return;
+      }
+      if (id.startsWith('chain-') && ref) {
+        const next = id.slice(6);
+        if (next !== 'run' && next !== 'dribble' && next !== 'pass' && next !== 'shoot') return;
         const playerRef = ref.replace(/\/actions\/\d+\/[^/]+$/, '');
         const index = Number(ref.match(/\/actions\/(\d+)\//)?.[1]);
         const arrow = sheetEl?.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(ref)}"]`) || null;
-        for (const item of ['run', 'dribble', 'pass', 'shoot'] as const) {
-          acts.push({
-            id: `chain-${item}`,
-            group: 'chain',
-            label: chain[item],
-            run: () => onact?.(playerRef, item, actionTarget(playerRef, arrow), Number.isInteger(index) ? index + 1 : undefined)
-          });
-        }
+        onact?.(playerRef, next, actionTarget(playerRef, arrow), Number.isInteger(index) ? index + 1 : undefined);
+        return;
       }
-      const tools = objectTools;
-      const toolLeaf = ref.split('/').pop() || '';
-      if (tools && tools.kind === toolLeaf && (tools.shape?.canAdd || tools.arrow?.canAdd)) {
-        acts.push({ id: 'add', group: 'points', label: 'Ajouter un point', run: () => tools.addPoint() });
+      if ((id === 'run' || id === 'dribble' || id === 'pass' || id === 'shoot') && ref) {
+        onact?.(ref, id, actionTarget(ref, null));
       }
-      if (tools && tools.kind === toolLeaf && (tools.shape?.canRemove || tools.arrow?.canRemove)) {
-        acts.push({ id: 'remove', group: 'points', label: 'Enlever un point', run: () => tools.removePoint() });
-      }
-    }
-    if (ref) {
-      const locked = selectionLocked(ref);
-      acts.push(
-        { id: locked ? 'unlock' : 'lock', group: 'page', label: locked ? 'Débloquer la sélection' : 'Bloquer la sélection', run: () => onlock?.(ref, !locked) },
-        { id: 'delete', group: 'page', label: 'Supprimer', run: () => onforget?.(ref) }
-      );
-      if (!actionRef) acts.push({ id: 'clone', group: 'page', label: 'Clone', run: () => onclone?.(ref) });
-    }
-    if (sameList(marks)) acts.push({ id: 'group', group: 'page', label: 'Grouper', run: () => ongroup?.([...marks]) });
-    if (marks.length === 1 && marks[0].endsWith('/group') && !groupHasBox(source || '', marks[0]) && !groupBlocksUngroup(source || '', marks[0])) {
-      const current = marks[0];
-      acts.push({
-        id: 'ungroup',
-        group: 'page',
-        label: 'Dégrouper',
-        run: () => {
-          const frame = groupFrame(current);
-          const children = groupChildRefs(source || '', current);
-          if (!frame) return;
-          if (children.length) {
-            primary = children[0];
-            marks = children;
-          }
-          onungroup?.(current, frame);
-        }
-      });
-    }
-    return acts;
+    };
+    return barButtons(toolbarOf(entry, catalog), ctx)
+      .filter(item => item.place === 'bottom' && !item.field)
+      .map(item => ({ id: item.id, label: item.label, group: item.group, run: () => run(item.id) }));
   });
 
   $effect(() => {
@@ -3870,16 +4010,6 @@
     hold = null;
     surface.settle();
     if (pending && performance.now() - pending.at < 800) surface.nudge(pending);
-  });
-
-  $effect(() => {
-    const page = pageTurn;
-    const root = sheetEl?.querySelector('svg');
-    svg;
-    if (!root) return;
-    for (const node of root.querySelectorAll('[data-angle]')) {
-      refreshUpright(node, uprightAngle(Number(node.getAttribute('data-angle')) || 0, page));
-    }
   });
 
   $effect(() => {
@@ -3902,7 +4032,7 @@
     };
   });
 
-  type ParamSection = { key: string; names: string[]; current: string };
+  type ParamSection = { key: string; names: string[]; current: string; color?: boolean; bool?: boolean };
 
   let shownMark = '';
   let shapeEpoch = 0;
@@ -4107,7 +4237,6 @@
         bind:home={fitHome}
         bind:fitZoom
         bind:objectCenter
-        bind:turn={pageTurn}
         bind:tilt={pageTilt}
         ruled={editable || fitted}
         {compact}

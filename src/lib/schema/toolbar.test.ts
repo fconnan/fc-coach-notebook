@@ -80,11 +80,11 @@ const fixed = toolbarTiles({ name: 'Joueurs', vary: ['team'], items: [{ player: 
 assert.equal(fixed.length, 1);
 assert.equal(fixed[0].args.team, 'red');
 const combos = toolbarTiles({ name: 'Joueurs', prefix: 'player', vary: ['team', 'shape'], items: [] }, library);
-assert.equal(combos.length, 48);
+assert.equal(combos.length, 112);
 assert.equal(combos[0].args.team, 'blue');
 assert.equal(combos[0].args.shape, 'token');
-assert.equal(combos[47].args.team, 'brown');
-assert.equal(combos[47].args.shape, 'arms');
+assert.equal(combos[111].args.team, 'brown');
+assert.equal(combos[111].args.shape, 'chatgpt');
 
 const zones = toolbarTiles({ name: 'Zones', prefix: 'zone', items: [] }, library, 'light');
 const columns = zones.find(tile => tile.element === 'zone.columns-2');

@@ -34,6 +34,19 @@ const inherited = schema.params[0]?.fields[0];
 assert.equal(inherited?.options?.[0]?.value, '');
 assert.equal(inherited?.options?.[0]?.label, 'Défaut (red)');
 assert.equal(inherited?.inherited, true);
+const paint = settingsGroups({
+  defaults: [{ element: 'object.ball', key: 'color', names: [], current: '', declared: '#ffffff' }],
+  speed: {},
+  visibility: {},
+  inherited: {
+    speed: { ...ACTION_SPEED },
+    visibility: DEFAULT_VISIBILITY,
+    params: {}
+  }
+});
+assert.equal(paint.params[0]?.fields[0]?.kind, 'color');
+assert.equal(paint.params[0]?.fields[0]?.value, '#ffffff');
+assert.equal(paint.params[0]?.fields[0]?.label, 'Couleur');
 assert.equal(schema.speed[0]?.fields[0]?.placeholder, '7');
 assert.equal(schema.speed[0]?.fields[0]?.value, '');
 assert.equal(seenFloor({ line: 1, token: 4 }, { line: 2 }).line, 2);
@@ -54,6 +67,7 @@ const stored = readSettings(parse(formatSettings({
   speed: { ...ACTION_SPEED },
   visibility: DEFAULT_VISIBILITY,
   properties: DEFAULT_PROPERTIES,
+  shortcuts: [],
   logo: '',
   columns: 3
 })));
@@ -93,10 +107,13 @@ const blank = {
 };
 const page = buildInspector(blank);
 const params = page.tabs.find(tab => tab.label === 'Paramètres');
-assert.deepEqual(params?.groups.map(group => group.id), ['actions', 'engine-view']);
+assert.deepEqual(params?.groups.map(group => group.id), ['actions', 'numbers', 'engine-view']);
 assert.equal(params?.groups[0]?.fields[0]?.id, 'engine:action.past');
 assert.equal(params?.groups[0]?.fields[0]?.value, 'false');
-assert.equal(params?.groups[1]?.title, 'Vue');
+assert.equal(params?.groups[1]?.fields[0]?.id, 'engine:display.numbers');
+assert.equal(params?.groups[1]?.fields[0]?.value, 'true');
+assert.equal(params?.groups[1]?.title, 'Joueurs');
+assert.equal(params?.groups[2]?.title, 'Vue');
 assert.equal(page.tabs.some(tab => tab.label === 'Défauts'), false);
 assert.ok(page.tabs.some(tab => tab.label === 'Vitesses'));
 assert.ok(page.tabs.some(tab => tab.label === 'Lisibilité'));

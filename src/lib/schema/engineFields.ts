@@ -56,6 +56,7 @@ const META: Record<string, { label: string; kind: EngineKind; options?: string[]
   'layout.units': { label: 'Unités', kind: 'choice', options: ['meters', 'relative', 'fill'] },
   'layout.fill': { label: 'Remplissage', kind: 'choice', options: ['parent'] },
   'layer.order': { label: 'Ordre', kind: 'number' },
+  'layer.band': { label: 'Couche', kind: 'number' },
   'layer.fixed': { label: 'Fixe', kind: 'bool' },
   'render.theme': { label: 'Thème', kind: 'choice', options: ['dark', 'light'] },
   'render.wash': { label: 'Lavis', kind: 'bool' },
@@ -66,10 +67,10 @@ const META: Record<string, { label: string; kind: EngineKind; options?: string[]
   'visibility.schema': { label: 'Schéma', kind: 'object' },
   'visibility.thumb': { label: 'Vignette', kind: 'object' },
   'visibility.print': { label: 'Impression', kind: 'object' },
-  'view.pivot': { label: 'Pivot', kind: 'number' },
   'view.perspective': { label: 'Perspective', kind: 'number' },
   'display.scale': { label: 'Échelle', kind: 'number' },
-  'display.min': { label: 'Minimum affiché', kind: 'object' }
+  'display.min': { label: 'Minimum affiché', kind: 'object' },
+  'display.numbers': { label: 'Numéros', kind: 'bool' }
 };
 
 function fieldOf(row: EnginePath): EngineField {

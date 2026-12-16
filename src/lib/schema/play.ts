@@ -71,6 +71,9 @@ export interface PlayPlayer {
   y: number;
   ball: boolean;
   actions: PlayAction[];
+  /** Équipe écrite. Le numéro n’est pas l’identité : il ne sert qu’à viser une passe. */
+  team?: string;
+  name?: string;
 }
 
 export interface PlayBall {
@@ -131,6 +134,16 @@ export function isPlayerTarget(to: PlayTarget): to is PlayPlayerRef {
 
 export function playerKey(team: string, name: string | number): string {
   return `${team}:${name}`;
+}
+
+/** Joueur visé par une passe. Le numéro désigne, il n’identifie pas : deux joueurs sans numéro restent distincts. */
+function playerNamed(players: PlayPlayer[], team: string, name: string | number): PlayPlayer | undefined {
+  const label = String(name).trim();
+  if (label) {
+    const named = players.find(item => item.team === team && item.name === label);
+    if (named) return named;
+  }
+  return players.find(item => item.id === playerKey(team, name));
 }
 
 export function pathLength(points: Spot[]): number {
@@ -251,13 +264,13 @@ export function receptionHosts(players: PlayPlayer[]): { ref: string; end: 'star
     for (const action of player.actions) {
       if (action.kind !== 'pass' || !isPlayerTarget(action.to)) continue;
       const aimed = playerKey(action.to.team, action.to.name);
+      const who = playerNamed(players, action.to.team, action.to.name);
       let slot: Slot | undefined;
       if (action.to.at) {
-        const who = players.find(item => item.id === aimed);
         const placed = who ? receptionAt(who, action.to.at) : null;
         if (placed && who) slot = { playerId: who.id, atAction: placed.atAction, pos: placed.pos };
       } else {
-        const list = slots.get(aimed) || [];
+        const list = who ? slots.get(who.id) || [] : [];
         const at = used.get(aimed) || 0;
         used.set(aimed, at + 1);
         slot = list[at];
@@ -277,7 +290,6 @@ export function receptionHosts(players: PlayPlayer[]): { ref: string; end: 'star
 }
 
 function lay(players: PlayPlayer[], errors: string[], speed: ActionSpeed): { nodes: Node[]; byPlayer: Map<string, Node[]> } {
-  const known = new Set(players.map(player => player.id));
   const slots = new Map<string, Slot[]>();
   for (const player of players) slots.set(player.id, slotsOf(player));
   const used = new Map<string, number>();
@@ -293,20 +305,22 @@ function lay(players: PlayPlayer[], errors: string[], speed: ActionSpeed): { nod
       let slot: Slot | undefined;
       let invalid: string | undefined;
       if (action.kind === 'pass' && isPlayerTarget(action.to)) {
-        aimed = playerKey(action.to.team, action.to.name);
-        const who = players.find(item => item.id === aimed);
-        if (!known.has(aimed) || !who) invalid = 'joueur inconnu';
+        const address = playerKey(action.to.team, action.to.name);
+        const who = playerNamed(players, action.to.team, action.to.name);
+        if (!who) invalid = 'joueur inconnu';
         else if (action.to.at) {
+          aimed = who.id;
           const placed = receptionAt(who, action.to.at);
           if (!placed) invalid = 'moment inconnu';
           else {
             to = placed.pos;
-            slot = { playerId: aimed, atAction: placed.atAction, pos: placed.pos };
+            slot = { playerId: who.id, atAction: placed.atAction, pos: placed.pos };
           }
         } else {
-          const list = slots.get(aimed) || [];
-          const at = used.get(aimed) || 0;
-          used.set(aimed, at + 1);
+          aimed = who.id;
+          const list = slots.get(who.id) || [];
+          const at = used.get(address) || 0;
+          used.set(address, at + 1);
           slot = list[at];
           if (!slot) invalid = 'pas de réception';
           else to = { ...slot.pos };

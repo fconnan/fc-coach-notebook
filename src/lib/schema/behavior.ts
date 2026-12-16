@@ -1,3 +1,4 @@
+import { baseId, namedEntry } from './family';
 import { callOf, genreOf } from './items';
 import { SchemaLayoutError } from './layout';
 import { isSvgTag } from './svgShape';
@@ -58,7 +59,8 @@ export function resolveCall(
 ): LibraryEntry | undefined {
   if (!call.type || call.type === 'group' || call.type === 'svg' || isSvgTag(call.type)) return undefined;
   if (/^[\w-]+=[\w.-]+$/.test(call.type)) return undefined;
-  if (library.has(call.type)) return library.get(call.type);
+  const named = namedEntry(library, call.type);
+  if (named) return named;
   const dot = call.type.lastIndexOf('.');
   const leaf = dot > 0 ? call.type.slice(dot + 1) : call.type;
   const matches = [...library.keys()].filter(id => id === leaf || id.endsWith(`.${leaf}`));
@@ -82,8 +84,8 @@ export function behaviorOf(
   depth = 0
 ): ElementBehavior {
   if (!doc) return { ...QUIET };
-  const linked = depth > 6 ? undefined : linkedEntry(doc, library);
-  const base = linked && linked.doc !== doc ? behaviorOf(linked.doc, library, depth + 1) : QUIET;
+  const parent = depth > 6 ? undefined : library.get(baseId(doc)) || linkedEntry(doc, library);
+  const base = parent && parent.doc !== doc ? behaviorOf(parent.doc, library, depth + 1) : QUIET;
   return {
     frame: doc.frame !== undefined ? doc.frame === true : base.frame,
     fill: doc.fill !== undefined ? doc.fill === 'parent' : base.fill,
@@ -103,9 +105,9 @@ export function guideCall(
 ): { id: string; type: string; args: CallArgs; ref: string } | null {
   const name = typeof doc?.guide === 'string' ? doc.guide.trim() : '';
   if (!name) return null;
-  const entry = library.get(name);
-  if (!entry || genreOf(entry.id) !== 'pitch') return null;
-  return { id: entry.id, type: entry.id, args: {}, ref: '' };
+  const entry = namedEntry(library, name);
+  if (!entry || genreOf(entry.id, library) !== 'pitch') return null;
+  return { id: entry.id, type: name, args: {}, ref: '' };
 }
 
 /** Terrain qui donne la taille et l’origine : l’item, sinon le guide d’édition. */
@@ -135,9 +137,9 @@ export function frameCalls(
   const list = items || [];
   for (let index = 0; index < list.length; index += 1) {
     const call = callOf(list[index]);
-    if (!call || genreOf(call.type) !== 'pitch' || !library.has(call.type)) continue;
-    const entry = library.get(call.type);
-    if (!entry || !behaviorOf(entry.doc, library).frame) continue;
+    const entry = call ? namedEntry(library, call.type) : undefined;
+    if (!call || !entry || genreOf(entry.id, library) !== 'pitch') continue;
+    if (!behaviorOf(entry.doc, library).frame) continue;
     if (call.args.x !== undefined || call.args.y !== undefined) continue;
     found.push({ id: entry.id, type: call.type, args: call.args, ref: `items/${index}/${call.type}`, index });
   }

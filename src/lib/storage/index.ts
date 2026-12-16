@@ -4,7 +4,6 @@ import { saveOpenSeance, workspaceOpen } from '$lib/workspace/state';
 import {
   currentPage,
   importPage,
-  commitToActiveFrame,
   isDirty,
   tacticName,
   showSaveDialog
@@ -40,7 +39,6 @@ function sanitize(name: string): string {
 
 /** Builds the single-file JSON payload (markdown is embedded in the page). */
 export function serialize(name: string): string {
-  commitToActiveFrame();
   const page = get(currentPage);
   const payload = { ...page, name };
   return JSON.stringify(payload, null, 2);

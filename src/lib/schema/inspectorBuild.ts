@@ -1,23 +1,28 @@
 import { engineCategories, engineField, type EngineField } from './engineFields';
-import { PIVOT_TURNS, pivotTurn } from './layout';
 import type { InspectorField, InspectorGroup, InspectorOption, InspectorTab } from '$lib/components/layout/inspector';
 import type { ActionSpeed } from './play';
 import type { ParamSession } from './parameters';
 import { settingsGroups, type DefaultSlot, type SettingsValues } from './settingsInspector';
 import type { ArrowStyle, ShapeStyle } from './shapeStyle';
 import type { SchemaDoc } from './types';
-import { DEFAULT_PROPERTIES, type PropertyTab, type VisibilitySettings } from './viewStyles';
+import { fieldIdOf } from './bar';
+import type { ToolbarSlot } from './family';
+import { DEFAULT_PROPERTIES, type PropertyShortcut, type PropertyTab, type VisibilitySettings } from './viewStyles';
 
 export interface InspectorParam {
   key: string;
   names: string[];
   current: string;
   options?: InspectorOption[];
+  /** Libellé affiché. Absent : la clé. */
+  label?: string;
 }
 
 export interface InspectorInput {
   /** Rien n’est sélectionné : le fond du fichier. */
   page: boolean;
+  /** Le terrain cadre : son angle ne vaut que 0° ou 90°. */
+  fieldPitch?: boolean;
   /** Un nœud de tracé : seulement Disposition. */
   knot: boolean;
   label: string;
@@ -59,7 +64,7 @@ export interface InspectorInput {
   properties?: PropertyTab[];
 }
 
-const COLOR_KEYS = new Set(['color', 'ink', 'line', 'fill', 'stripe', 'shade', 'around']);
+const COLOR_KEYS = new Set(['color', 'ink', 'line', 'fill', 'stripe', 'shade', 'around', 'post', 'net', 'hole']);
 
 function textOf(value: unknown): string {
   if (value === undefined || value === null || value === '') return '';
@@ -89,15 +94,6 @@ function pageValue(doc: SchemaDoc, field: EngineField): string {
 
 function fieldOf(field: EngineField, value: string): InspectorField {
   const base = { id: `engine:${field.path}`, label: field.label, value };
-  if (field.path === 'view.pivot') {
-    return {
-      ...base,
-      kind: 'choice',
-      value: String(pivotTurn(Number(value)) ?? 0),
-      clear: false,
-      options: PIVOT_TURNS.map(item => ({ value: String(item), label: `${item}°` }))
-    };
-  }
   if (field.kind === 'bool') return { ...base, kind: 'bool' };
   if (field.kind === 'choice') return { ...base, kind: 'choice', options: (field.options || []).map(item => ({ value: item, label: item })) };
   if (field.kind === 'color') return { ...base, kind: 'color', live: true };
@@ -119,6 +115,9 @@ function fieldOf(field: EngineField, value: string): InspectorField {
 }
 
 function paramField(param: InspectorParam): InspectorField {
+  if ((param.current === 'true' || param.current === 'false') && !param.names.length && !param.options?.length) {
+    return { id: `param:${param.key}`, label: param.label || param.key, kind: 'bool', value: param.current };
+  }
   if (param.options?.some(item => item.preview) || param.names.length) {
     const options = param.options && param.options.length
       ? param.options
@@ -129,9 +128,9 @@ function paramField(param: InspectorParam): InspectorField {
     return { id: `param:${param.key}`, label: param.key, kind: options.some(item => item.preview) ? 'tiles' : 'choice', value: param.current, options };
   }
   if (COLOR_KEYS.has(param.key) || param.current.startsWith('#')) {
-    return { id: `param:${param.key}`, label: param.key, kind: 'color', value: param.current, live: true };
+    return { id: `param:${param.key}`, label: param.label || param.key, kind: 'color', value: param.current, live: true };
   }
-  return { id: `param:${param.key}`, label: param.key, kind: 'text', value: param.current };
+  return { id: `param:${param.key}`, label: param.label || param.key, kind: 'text', value: param.current };
 }
 
 function styleGroup(style: ShapeStyle, styles: ShapeStyle[]): InspectorGroup {
@@ -170,7 +169,7 @@ function engineGroups(doc: SchemaDoc | null, args: Record<string, unknown> | nul
   const groups: InspectorGroup[] = [];
   for (const category of engineCategories()) {
     if (category.id === 'visibility') continue;
-    const fields = category.fields.filter(field => field.path !== 'action.speed' && field.path !== 'action.past' && (page || field.overridable));
+    const fields = category.fields.filter(field => field.path !== 'action.speed' && field.path !== 'action.past' && field.path !== 'display.numbers' && (page || field.overridable));
     if (!fields.length) continue;
     const shown = fields.map(field => fieldOf(field, page && doc ? pageValue(doc, field) : textOf(args?.[field.internal])));
     if (!page && shown.every(field => field.value === '') && category.id !== 'layer' && category.id !== 'size' && category.id !== 'drawing') continue;
@@ -188,7 +187,21 @@ function layoutGroup(input: InspectorInput): InspectorGroup {
       if (args[key] === undefined && (key === 'w' || key === 'h')) continue;
       fields.push({ id: `place:${key}`, label: key, kind: 'number', value: args[key] === undefined ? '' : String(args[key]), step: 0.1 });
     }
-    fields.push({ id: 'place:angle', label: 'Angle', kind: 'number', value: args.rotate === undefined ? '0' : String(args.rotate), min: -180, max: 180, step: 1, live: true });
+    if (input.fieldPitch) {
+      fields.push({
+        id: 'place:angle',
+        label: 'Angle',
+        kind: 'choice',
+        value: Number(args.angle) === 90 ? '90' : '0',
+        clear: false,
+        options: [
+          { value: '0', label: '0°' },
+          { value: '90', label: '90°' }
+        ]
+      });
+    } else {
+      fields.push({ id: 'place:angle', label: 'Angle', kind: 'number', value: args.rotate === undefined ? '0' : String(args.rotate), min: -180, max: 180, step: 1, live: true });
+    }
     fields.push({ id: 'place:mirror', label: 'Retournement', kind: 'bool', value: args.mirror === true || args.mirror === 'true' ? 'true' : 'false' });
   }
   if (!input.page) {
@@ -217,6 +230,16 @@ function keep(id: InspectorTab['id'], label: string, groups: InspectorGroup[]): 
   return alive(groups) ? { id, label, groups } : null;
 }
 
+/** Identifiant de bloc des réglages, pour un groupe du panneau. */
+function blockId(group: InspectorGroup): string {
+  if (group.id === 'pitches') return 'pitch';
+  if (group.id.startsWith('defaults-')) return group.id.slice('defaults-'.length);
+  if (group.id.startsWith('visibility-')) return `visibility.${group.id.slice('visibility-'.length)}`;
+  if (group.id.startsWith('engine-')) return group.id.slice('engine-'.length);
+  if (group.id === 'layout') return 'place';
+  return group.id;
+}
+
 /** Les groupes du fond, indexés par l'identifiant de bloc des réglages. */
 function indexGroups(groups: InspectorGroup[]): Map<string, InspectorGroup[]> {
   const map = new Map<string, InspectorGroup[]>();
@@ -225,14 +248,7 @@ function indexGroups(groups: InspectorGroup[]): Map<string, InspectorGroup[]> {
     if (list) list.push(group);
     else map.set(id, [group]);
   };
-  for (const group of groups) {
-    if (group.id === 'pitches') add('pitch', group);
-    else if (group.id.startsWith('defaults-')) add(group.id.slice('defaults-'.length), group);
-    else if (group.id.startsWith('visibility-')) add(`visibility.${group.id.slice('visibility-'.length)}`, group);
-    else if (group.id.startsWith('engine-')) add(group.id.slice('engine-'.length), group);
-    else if (group.id === 'layout') add('place', group);
-    else add(group.id, group);
-  }
+  for (const group of groups) add(blockId(group), group);
   return map;
 }
 
@@ -282,6 +298,19 @@ function pageGroups(input: InspectorInput): InspectorGroup[] {
         label: past.label,
         kind: 'bool',
         value: input.doc?.past === true ? 'true' : 'false'
+      }]
+    });
+  }
+  const numbers = engineField('display.numbers');
+  if (numbers) {
+    groups.push({
+      id: 'numbers',
+      title: 'Joueurs',
+      fields: [{
+        id: `engine:${numbers.path}`,
+        label: numbers.label,
+        kind: 'bool',
+        value: input.doc?.numbers === false ? 'false' : 'true'
       }]
     });
   }
@@ -348,4 +377,79 @@ export function buildInspector(input: InspectorInput): { title: string; tabs: In
   const layout = keep('layout', 'Disposition', [layoutGroup(input)]);
   if (layout) tabs.push(layout);
   return { title: input.label, tabs };
+}
+
+/** Bouton rond retenu : un champ du panneau, ou un bloc entier. */
+export interface ShortcutPick {
+  id: string;
+  title: string;
+  field?: InspectorField;
+  group?: InspectorGroup;
+  /** Un clic bascule la valeur, sans ouvrir de bulle. */
+  flip?: boolean;
+  /** Boutons du même nom se groupent. Vide : le bouton est seul. */
+  bundle?: string;
+}
+
+/** Champs et blocs de la sélection qui figurent dans les raccourcis. `on` écarte les autres types. */
+export function pickShortcuts(tabs: InspectorTab[], shortcuts: PropertyShortcut[], kind: string): ShortcutPick[] {
+  const fields: InspectorField[] = [];
+  const groups: InspectorGroup[] = [];
+  for (const tab of tabs) {
+    for (const group of tab.groups) {
+      groups.push(group);
+      fields.push(...group.fields);
+    }
+  }
+  const picks: ShortcutPick[] = [];
+  for (const shortcut of shortcuts) {
+    if (shortcut.on && shortcut.on !== kind) continue;
+    const field = fields.find(item => item.id === shortcut.id);
+    if (field) {
+      picks.push({ id: shortcut.id, title: shortcut.title || field.label, field });
+      continue;
+    }
+    const group = groups.find(item => item.id === shortcut.id || blockId(item) === shortcut.id);
+    if (!group) continue;
+    picks.push({ id: shortcut.id, title: shortcut.title || group.title, group });
+  }
+  return picks;
+}
+
+/** Boutons `right` de `$toolbar`. Un champ absent de la sélection n'apparaît pas. */
+export function toolbarPicks(tabs: InspectorTab[], slots: ToolbarSlot[], angle = '0'): ShortcutPick[] {
+  const fields: InspectorField[] = [];
+  const groups: InspectorGroup[] = [];
+  for (const tab of tabs) {
+    for (const group of tab.groups) {
+      groups.push(group);
+      fields.push(...group.fields);
+    }
+  }
+  const picks: ShortcutPick[] = [];
+  for (const slot of slots) {
+    if (slot.place !== 'right') continue;
+    const bundle = slot.group || undefined;
+    if (slot.id === '$orientation-0-90') {
+      const turned = Number(angle) === 90;
+      picks.push({
+        id: slot.id,
+        title: turned ? 'Terrain couché' : 'Terrain debout',
+        flip: true,
+        bundle,
+        field: { id: slot.id, label: 'Orientation', kind: 'choice', value: turned ? '90' : '0' }
+      });
+      continue;
+    }
+    const id = fieldIdOf(slot.id);
+    const field = fields.find(item => item.id === id);
+    if (field) {
+      picks.push({ id: field.id, title: field.label, field, flip: field.kind === 'bool', bundle });
+      continue;
+    }
+    const group = groups.find(item => item.id === id || blockId(item) === id);
+    if (!group) continue;
+    picks.push({ id, title: group.title, group, bundle });
+  }
+  return picks;
 }

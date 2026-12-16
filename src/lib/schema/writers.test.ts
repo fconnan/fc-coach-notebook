@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { writeArg } from './edit';
+import { writeArg, writeArgToken } from './edit';
+import { readSchema } from './layout';
 import { writeDefaults, writeParam } from './parameters';
 
 const source = 'version: fccn-schema:1\nitems:\n  - player: { name: 4 }\n';

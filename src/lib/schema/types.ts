@@ -78,6 +78,8 @@ export interface SchemaDoc {
   speed?: Partial<ActionSpeed>;
   /** Les flèches d'action déjà terminées restent affichées. */
   past?: boolean;
+  /** `false` cache le numéro sur le jeton. Absent, il s'affiche. Le numéro reste l'adresse d'une passe. */
+  numbers?: boolean;
   /** Minimums d'affichage, en pixels. Une clé absente laisse le réglage de l'application. */
   visibility?: {
     schema?: { line?: number; text?: number; token?: number; label?: number };
@@ -118,8 +120,6 @@ export interface SchemaDoc {
   'inherit-origin'?: boolean;
   /** Terrain montré pour placer les joueurs. Il n’est pas un item et ne se dessine pas à l’insertion. */
   guide?: string;
-  /** Rotation de la page, en degrés, dans le sens horaire à l’écran. */
-  pivot?: number;
   /** Inclinaison de la page, en degrés, de 0 à 60. */
   perspective?: number;
   /** Peint le rectangle. Une zone qui en contient d’autres ne se peint que posée sur un schéma. */
@@ -130,6 +130,16 @@ export interface SchemaDoc {
   insert?: 'field' | 'group' | 'number' | 'path' | 'point';
   /** Ordre de dessin. Absent, il vaut 0. L’appel peut le recouvrir. */
   'z-index'?: number;
+  /** Élément dont celui-ci reprend le dessin, les paramètres, les boutons et la couche. */
+  base?: string;
+  /** Absent de la palette et de l’insertion. Ne se transmet pas. */
+  hidden?: boolean;
+  /** Couche de dessin. 0 terrain, 1 zone, 2 le reste. L’ordre dans la couche reste `z-index`. */
+  band?: number;
+  /** Place des boutons. `right`, `right.groupe`, `bottom` ou `bottom.groupe`. */
+  toolbar?: Record<string, string>;
+  /** Ancien identifiant encore accepté, par exemple `object.ball`. */
+  alias?: string;
   /** id des parties du dessin qui gardent l'horizontale quand l'objet tourne. */
   upright?: string[];
   /** Affichage des objets de ce schéma. `scale: 0` laisse tout à la taille réelle. */
@@ -419,6 +429,8 @@ export interface LibraryEntry {
 export interface PlacedPlayer {
   id: string;
   team: string;
+  /** Numéro affiché. Vide : le joueur n’en a pas. Ce n’est pas son identité. */
+  name?: string;
   x: number;
   y: number;
   /** Degrés, autour du point de pose. 0 pointe vers le haut du terrain. */
@@ -473,6 +485,14 @@ export interface PlacedMark {
   params?: Record<string, string>;
   /** Degrés, autour du point d’ancrage, sens antihoraire sur le schéma. */
   angle?: number;
+  /** Le dessin contient déjà cette orientation. Le groupe reste droit. */
+  posed?: boolean;
+  /** Orientation écrite, quand le dessin est déjà tourné. */
+  heading?: number;
+  /** Vues déjà tournées, une par angle. La vue affichée est `pose`. */
+  poses?: { angle: number; markup: string }[];
+  /** Angle de la vue affichée, parmi `poses`. */
+  pose?: number;
   ref?: string;
   locked?: boolean;
   ox?: number;
@@ -602,6 +622,8 @@ export interface ArrowMark {
 
 export interface PaintLayer {
   z: number;
+  /** 0 terrain, 1 zone, 2 le reste. La couche l'emporte sur `z`. */
+  band: number;
   ref: string;
   seq: number;
   space: 'screen' | 'world';
@@ -627,6 +649,8 @@ export interface Scene {
   balls: PlacedBall[];
   /** Fragments déjà placés, chacun avec son z et son repère. Absent : l’ordre historique. */
   layers?: PaintLayer[];
+  /** Bibliothèque du dessin, pour la couche des joueurs, zones et ballons. */
+  library?: Map<string, LibraryEntry>;
   /** Durée de la timeline, en secondes. */
   duration: number;
   /** Couleur du fond quand le schéma contient un terrain. */

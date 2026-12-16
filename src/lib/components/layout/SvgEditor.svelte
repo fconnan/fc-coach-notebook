@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { browser } from '$app/environment';
+  import { Button } from 'flowbite-svelte';
+  import { CloseOutline, CodeOutline, ExpandOutline, FloppyDiskOutline, MinimizeOutline, PaletteOutline, WindowOutline } from 'flowbite-svelte-icons';
+  import ActionMenu from './ActionMenu.svelte';
   import { registerEditorGate } from '$lib/workspace/editorLeave';
   import { attachViewChrome, detachViewChrome, pageWide, setPageWide, setViewFill, sideLock } from '$lib/schema/chrome';
   import { applyParams, hexForInput, isColorValue, paramsOf } from '$lib/schema/params';
@@ -1245,47 +1248,45 @@
   }
 
 </script>
-
-<div class="flex h-full min-h-0 flex-col">
+<div class="flex h-full min-h-0 flex-col gap-3">
   {#if error}<p class="fault">{error}</p>{/if}
+  <div class="flex shrink-0 items-center gap-3">
+    <p class="min-w-0 truncate text-sm font-medium">{file.split('/').pop() || ''}{#if dirty}*{/if}</p>
+    {#if status && status !== 'Enregistré'}<p class="min-w-0 truncate text-sm text-body" class:alarm={status.startsWith('Échec')}>{status}</p>{/if}
+    <div class="ms-auto flex items-center gap-2">
+      <Button class="bar-icon" color="brand" disabled={!dirty || saving || !$accountAdmin} aria-label="Sauver" title="Sauver" onclick={() => { void save(); }}>
+        <FloppyDiskOutline class="h-4 w-4" />
+      </Button>
+      <ActionMenu>
+        <button type="button" role="menuitem" onclick={() => showPane(view === 'both' ? 'draw' : 'both')}>
+          <CodeOutline class="h-4 w-4 shrink-0" />
+          {view === 'draw' ? 'Afficher le XML' : view === 'raw' ? 'Afficher le dessin' : 'Masquer le XML'}
+        </button>
+        <button type="button" role="menuitem" onclick={() => { void toggleFill(); }}>
+          {#if filled}
+            <MinimizeOutline class="h-4 w-4 shrink-0" />
+            Réduire
+          {:else}
+            <ExpandOutline class="h-4 w-4 shrink-0" />
+            Agrandi
+          {/if}
+        </button>
+        <button type="button" role="menuitem" onclick={fit}>
+          Ajuster le viewBox
+        </button>
+      </ActionMenu>
+      <Button class="bar-icon" color="alternative" disabled={saving} aria-label="Fermer" title="Fermer" onclick={close}>
+        <CloseOutline class="h-4 w-4" />
+      </Button>
+    </div>
+  </div>
   <EditorFrame
     class="min-h-0 flex-1"
-    caption={file.split('/').pop() || ''}
-    unsaved={dirty}
-    status={status !== 'Enregistré' ? status : ''}
-    alarm={status.startsWith('Échec')}
-    sourceLabel="XML"
-    schemaLabel="Dessin"
+    bar={false}
     yaml={view !== 'draw'}
     schema={view !== 'raw'}
-    onyaml={() => showPane(view === 'both' ? 'draw' : 'both')}
-    onschema={() => showPane(view === 'both' ? 'raw' : 'both')}
-    onsave={() => { void save(); }}
-    onclose={close}
-    canSave={dirty && $accountAdmin}
-    {saving}
-    {filled}
-    onfill={toggleFill}
     split="svg"
   >
-    {#snippet palette()}
-      <button type="button" class="pane" aria-pressed={!leftFold} aria-label={leftFold ? 'Afficher la palette' : 'Masquer la palette'} title={leftFold ? 'Afficher la palette' : 'Masquer la palette'} onclick={() => togglePanel('left')}>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
-          <path d="M9 4.5v15" stroke="currentColor" stroke-width="1.6"/>
-          {#if !leftFold}<rect x="4.3" y="5.3" width="4" height="13.4" fill="currentColor" opacity="0.28"/>{/if}
-        </svg>
-      </button>
-    {/snippet}
-    {#snippet properties()}
-      <button type="button" class="pane" aria-pressed={!rightFold} aria-label={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} title={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} onclick={() => togglePanel('right')}>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
-          <path d="M15 4.5v15" stroke="currentColor" stroke-width="1.6"/>
-          {#if !rightFold}<rect x="15.7" y="5.3" width="4" height="13.4" fill="currentColor" opacity="0.28"/>{/if}
-        </svg>
-      </button>
-    {/snippet}
     {#snippet left()}
     <div class="panel editor embedded">
       <RawWait ready={editorReady} {error}>
@@ -1302,15 +1303,22 @@
         <button type="button" class="grip" aria-label="Replier la palette" onpointerdown={(event) => startGrip(event, 'left')}></button>
       </div>
     {/if}
+    <div class="stage-wrap">
     <DrawingStage class="schema-stage">
-      {#snippet tools()}
-        <DrawTools
-          part="page"
-          fittable
-          {fitHome}
-          onfit={fit}
-          onzoom={fitZoom}
-        />
+      {#snippet zoom()}
+        <button type="button" class="pane" aria-pressed={!leftFold} aria-label={leftFold ? 'Afficher la palette' : 'Masquer la palette'} title={leftFold ? 'Afficher la palette' : 'Masquer la palette'} onclick={() => togglePanel('left')}>
+          <PaletteOutline />
+        </button>
+        <span class="zoom-mid">
+          {#if !fitHome}
+            <button type="button" class="zoom" title="Voir tous les objets" onclick={() => fitZoom?.()}>Zoom 100%</button>
+          {/if}
+        </span>
+        <div class="edge-col">
+          <button type="button" class="pane edge" aria-pressed={!rightFold} aria-label={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} title={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} onclick={() => togglePanel('right')}>
+            <WindowOutline />
+          </button>
+        </div>
       {/snippet}
       {#snippet extra()}
       {#if tuned.length || stretchOn}
@@ -1371,6 +1379,7 @@
         >{@html preview}</DrawingBoard>
       {/if}
     </DrawingStage>
+    </div>
     {#if !rightFold && rightWidth > 0}
     <div class="slot" style:width="{rightWidth}px">
       <button type="button" class="grip edge-left" aria-label="Replier les propriétés" onpointerdown={(event) => startGrip(event, 'right')}></button>
@@ -1434,12 +1443,42 @@
     height: 100%;
     overflow: hidden;
     background: var(--color-neutral-primary);
-  }
+  .alarm { color: #b91c1c; }
   .columns {
+    position: relative;
     display: flex;
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
+  }
+  .stage-wrap {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  .stage-wrap :global(.zoom:has(.zoom-mid)) {
+    z-index: 8;
+    top: calc(1.35rem + 0.45rem);
+    left: calc(1.75rem + 0.45rem);
+    right: 0.55rem;
+    display: flex;
+    align-items: center;
+  }
+  .zoom-mid {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  .edge-col {
+    position: relative;
+    margin-left: auto;
+    pointer-events: none;
+  }
+  .pane.edge { margin-left: auto; }
   }
   .slot {
     position: relative;
@@ -1496,6 +1535,23 @@
     border-color: var(--color-brand);
     background: var(--color-brand);
     color: white;
+  }
+  .zoom {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 1.9rem;
+    border: 1px solid color-mix(in srgb, var(--color-heading) 12%, transparent);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.94);
+    padding: 0 0.8rem;
+    color: #14532d;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    cursor: pointer;
+    pointer-events: auto;
   }
   .pane svg { width: 1rem; height: 1rem; flex: 0 0 auto; }
   .panel {

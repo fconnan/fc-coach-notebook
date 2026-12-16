@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { parse } from 'yaml';
 import { ACTION_SPEED } from './play';
 import { readFileSync } from 'node:fs';
-import { DEFAULT_PITCH, DEFAULT_PITCHES, DEFAULT_PROPERTIES, DEFAULT_TOOLBAR, DEFAULT_VISIBILITY, formatPalette, formatSettings, readPalette, readSettings } from './viewStyles';
+import { DEFAULT_PITCH, DEFAULT_PITCHES, DEFAULT_PROPERTIES, DEFAULT_SHORTCUTS, DEFAULT_TOOLBAR, DEFAULT_VISIBILITY, formatPalette, formatSettings, readPalette, readSettings } from './viewStyles';
 
 const visibility = {
   schema: { ...DEFAULT_VISIBILITY.schema },
@@ -126,6 +126,30 @@ const round = readSettings({
 });
 assert.ok(round);
 assert.deepEqual(readSettings(round), round);
+
+assert.deepEqual(readSettings({})?.shortcuts, DEFAULT_SHORTCUTS);
+const chosen = readSettings({
+  shortcuts: [
+    { id: 'place:angle', on: 'pitch', title: ' Sens ' },
+    'param:color',
+    { id: 'style', title: 'Trait' }
+  ]
+});
+assert.deepEqual(chosen?.shortcuts, [
+  { id: 'place:angle', on: 'pitch', title: 'Sens' },
+  { id: 'param:color' },
+  { id: 'style', title: 'Trait' }
+]);
+assert.equal(readSettings({ shortcuts: [{ id: 'place:angle', extra: true }] }), null);
+assert.equal(readSettings({ shortcuts: 'param:color' }), null);
+const written = formatSettings(chosen!);
+assert.match(written, /id: ["']?place:angle["']?/);
+assert.match(written, /on: pitch/);
+assert.match(written, /title: Sens/);
+assert.match(written, /param:color/);
+assert.match(written, /id: style/);
+assert.match(written, /title: Trait/);
+assert.deepEqual(readSettings(parse(written))?.shortcuts, chosen?.shortcuts);
 
 const shared = readPalette(parse(readFileSync(new URL('../../../data/components/palette.yaml', import.meta.url), 'utf8')));
 assert.deepEqual(shared, DEFAULT_TOOLBAR);

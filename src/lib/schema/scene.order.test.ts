@@ -29,7 +29,7 @@ const pitch: LibraryEntry = {
   type: 'pitch',
   dir: 'elements/pitches',
   file: 'pitch.rect.yaml',
-  doc: { frame: true, box: 'full', insert: 'field', width: 20, length: 20, id: 'pitch.rect', type: 'pitch' },
+  doc: { frame: true, box: 'full', insert: 'field', width: 20, length: 20, band: 0, id: 'pitch.rect', type: 'pitch' },
   svgs: [{ when: {}, markup: '<rect width="100%" height="100%"/>', viewBox: '0 0 100 100', fixed: true }]
 };
 const zone: LibraryEntry = {
@@ -108,6 +108,17 @@ assert.match(svg, /data-kind="zone"[^>]*data-fit="free"/);
 assert.match(svg, /data-kind="zone"[^>]*data-rel="1"/);
 assert.match(svg, /data-kind="player"[^>]*data-z="5"/);
 assert.match(svg, /data-ball="1"[^>]*data-z="6"|data-z="6"[^>]*data-ball="1"/);
+
+const covered = elementScene({
+  id: 'sample.zones',
+  type: 'sample',
+  items: [
+    'pitch.rect',
+    { 'zone.rect': { x: 2, y: 2, w: 6, h: 6, unit: 'meters', 'z-index': 40 } },
+    { player: { name: 4, x: 2, y: 2, 'z-index': 1 } }
+  ]
+} as SchemaDoc, library, 0, 0, true);
+assert.ok(covered.indexOf('data-kind="zone"') < covered.indexOf('data-kind="player"'), 'une zone reste sous le joueur');
 
 const held = elementScene({
   id: 'sample.zones',

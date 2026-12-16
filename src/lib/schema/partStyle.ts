@@ -4,6 +4,14 @@ function escapeReg(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** `true` et `false` sur display ou visibility montrent ou cachent la partie. */
+function partAttr(attr: string, value: string): string {
+  if (value !== 'true' && value !== 'false') return value;
+  if (attr === 'display') return value === 'true' ? 'inline' : 'none';
+  if (attr === 'visibility') return value === 'true' ? 'visible' : 'hidden';
+  return value;
+}
+
 function escapeAttr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
@@ -21,7 +29,7 @@ export function partValues(
   for (const [id, attrs] of Object.entries(parts || {})) {
     for (const [attr, raw] of Object.entries(attrs)) {
       const linked = declared.has(raw) ? values[raw] : undefined;
-      out[`${id}.${attr}`] = linked !== undefined ? linked : raw;
+      out[`${id}.${attr}`] = partAttr(attr, linked !== undefined ? linked : raw);
     }
   }
   return out;

@@ -5,13 +5,11 @@
   import WorkspaceGate from './WorkspaceGate.svelte';
   import WorkspaceBrowser from './WorkspaceBrowser.svelte';
   import WorkspacePath from './WorkspacePath.svelte';
-  import ExportDialog from './ExportDialog.svelte';
   import SaveDialog from './SaveDialog.svelte';
   import ConnectionsDialog from './ConnectionsDialog.svelte';
   import UnsavedLeave from './UnsavedLeave.svelte';
   import {
-    deleteSelected, undo, redo, copySelection, cutSelection, pasteClipboard,
-    duplicateSelection, showExportDialog, showSaveDialog, showConnections
+    undo, redo, showSaveDialog, showConnections
   } from '$lib/stores/workspace';
   import { confirmRefreshLoss, editorsDirty, permitUnload, saveDirtyEditors } from '$lib/workspace/editorLeave';
   import RefreshLoss from './RefreshLoss.svelte';
@@ -57,15 +55,6 @@
 
     if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
     if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
-    if (mod && e.key.toLowerCase() === 'c') { e.preventDefault(); copySelection(); return; }
-    if (mod && e.key.toLowerCase() === 'x') { e.preventDefault(); cutSelection(); return; }
-    if (mod && e.key.toLowerCase() === 'v') {
-      if ($screen === 'exercise') { e.preventDefault(); pasteClipboard(); }
-      return;
-    }
-    if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelection(); return; }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
-    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); }
   }
 </script>
 
@@ -93,9 +82,6 @@
   </AppShell>
 {/if}
 
-{#if $showExportDialog}
-  <ExportDialog />
-{/if}
 {#if $showSaveDialog}
   <SaveDialog />
 {/if}

@@ -199,7 +199,7 @@ function shiftRotate(transform: string, dx: number, dy: number): string {
 
 /** Translation rigide, dans le repère des attributs. */
 export function translateShape(tag: string, attrs: ShapeAttrs, dx: number, dy: number): ShapeAttrs {
-  if (!dx && !dy) return attrs;
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || (!dx && !dy)) return attrs;
   const name = tag.toLowerCase();
   let next = attrs;
   if (name === 'rect' || name === 'text') next = put(put(next, 'x', read(next, 'x') + dx), 'y', read(next, 'y') + dy);

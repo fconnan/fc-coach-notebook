@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
 import { folderEntries, insertElement } from './assist';
+import { blankCopiedPlayer } from './edit';
 import type { LibraryEntry } from './types';
 
 const source = 'version: fccn-schema:1\n';
@@ -96,6 +97,31 @@ const nextRed = parse(insertElement(numbered, player, [], { x: 8, y: 0 }, { team
 };
 assert.equal(nextBlue.items[2].player.team, 'blue');
 assert.equal(nextBlue.items[2].player.name, 2);
+const bare = `version: fccn-schema:1
+items:
+  - player: { team: blue, x: 1, y: 1 }
+`;
+const stampedBare = parse(blankCopiedPlayer(bare, 'items/0/player', insertElement(bare, player, [], { x: 3, y: 1 }, { team: 'blue' }), 'items/1/player')) as {
+  items: Array<{ player: { name?: unknown } }>;
+};
+assert.equal(stampedBare.items[1].player.name, '');
+const stampedNumbered = parse(blankCopiedPlayer(numbered, 'items/0/player', insertElement(numbered, player, [], { x: 8, y: 0 }, { team: 'blue' }), 'items/2/player')) as {
+  items: Array<{ player: { name: number } }>;
+};
+assert.equal(stampedNumbered.items[2].player.name, 2);
+const holding = `version: fccn-schema:1
+items:
+  - player: { name: 4, team: blue, ball: true, x: 1, y: 1 }
+`;
+const stampedBall = parse(blankCopiedPlayer(holding, 'items/0/player', insertElement(holding, player, [], { x: 3, y: 1 }, { team: 'blue' }), 'items/1/player')) as {
+  items: Array<{ player: { name: number; ball?: boolean } }>;
+};
+assert.equal(stampedBall.items[1].player.ball, true);
+assert.equal(stampedBall.items[1].player.name, 1);
+const stampedPlain = parse(blankCopiedPlayer(numbered, 'items/1/player', insertElement(numbered, player, [], { x: 8, y: 0 }, { team: 'red' }), 'items/2/player')) as {
+  items: Array<{ player: { ball?: boolean } }>;
+};
+assert.equal(stampedPlain.items[2].player.ball, undefined);
 assert.equal(nextRed.items[2].player.team, 'red');
 assert.equal(nextRed.items[2].player.name, 1);
 assert.equal(nextBlue.items[2].player.x, 8);
@@ -203,5 +229,14 @@ const ladder: LibraryEntry = {
 const small = 'version: fccn-schema:1\nparams:\n  - $size: { width: 20, length: 15 }\nitems: []\n';
 const rung = parse(insertElement(small, ladder, [])) as { items: Array<{ 'object.ladder': { w: number } }> };
 assert.equal(rung.items[0]['object.ladder'].w, 4);
+
+const painted = insertElement(source, ball, [], { x: 4, y: 5 }, { fill: '#da5d5d', angle: 48.2, post: '#ff0000', net: '#d04343' });
+const paint = parse(painted) as { items: Array<{ 'object.ball': Record<string, unknown> }> };
+assert.equal(paint.items[0]['object.ball'].fill, '#da5d5d');
+assert.equal(paint.items[0]['object.ball'].angle, 48.2);
+assert.equal(paint.items[0]['object.ball'].post, '#ff0000');
+assert.equal(paint.items[0]['object.ball'].net, '#d04343');
+assert.match(painted, /fill: "#da5d5d"/);
+assert.match(painted, /post: "#ff0000"/);
 
 console.log('assist insert ok');

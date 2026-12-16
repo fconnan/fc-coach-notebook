@@ -49,6 +49,7 @@ export const ENGINE_PATHS: EnginePath[] = [
   { category: 'layout', field: 'units', internal: 'units', overridable: false, legacy: 'units' },
   { category: 'layout', field: 'fill', internal: 'fill', overridable: false, legacy: 'fill' },
   { category: 'layer', field: 'order', internal: 'z-index', overridable: true, legacy: 'z-index' },
+  { category: 'layer', field: 'band', internal: 'band', overridable: false, legacy: '' },
   { category: 'layer', field: 'fixed', internal: 'fixed', overridable: true, legacy: 'fixed' },
   { category: 'render', field: 'theme', internal: 'mode', overridable: false, legacy: 'mode' },
   { category: 'render', field: 'wash', internal: 'wash', overridable: false, legacy: 'wash' },
@@ -56,10 +57,10 @@ export const ENGINE_PATHS: EnginePath[] = [
   { category: 'action', field: 'trace', internal: 'trace', overridable: false, legacy: 'trace' },
   { category: 'action', field: 'speed', internal: 'speed', overridable: false, legacy: 'speed' },
   { category: 'action', field: 'past', internal: 'past', overridable: false, legacy: '' },
-  { category: 'view', field: 'pivot', internal: 'pivot', overridable: false, legacy: 'pivot' },
   { category: 'view', field: 'perspective', internal: 'perspective', overridable: false, legacy: 'perspective' },
   { category: 'display', field: 'scale', internal: 'sizes', overridable: false, legacy: '' },
   { category: 'display', field: 'min', internal: 'sizes', overridable: false, legacy: 'sizes' },
+  { category: 'display', field: 'numbers', internal: 'numbers', overridable: false, legacy: '' },
   { category: 'visibility', field: 'schema', internal: 'visibility', overridable: false, legacy: '' },
   { category: 'visibility', field: 'thumb', internal: 'visibility', overridable: false, legacy: '' },
   { category: 'visibility', field: 'print', internal: 'visibility', overridable: false, legacy: '' }
@@ -226,13 +227,6 @@ function flattenScalars(value: unknown, prefix: string): Record<string, string |
   return out;
 }
 
-/** Rotations du schéma : un quart de tour, rien d'autre. */
-export const PIVOT_TURNS = [0, 90, 180, 270] as const;
-
-export function pivotTurn(value: unknown): (typeof PIVOT_TURNS)[number] | null {
-  return (PIVOT_TURNS as readonly unknown[]).includes(value) ? value as (typeof PIVOT_TURNS)[number] : null;
-}
-
 function assignEngine(out: Record<string, unknown>, spec: EnginePath, value: unknown, written: string): void {
   if (spec.internal === 'sizes') {
     const sizes = (out.sizes && isRecord(out.sizes) ? out.sizes : {}) as Record<string, unknown>;
@@ -267,8 +261,11 @@ function assignEngine(out: Record<string, unknown>, spec: EnginePath, value: unk
   if (spec.internal === 'past' && typeof value !== 'boolean') {
     throw new SchemaLayoutError('$action.past vaut true ou false');
   }
-  if (spec.internal === 'pivot' && pivotTurn(value) === null) {
-    throw new SchemaLayoutError('$view.pivot vaut 0, 90, 180 ou 270');
+  if (spec.internal === 'numbers' && typeof value !== 'boolean') {
+    throw new SchemaLayoutError('$display.numbers vaut true ou false');
+  }
+  if (spec.internal === 'band' && (typeof value !== 'number' || !Number.isInteger(value))) {
+    throw new SchemaLayoutError('$layer.band est un entier');
   }
   out[spec.internal] = value;
   if (spec.internal === 'trace') out.trajectory = value;
@@ -332,6 +329,36 @@ function addParams(list: Array<Record<string, string | number>>, seen: Set<strin
   for (const [path, item] of Object.entries(flattenScalars(value, key))) addParams(list, seen, path, item);
 }
 
+const SLOT = /^(right|bottom)(?:\.[\w-]+)?$/;
+
+/** `$base`, `$hidden`, `$alias` et `$toolbar` ne sont pas des groupes `$catégorie.champ`. */
+function readFamily(out: Record<string, unknown>, key: string, item: unknown): void {
+  if (Object.prototype.hasOwnProperty.call(out, key.slice(1) === 'base' ? 'base' : key.slice(1))) {
+    throw new SchemaLayoutError(`Clé ${key} en double dans params`);
+  }
+  if (key === '$base' || key === '$alias') {
+    if (typeof item !== 'string' || !/^[\w.-]+$/.test(item)) {
+      throw new SchemaLayoutError(`${key} nomme un élément`);
+    }
+    out[key.slice(1)] = item;
+    return;
+  }
+  if (key === '$hidden') {
+    if (typeof item !== 'boolean') throw new SchemaLayoutError('$hidden vaut true ou false');
+    out.hidden = item;
+    return;
+  }
+  if (!isRecord(item)) throw new SchemaLayoutError('$toolbar doit être un groupe');
+  const bar: Record<string, string> = {};
+  for (const [id, place] of Object.entries(item)) {
+    if (!/^\$?[\w.-]+$/.test(id) || typeof place !== 'string' || !SLOT.test(place)) {
+      throw new SchemaLayoutError(`$toolbar.${id} vaut right, right.groupe, bottom ou bottom.groupe`);
+    }
+    bar[id] = place;
+  }
+  out.toolbar = bar;
+}
+
 function readParams(value: unknown): Partial<SchemaDoc> {
   const out: Record<string, unknown> = {};
   const whenSettings: NonNullable<SchemaDoc['whenSettings']> = [];
@@ -346,6 +373,10 @@ function readParams(value: unknown): Partial<SchemaDoc> {
         whenSettings.push({ param: test[1], value: test[2], doc: split.pose as Partial<SchemaDoc> });
       }
       if (Object.keys(split.kept).length) defaults.push({ [key]: split.kept });
+      continue;
+    }
+    if (key === '$base' || key === '$hidden' || key === '$alias' || key === '$toolbar') {
+      readFamily(out, key, item);
       continue;
     }
     if (key.startsWith('$')) {

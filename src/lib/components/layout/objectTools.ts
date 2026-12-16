@@ -1,7 +1,7 @@
 import type { PathKind } from '$lib/editor/pathEdit';
 import type { ArrowStyle, ShapeStyle } from '$lib/schema/shapeStyle';
 
-export type ObjectSection = { key: string; names: string[]; current: string };
+export type ObjectSection = { key: string; names: string[]; current: string; color?: boolean; bool?: boolean };
 
 export type ObjectTools = {
   kind: string;

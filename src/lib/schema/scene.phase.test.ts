@@ -202,9 +202,54 @@ const held = buildScene(idle, library, 0);
 const seven = held.players.find(item => item.id === 'blue:7');
 assert.ok(seven && held.balls.length === 1);
 const carried = held.balls[0];
-const aside = (seven.radius ?? 1) + (carried.radius ?? 0) * 0.3;
-assert.ok(carried.x - seven.x >= aside, `ballon sur le côté ${carried.x - seven.x}, écart ${aside}`);
-assert.ok(Math.abs(carried.y - seven.y) < 0.05, `même hauteur ${carried.y}`);
+const cover = (seven.radius ?? 1) + (carried.radius ?? 0);
+const ahead = carried.y - seven.y;
+assert.ok(ahead > 0, `ballon devant ${ahead}`);
+assert.ok(ahead < cover, `le ballon recouvre le joueur ${ahead}, portée ${cover}`);
+assert.ok(Math.abs(carried.x - seven.x) < 0.05, `dans l'axe ${carried.x}`);
+const faced = buildScene({
+  ...idle,
+  items: [{ player: { name: 7, team: 'blue', ball: true, x: 9, y: 20, angle: 90 } }]
+} as SchemaDoc, library);
+const turned = faced.players[0];
+const turnedBall = faced.balls[0];
+assert.ok(turned && turnedBall);
+assert.ok(turned.x - turnedBall.x >= ahead * 0.9, `ballon à gauche ${turned.x - turnedBall.x}`);
+assert.ok(Math.abs(turnedBall.y - turned.y) < 0.05, `même hauteur ${turnedBall.y}`);
+const twins = buildScene({
+  id: 'twins',
+  type: 'sample',
+  width: 40,
+  length: 40,
+  items: [
+    { player: { team: 'blue', x: 4, y: 6 } },
+    { player: { team: 'blue', x: 12, y: 8 } }
+  ]
+} as SchemaDoc, library);
+assert.equal(twins.players.length, 2);
+assert.ok(Math.hypot(twins.players[0].x - twins.players[1].x, twins.players[0].y - twins.players[1].y) > 2);
+const copies = buildScene({
+  id: 'copies',
+  type: 'sample',
+  width: 40,
+  length: 40,
+  items: [
+    { player: { name: 4, team: 'blue', x: 5, y: 5 } },
+    { player: { name: 4, team: 'blue', x: 18, y: 9 } }
+  ]
+} as SchemaDoc, library);
+assert.equal(copies.players.length, 2);
+assert.ok(Math.hypot(copies.players[0].x - copies.players[1].x, copies.players[0].y - copies.players[1].y) > 2);
+const labeled = new Map([['player', {
+  ...player,
+  svgs: [{ when: {}, markup: '<text>{{name|8}}</text>', viewBox: '0 0 2 2' }]
+}]]);
+const worn = buildScene(idle, labeled, 0);
+assert.match(worn.players[0]?.svg || '', />7</);
+const blanked = buildScene({ ...idle, numbers: false } as SchemaDoc, labeled, 0);
+assert.equal(blanked.players[0]?.id, 'blue:7');
+assert.equal(blanked.players[0]?.name, '7');
+assert.equal((blanked.players[0]?.svg || '').includes('>7<'), false);
 
 const later = passTime + dribbleTime + 1;
 const gone = buildScene(doc, library, later).arrows.filter(arrow => arrow.ref?.includes('/actions/'));

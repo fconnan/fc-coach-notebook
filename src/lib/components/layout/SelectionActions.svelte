@@ -48,9 +48,9 @@
     flex: 0 0 auto;
     gap: 0.28rem;
     padding: 0.18rem;
-    border: 1px solid var(--color-default-medium);
+    border: 5px solid color-mix(in srgb, var(--color-default-medium), solid);
     border-radius: 999px;
-    background: color-mix(in srgb, var(--color-neutral-secondary-medium) 42%, var(--color-neutral-primary));
+    background: color-mix(in srgb, var(--color-neutral-secondary-medium) 50%, transparent);
   }
   button {
     display: grid;

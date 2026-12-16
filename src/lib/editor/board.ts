@@ -182,9 +182,8 @@ export function limitPan(from: Camera, toward: Camera, lensW: number, lensH: num
   };
 }
 
-/** Rotation de la page, en degrés dans le sens horaire, et inclinaison `rotateX`. */
+/** Inclinaison `rotateX`, en degrés. */
 export interface ViewPose {
-  turn: number;
   tilt: number;
   depth: number;
 }
@@ -198,7 +197,7 @@ export function perspectiveDepth(lensW: number, lensH: number): number {
  * Sans inclinaison, le plan a la taille de l'objectif.
  */
 export function coverScale(lensW: number, lensH: number, pose: ViewPose): number {
-  if (!pose.tilt || !(lensW > 0) || !(lensH > 0)) return 1;
+  if (!(lensW > 0) || !(lensH > 0) || !pose.tilt) return 1;
   const probes = [
     [0, 0], [lensW, 0], [0, lensH], [lensW, lensH],
     [lensW / 2, 0], [lensW / 2, lensH], [0, lensH / 2], [lensW, lensH / 2]
@@ -242,20 +241,15 @@ export function planeOnLens(
 }
 
 export function flatPose(): ViewPose {
-  return { turn: 0, tilt: 0, depth: 1 };
+  return { tilt: 0, depth: 1 };
 }
 
 /** Pixel du plan, avant la vue, vers le pixel de l'objectif. */
 export function projectView(x: number, y: number, lensW: number, lensH: number, pose: ViewPose): { x: number; y: number } {
   const cx = lensW / 2;
   const cy = lensH / 2;
-  const turn = (pose.turn * Math.PI) / 180;
-  const cos = Math.cos(turn);
-  const sin = Math.sin(turn);
-  const dx = x - cx;
-  const dy = y - cy;
-  const rx = dx * cos - dy * sin;
-  const ry = dx * sin + dy * cos;
+  const rx = x - cx;
+  const ry = y - cy;
   const tilt = (pose.tilt * Math.PI) / 180;
   const y1 = ry * Math.cos(tilt);
   const z1 = ry * Math.sin(tilt);
@@ -279,10 +273,7 @@ export function unprojectView(x: number, y: number, lensW: number, lensH: number
   const ry = Math.abs(denom) < 1e-6 ? 0 : sy / denom;
   const w = 1 - (ry * st) / depth;
   const rx = sx * w;
-  const turn = (pose.turn * Math.PI) / 180;
-  const cos = Math.cos(turn);
-  const sin = Math.sin(turn);
-  return { x: cx + rx * cos + ry * sin, y: cy - rx * sin + ry * cos };
+  return { x: cx + rx, y: cy + ry };
 }
 
 function axisSign(scale: number): number {
@@ -327,7 +318,7 @@ export function zoomAbout(
   };
 }
 
-/** Cadre l'emprise pour que ses coins, après rotation et inclinaison, tiennent dans l'objectif. */
+/** Cadre l'emprise pour que ses coins, après inclinaison, tiennent dans l'objectif. */
 export function fitView(
   frame: Frame,
   extent: { minX: number; minY: number; maxX: number; maxY: number },
@@ -337,7 +328,7 @@ export function fitView(
   margin = 0.08
 ): Camera | null {
   const base = fitExtent(frame, extent, lensW, lensH, margin);
-  if (!base || (!pose.turn && !pose.tilt)) return base;
+  if (!base || !pose.tilt) return base;
   if (!(lensW > 0) || !(lensH > 0)) return base;
   const spanX = Math.max(extent.maxX - extent.minX, 0.05);
   const spanY = Math.max(extent.maxY - extent.minY, 0.05);

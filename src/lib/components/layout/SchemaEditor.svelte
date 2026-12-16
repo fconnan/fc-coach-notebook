@@ -3,9 +3,9 @@
   import { onDestroy, tick, untrack, type Snippet } from 'svelte';
   import { get } from 'svelte/store';
   import { parse } from 'yaml';
-  import { pivotTurn, readSchema } from '$lib/schema/layout';
+  import { readSchema } from '$lib/schema/layout';
   import { insertElement, insertLine, insertShape, pitchOfSource } from '$lib/schema/assist';
-  import { actionAimsPlayer, addAction, addVia, appendBody, clearArg, cloneItem, ensureId, groupBlocksUngroup, groupChildRefs, groupHasBox, groupItems, groupSchema, inlineGroup, itemAnchor, itemAt, itemBody, itemOffset, moveKnot, movePoint, passAimsAt, raiseFront, readArg, readKnotTitle, readTitleAt, recenter, rekind, relocate, removeAction, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, retargetPass, seatBeside, seatFree, seatShift, setAngle, setArg, setSize, setTravel, shiftEnd, shiftItem, unbindEnd, ungroupItems, writeArg, writeArgToken, writeArrowStyle, writeEngine, writeKnotTitle, writeShape, writeStyle, writeTitle, type KnotRole } from '$lib/schema/edit';
+  import { actionAimsPlayer, addAction, addVia, appendBody, blankCopiedPlayer, clearArg, cloneItem, ensureId, groupBlocksUngroup, groupChildRefs, groupHasBox, groupItems, groupSchema, inlineGroup, itemAnchor, itemAt, itemBody, itemOffset, moveKnot, movePoint, passAimsAt, raiseFront, readArg, readKnotTitle, readTitleAt, recenter, rekind, relocate, removeAction, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, retargetPass, seatBeside, seatFree, seatShift, setAngle, setArg, setSize, setTravel, shiftEnd, shiftItem, unbindEnd, ungroupItems, writeArg, writeArgToken, writeArrowStyle, writeEngine, writeKnotTitle, writeShape, writeStyle, writeTitle, type KnotRole } from '$lib/schema/edit';
   import { genreHits } from '$lib/schema/items';
   import { refreshLibrary } from '$lib/schema/preview';
   import { directoryNameIssue } from '$lib/workspace/model';
@@ -16,15 +16,17 @@
   import type { LibraryEntry } from '$lib/schema/types';
   import { toolbarTiles, type ToolbarTile } from '$lib/schema/toolbar';
   import { arrowWrites, styleKind, styleWrites, type ArrowStyle, type ShapeStyle } from '$lib/schema/shapeStyle';
-  import { clearSettings, loadPalette, palette, pitchArgs, PREVIEW_PIXELS, publishSettings, settings, settingsAsk, storeSettings } from '$lib/schema/viewStyles';
+  import { clearSettings, DEFAULT_SHORTCUTS, loadPalette, palette, pitchArgs, PREVIEW_PIXELS, publishSettings, settings, settingsAsk, storeSettings } from '$lib/schema/viewStyles';
   import { behaviorOf } from '$lib/schema/behavior';
-  import { argsAt, genreOf } from '$lib/schema/items';
+  import { argsAt, genreOf, styleArgs } from '$lib/schema/items';
   import { engineField } from '$lib/schema/engineFields';
-  import { buildInspector } from '$lib/schema/inspectorBuild';
+  import { buildInspector, pickShortcuts, toolbarPicks } from '$lib/schema/inspectorBuild';
+  import { namedEntry, toolbarOf } from '$lib/schema/family';
   import { callPreview, libraryFor, paramChoicePreview, recenterFrame, seatedPitchBoxes } from '$lib/schema/scene';
   import ChoiceDialog, { type ChoiceTile } from './ChoiceDialog.svelte';
   import DrawTools from './DrawTools.svelte';
   import type { ObjectTools } from './objectTools';
+  import PropertyShortcuts from './PropertyShortcuts.svelte';
   import SchemaInspector from './SchemaInspector.svelte';
   import SchemaPalette from './SchemaPalette.svelte';
   import { PaletteOutline, WindowOutline } from 'flowbite-svelte-icons';
@@ -257,7 +259,7 @@
     id: String(index),
     label: tile.label,
     preview: tile.preview,
-    current: Boolean(tile.entry && behaviorOf(tile.entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && tile.entry.id === currentPitch)
+    current: Boolean(tile.entry && behaviorOf(tile.entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && (tile.entry.id === currentPitch || tile.entry.doc.alias === currentPitch))
   })));
   const parsedDoc = $derived.by(() => {
     try {
@@ -266,10 +268,6 @@
     } catch {
       return null;
     }
-  });
-  const pageTurn = $derived.by(() => {
-    const turn = typeof parsedDoc?.pivot === 'number' && Number.isFinite(parsedDoc.pivot) ? parsedDoc.pivot : 0;
-    return ((turn % 360) + 360) % 360;
   });
   const pageTilt = $derived.by(() => {
     const tilt = typeof parsedDoc?.perspective === 'number' && Number.isFinite(parsedDoc.perspective) ? parsedDoc.perspective : 0;
@@ -281,20 +279,34 @@
     const rows = [...fileChoices];
     const add = (id: string, key: string) => {
       if (key === 'team' || rows.some(item => item.element === id && item.key === key)) return;
-      const entry = shownLibrary.find(item => item.id === id);
+      const entry = shownLibrary.find(item => item.id === id || item.doc.alias === id);
       const choice = entry ? paramChoices(entry, shownLibrary).find(item => item.key === key) : undefined;
-      if (!choice) return;
-      rows.push({ element: id, key: choice.key, names: choice.names });
+      if (!choice || !entry) return;
+      rows.push({ element: entry.doc.alias || entry.id, key: choice.key, names: choice.names });
+    };
+    const addColor = (id: string, key: string) => {
+      const entry = shownLibrary.find(item => item.id === id || item.doc.alias === id);
+      if (!entry) return;
+      const element = entry.doc.alias || entry.id;
+      if (rows.some(item => item.element === element && item.key === key)) return;
+      if (!declaredParams(entry, shownLibrary).some(item => item.key === key)) return;
+      rows.push({ element, key, names: [] });
     };
     add('player', 'shape');
     add('object.ball', 'shape');
+    addColor('object.ball', 'color');
     return rows;
   });
 
   const defaultChoices = $derived(shownLibrary.flatMap(entry => {
     const own = (entry.doc.parameters || []).some(item => item && typeof item === 'object' && !Array.isArray(item) && Object.keys(item).length > 0);
     if (!own) return [];
-    return paramChoices(entry, shownLibrary).filter(choice => choice.key !== 'team').map(choice => ({ element: entry.id, key: choice.key, names: choice.names }));
+    const element = entry.doc.alias || entry.id;
+    const choices = paramChoices(entry, shownLibrary).filter(choice => choice.key !== 'team').map(choice => ({ element, key: choice.key, names: choice.names }));
+    if ((entry.id === 'ball' || entry.doc.alias === 'object.ball') && !choices.some(item => item.key === 'color') && declaredParams(entry, shownLibrary).some(item => item.key === 'color')) {
+      choices.push({ element, key: 'color', names: [] });
+    }
+    return choices;
   }));
   $effect(() => {
     if (bare) return;
@@ -468,11 +480,13 @@
     if (/\/actions\/\d+\/(?:run|dribble|pass|shoot)$/.test(ref)) return { id: 'action', label: 'Action' };
     const name = ref.split('/').pop() || '';
     const genre = genreOf(name);
+    const entry = shownLibrary.find(item => item.id === name);
+    const titled = typeof entry?.doc.name === 'string' ? entry.doc.name : '';
     if (genre === 'pitch') return { id: 'pitch', label: 'Terrain' };
     if (genre === 'player') return { id: 'actor', label: 'Joueur' };
     if (genre === 'zone') return { id: 'zone', label: 'Zone' };
     if (genre === 'svg' || genre === 'arrow') return { id: 'drawing', label: 'Dessin' };
-    return { id: 'element', label: 'Élément' };
+    return { id: 'element', label: titled || 'Élément' };
   }
 
   const selection = $derived(selectionKind(picked));
@@ -509,7 +523,22 @@
     const page = !picked;
     const knotOnly = selection.id === 'knot';
     const map = libraryFor('', shownLibrary);
-    const params: Array<{ key: string; names: string[]; current: string; options: { value: string; label: string; preview?: string }[] }> = [];
+    const params: Array<{ key: string; names: string[]; current: string; label?: string; options?: { value: string; label: string; preview?: string }[] }> = [];
+    const colorLabel: Record<string, string> = {
+      color: 'Couleur',
+      fill: 'Couleur',
+      ink: 'Couleur',
+      stroke: 'Couleur',
+      post: 'Poteaux',
+      net: 'Filet',
+      hole: 'Trou',
+      edge: 'Contour',
+      head: 'Tête',
+      flag: 'Drapeau',
+      pole: 'Mât',
+      band: 'Couleur'
+    };
+    const boolLabel: Record<string, string> = { captain: 'Brassard' };
     if (!page && !knotOnly && picked) {
       if (objectTools?.shape?.kind) {
         const names = [
@@ -525,6 +554,14 @@
         });
       }
       for (const section of objectTools?.sections || []) {
+        if (section.bool) {
+          params.push({ key: section.key, names: [], current: section.current, label: boolLabel[section.key] || section.key });
+          continue;
+        }
+        if (section.color) {
+          params.push({ key: section.key, names: [], current: section.current, label: colorLabel[section.key] || section.key });
+          continue;
+        }
         const names = section.current && !section.names.includes(section.current) ? [section.current, ...section.names] : section.names;
         params.push({
           key: section.key,
@@ -550,6 +587,7 @@
       page,
       knot: knotOnly,
       label: page ? 'Fond' : selection.label,
+      fieldPitch: selection.id === 'pitch',
       editable: canModify,
       locked: lockedNow,
       canGroup: canGroupNow,
@@ -565,7 +603,7 @@
         ? pageChoices
           .filter(item => item.key !== 'team' && (!element || (item.element !== selfName && item.element !== entry?.id)))
           .map(item => {
-            const found = shownLibrary.find(row => row.id === item.element);
+            const found = shownLibrary.find(row => row.id === item.element || row.doc.alias === item.element);
             const declared = found ? (declaredParams(found, shownLibrary).find(row => row.key === item.key)?.value || '') : '';
             const map = libraryFor('', shownLibrary);
             const mode = $uiDark ? 'dark' : 'light';
@@ -614,6 +652,18 @@
       ...gestureOf(page || knotOnly ? '' : picked, source)
     });
   });
+  const shortcutPicks = $derived.by(() => {
+    if (!picked) {
+      const page = ($settings.shortcuts ?? DEFAULT_SHORTCUTS).filter(item => item.on === 'page');
+      return pickShortcuts(inspector.tabs, page, 'page');
+    }
+    const leaf = picked.split('/').pop() || '';
+    const kind = leaf === 'run' || leaf === 'dribble' || leaf === 'pass' || leaf === 'shoot' ? `arrow.${leaf}` : leaf === 'group' ? 'object' : leaf;
+    const catalog = new Map(shownLibrary.map(entry => [entry.id, entry]));
+    const entry = namedEntry(catalog, kind) || catalog.get('object');
+    const angle = readArg(source, picked, 'angle') || '0';
+    return toolbarPicks(inspector.tabs, toolbarOf(entry, catalog), angle);
+  });
 
   function titleItem(ref: string, role: 'start' | 'via' | 'end' | null, index: number, text: string, dx: number, dy: number) {
     const editor = yamlEditor;
@@ -650,7 +700,7 @@
     const entry = tile.entry;
     if (!entry) return;
     const frame = behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame;
-    if (frame && entry.id === currentPitch) return;
+    if (frame && (entry.id === currentPitch || entry.doc.alias === currentPitch)) return;
     const current = yamlEditor?.getValue() || source;
     let next = insertElement(current, entry, shownLibrary, look, tile.args);
     const ref = lastRootRef(next);
@@ -1092,7 +1142,7 @@
     const entry = tile?.entry;
     if (!tile || !entry) return;
     picker = null;
-    if (behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && entry.id === currentPitch) return;
+    if (behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && (entry.id === currentPitch || entry.doc.alias === currentPitch)) return;
     insertTile(tile);
   }
 
@@ -1116,11 +1166,11 @@
   function enginePayload(path: string, value: string): unknown {
     const field = engineField(path);
     if (!field || value === '') return null;
-    if (path === 'view.pivot') {
-      const turn = pivotTurn(Number(value));
-      return turn === 90 || turn === 180 || turn === 270 ? turn : null;
+    if (field.kind === 'bool') {
+      if (path === 'action.past') return value === 'true' ? true : null;
+      if (path === 'display.numbers') return value === 'true' ? null : false;
+      return value === 'true';
     }
-    if (field.kind === 'bool') return path === 'action.past' && value !== 'true' ? null : value === 'true';
     if (field.kind === 'number') {
       const number = Number(value);
       return Number.isFinite(number) ? number : null;
@@ -1216,7 +1266,8 @@
       return;
     }
     if (id === 'name' && picked) {
-      commitYaml(value ? writeArg(current, picked, 'name', value) : clearArg(current, picked, 'name'), field);
+      const text = value.trim();
+      commitYaml(text ? writeArg(current, picked, 'name', text) : writeArgToken(current, picked, 'name', '""'), field);
       return;
     }
     if (id === 'ball' && picked) {
@@ -1279,7 +1330,7 @@
       commitTitle(heading.text, dx, dy);
       return;
     }
-    if (id === 'place:angle' && picked) {
+    if ((id === 'place:angle' || id === '$orientation-0-90') && picked) {
       commitYaml(setAngle(current, picked, Number(value) || 0), field);
       return;
     }
@@ -1342,24 +1393,33 @@
     return declaredParams(entry, shownLibrary).find(item => item.key === 'team')?.value || 'blue';
   }
 
-  /** Mêmes arguments qu’une vignette : l’équipe d’un joueur, rien de son ballon ni de ses actions. */
+  /** Style écrit sur l’appel (couleur, angle, taille). Un joueur garde son équipe. Le ballon est recopié ensuite. Les actions ne suivent pas. */
   function paletteArgs(text: string, ref: string, entry: LibraryEntry): Record<string, string | number> {
     const behavior = behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item])));
-    if (behavior.insert !== 'number') return {};
-    return { team: playerTeam(text, ref, entry) };
+    let args: Record<string, unknown> | null = null;
+    try {
+      args = argsAt(parse(text) as { items?: unknown[] }, ref);
+    } catch {
+      args = null;
+    }
+    const out = styleArgs(args, declaredParams(entry, shownLibrary).map(item => item.key));
+    if (behavior.insert === 'number' && out.team == null) out.team = playerTeam(text, ref, entry);
+    return out;
   }
 
   /** Pose une copie comme si on l’avait prise dans la palette. */
   function dropFresh(text: string, ref: string, at: { x: number; y: number }): { source: string; ref: string } | null {
     const id = ref.split('/').pop() || '';
     if (ref.includes('/actions/')) return cloneItem(text, ref);
-    if (genreOf(id) === 'pitch') return null;
-    const entry = shownLibrary.find(item => item.id === id);
-    const kind = genreOf(id);
+    const names = new Map(shownLibrary.map(item => [item.id, item]));
+    if (genreOf(id, names) === 'pitch') return null;
+    const entry = shownLibrary.find(item => item.id === id || item.doc.alias === id);
+    const kind = genreOf(id, names);
     if (entry && kind !== 'svg' && kind !== 'group' && kind !== '') {
       let next = insertElement(text, entry, shownLibrary, { x: at.x, y: at.y, span: look?.span }, paletteArgs(text, ref, entry));
       const created = lastRootRef(next);
       if (!created) return null;
+      if (kind === 'player') next = blankCopiedPlayer(text, ref, next, created);
       next = raiseFront(next, created, shownLibrary);
       return { source: next, ref: created };
     }
@@ -1645,7 +1705,7 @@
 {/snippet}
 {#snippet board()}
   {#if loaded}
-    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:this={previewApi} bind:knot bind:chosen bind:fitHome bind:fitZoom bind:objectCenter pageTurn={pageTurn} pageTilt={pageTilt} bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onrecenter={recenterPage} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onstamp={stampDrawn} onparam={paramItem} onact={actItem} onrekind={rekindItem} onunbind={unbindItem} onball={ballItem} onmeet={meetItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} ontitle={titleItem} />
+    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:this={previewApi} bind:knot bind:chosen bind:fitHome bind:fitZoom bind:objectCenter pageTilt={pageTilt} bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onrecenter={recenterPage} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onstamp={stampDrawn} onparam={paramItem} onact={actItem} onrekind={rekindItem} onunbind={unbindItem} onball={ballItem} onmeet={meetItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} ontitle={titleItem} />
   {:else}
     <div class="flex h-full items-center justify-center text-body"><LoadingIcon /></div>
   {/if}
@@ -1737,9 +1797,19 @@
             <PaletteOutline />
           </button>
           <span class="zoom-mid">{@render zoomButton()}</span>
-          <button type="button" class="pane edge" aria-pressed={!rightFold} aria-label={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} title={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} onclick={() => togglePanel('right')}>
-            <WindowOutline />
-          </button>
+          <div class="edge-col">
+            <button type="button" class="pane edge" aria-pressed={!rightFold} aria-label={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} title={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} onclick={() => togglePanel('right')}>
+              <WindowOutline />
+            </button>
+            <PropertyShortcuts
+              picks={shortcutPicks}
+              kind={selection.id}
+              onfield={onInspector}
+              onaction={onInspectorAction}
+              onswatch={(style) => { if (picked) applyStyle(picked, style); }}
+              onstyles={(styles) => { void writeStyles(styles); }}
+            />
+          </div>
         {:else}
           {@render zoomButton()}
         {/if}
@@ -1813,6 +1883,11 @@
     box-shadow: none;
   }
   .pane svg { width: 1rem; height: 1rem; flex: 0 0 auto; }
+  .edge-col {
+    position: relative;
+    margin-left: auto;
+    pointer-events: none;
+  }
   .columns {
     position: relative;
     display: flex;

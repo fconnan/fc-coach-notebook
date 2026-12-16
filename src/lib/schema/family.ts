@@ -1,0 +1,86 @@
+import type { LibraryEntry, SchemaDoc } from './types';
+
+/** Nom écrit dans un schéma. Le préfixe de `$alias` reste lisible sans bibliothèque. */
+export function publishedCall(entry: { id: string; doc?: { alias?: string } }): string {
+  const alias = typeof entry.doc?.alias === 'string' ? entry.doc.alias.trim() : '';
+  if (/^(zone|pitch|arrow|formation|shape|sample)\./.test(alias)) return alias;
+  return entry.id;
+}
+
+/** L'identifiant, ou l'ancien nom écrit dans `$alias`. */
+export function namedEntry<T extends { id: string; doc?: { alias?: string } }>(
+  library: Map<string, T>,
+  id: string
+): T | undefined {
+  if (!id) return undefined;
+  const direct = library.get(id);
+  if (direct) return direct;
+  for (const entry of library.values()) {
+    if (entry.doc?.alias === id) return entry;
+  }
+  return undefined;
+}
+
+/** Identifiant écrit dans `$base`. Vide : l'élément n'a pas de base. */
+export function baseId(doc: SchemaDoc | undefined): string {
+  return typeof doc?.base === 'string' ? doc.base.trim() : '';
+}
+
+/** L'élément, puis sa base, puis la base de sa base. Une boucle s'arrête. */
+export function baseChain(entry: LibraryEntry | undefined, library: Map<string, LibraryEntry>): LibraryEntry[] {
+  const out: LibraryEntry[] = [];
+  const seen = new Set<string>();
+  let current = entry;
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    out.push(current);
+    const next = library.get(baseId(current.doc));
+    current = next && next.id !== current.id ? next : undefined;
+  }
+  return out;
+}
+
+/** Première couche écrite en remontant la base. Sans rien, les objets sont au-dessus des zones. */
+export function bandOf(entry: LibraryEntry | undefined, library: Map<string, LibraryEntry>): number {
+  for (const step of baseChain(entry, library)) {
+    if (typeof step.doc.band === 'number') return step.doc.band;
+  }
+  return 2;
+}
+
+/** Première valeur écrite en remontant la base. */
+export function inheritedValue<K extends keyof SchemaDoc>(
+  entry: LibraryEntry | undefined,
+  library: Map<string, LibraryEntry>,
+  key: K
+): SchemaDoc[K] | undefined {
+  for (const step of baseChain(entry, library)) {
+    if (step.doc[key] !== undefined) return step.doc[key];
+  }
+  return undefined;
+}
+
+export interface ToolbarSlot {
+  id: string;
+  place: 'right' | 'bottom';
+  /** Vide : le bouton est seul. Sinon, les boutons du même nom se groupent. */
+  group: string;
+}
+
+const SLOT = /^(right|bottom)(?:\.([\w-]+))?$/;
+
+/** Boutons de l'élément, puis ceux de la base qu'il n'a pas réécrits. L'enfant choisit la place et passe devant. */
+export function toolbarOf(entry: LibraryEntry | undefined, library: Map<string, LibraryEntry>): ToolbarSlot[] {
+  const seen = new Set<string>();
+  const out: ToolbarSlot[] = [];
+  for (const step of baseChain(entry, library)) {
+    for (const [id, raw] of Object.entries(step.doc.toolbar || {})) {
+      if (seen.has(id) || typeof raw !== 'string') continue;
+      const match = SLOT.exec(raw);
+      if (!match) continue;
+      seen.add(id);
+      out.push({ id, place: match[1] as 'right' | 'bottom', group: match[2] || '' });
+    }
+  }
+  return out;
+}
