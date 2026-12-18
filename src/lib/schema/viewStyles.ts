@@ -3,6 +3,7 @@ import { derived, writable } from 'svelte/store';
 import { ACTION_SPEED, type ActionSpeed } from './play';
 import { callDefaults, type ParamChoice, type ParamSession } from './parameters';
 import type { LineDash, ShapeStyle } from './shapeStyle';
+import { DEFAULT_DISPLAY, type DisplaySize } from './size';
 import type { LibraryEntry, SchemaDoc } from './types';
 
 const KEY = 'fccn-settings';
@@ -27,35 +28,13 @@ export interface ToolbarCategory {
 export const DEFAULT_TOOLBAR: ToolbarCategory[] = [
   { name: 'Tracés', prefix: 'arrow', items: [] },
   { name: 'Compositions', prefix: 'formation', items: [] },
-  { name: 'Matériel', prefix: 'object', items: [] },
+  { name: 'Matériel', prefix: 'equipement', items: [] },
   { name: 'Terrains', prefix: 'pitch', items: [] },
   { name: 'Joueurs', prefix: 'player', vary: ['team'], items: [] },
-  { name: 'Dispositifs', prefix: 'shape', items: [] },
+  { name: 'Dispositifs', prefix: 'setup', items: [] },
   { name: 'Zones', prefix: 'zone', items: [] },
   { name: 'Exemples', prefix: 'sample', items: [] }
 ];
-
-/** Minimums d'affichage, en pixels CSS. Une clé absente n'impose rien. */
-export interface VisibilityFloor {
-  line?: number;
-  text?: number;
-  token?: number;
-  /** Taille minimale du numéro d'un joueur, en pixels. Absent : `text` s'applique. */
-  label?: number;
-}
-
-/** Minimums par surface. L'impression les lit à 96 pixels par pouce. */
-export interface VisibilitySettings {
-  schema: VisibilityFloor;
-  thumb: VisibilityFloor;
-  print: VisibilityFloor;
-}
-
-export const DEFAULT_VISIBILITY: VisibilitySettings = {
-  schema: { line: 1.5, text: 11, token: 18 },
-  thumb: { line: 1, token: 4 },
-  print: { line: 1.5, text: 10, token: 16, label: 7 }
-};
 
 /** Couleurs d'un terrain. `lines` à 0 ou 1 donne un sol uni, de la couleur de `stripe`. */
 export interface PitchStyle {
@@ -76,9 +55,6 @@ export const DEFAULT_PITCHES: PitchStyle[] = [
   { name: 'bmf', around: '#157a32', stripe: '#3caf4a', shade: '#1e8c36', lines: 16, ink: '#ffffff' },
   { name: 'chatgpt', around: '#d9f3e6', stripe: '#c4ead5', shade: '#b3e1c6', lines: 10, ink: '#243128' }
 ];
-
-/** Côté de la vignette, en pixels, avant réduction dans la pastille. */
-export const PREVIEW_PIXELS = 180;
 
 export function pitchArgs(style: PitchStyle): Record<string, string | number> {
   return {
@@ -126,10 +102,10 @@ export const DEFAULT_SHORTCUTS: PropertyShortcut[] = [
 /** Disposition du fond d'un schéma quand le fichier n'en écrit pas. */
 export const DEFAULT_PROPERTIES: PropertyTab[] = [
   { name: 'Paramètres', blocks: [{ id: 'actions' }, { id: 'numbers' }, { id: 'author' }, { id: 'view' }] },
-  { name: 'Défauts', blocks: [{ id: 'pitch' }, { id: 'player', title: 'Joueur' }, { id: 'object.ball', title: 'Ballon' }] },
+  { name: 'Défauts', blocks: [{ id: 'pitch' }, { id: 'player', title: 'Joueur' }, { id: 'equipement.ball', title: 'Ballon' }] },
   { name: 'Vitesses', blocks: [{ id: 'speed' }] },
-  { name: 'Lisibilité', blocks: [{ id: 'visibility.schema' }, { id: 'visibility.thumb' }, { id: 'visibility.print' }] },
-  { name: 'Moteur', blocks: ['insert', 'size', 'drawing', 'field', 'layout', 'layer', 'render', 'action', 'display'].map(id => ({ id })) },
+  { name: 'Affichage', blocks: [{ id: 'display' }] },
+  { name: 'Moteur', blocks: ['insert', 'size', 'real', 'drawing', 'field', 'layout', 'layer', 'render', 'action', 'display'].map(id => ({ id })) },
   { name: 'Disposition', blocks: [{ id: 'place' }] }
 ];
 
@@ -149,7 +125,8 @@ export interface AppSettings {
   pitches: PitchStyle[];
   /** Vitesses des gestes, en m/s. */
   speed: ActionSpeed;
-  visibility: VisibilitySettings;
+  /** Rectangle en pixels dans lequel le terrain tient. */
+  display: DisplaySize;
   /** Onglets et blocs des propriétés d'un schéma. */
   properties: PropertyTab[];
   /** Champs et blocs repris en boutons ronds sous le panneau. */
@@ -174,11 +151,7 @@ const EMPTY: AppSettings = {
   pitch: DEFAULT_PITCH,
   pitches: copyPitches(DEFAULT_PITCHES),
   speed: { ...ACTION_SPEED },
-  visibility: {
-    schema: { ...DEFAULT_VISIBILITY.schema },
-    thumb: { ...DEFAULT_VISIBILITY.thumb },
-    print: { ...DEFAULT_VISIBILITY.print }
-  },
+  display: { ...DEFAULT_DISPLAY },
   properties: copyProperties(DEFAULT_PROPERTIES),
   shortcuts: copyShortcuts(DEFAULT_SHORTCUTS),
   logo: '',
@@ -204,69 +177,16 @@ function readSpeed(value: unknown): ActionSpeed | null {
   return speed;
 }
 
-const FLOOR_KEYS = ['line', 'text', 'token', 'label'] as const;
-const SURFACES = ['schema', 'thumb', 'print'] as const;
-
-/** Minimums d'une surface : la valeur du document remplace celle de l'application. */
-export function seenFloor(base: VisibilityFloor, over?: VisibilityFloor | null): VisibilityFloor {
-  const floor = copyFloor(base);
-  if (over?.line) floor.line = over.line;
-  if (over?.text) floor.text = over.text;
-  if (over?.token) floor.token = over.token;
-  if (over?.label) floor.label = over.label;
-  return floor;
-}
-
-function copyFloor(floor: VisibilityFloor): VisibilityFloor {
-  return {
-    ...(floor.line ? { line: floor.line } : {}),
-    ...(floor.text ? { text: floor.text } : {}),
-    ...(floor.token ? { token: floor.token } : {}),
-    ...(floor.label ? { label: floor.label } : {})
-  };
-}
-
-function readFloor(value: unknown, fallback: VisibilityFloor): VisibilityFloor | null {
-  if (value === undefined) return copyFloor(fallback);
+function readDisplay(value: unknown): DisplaySize | null {
+  if (value === undefined) return { ...DEFAULT_DISPLAY };
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  if (Object.keys(raw).some(key => !(FLOOR_KEYS as readonly string[]).includes(key))) return null;
-  const floor: VisibilityFloor = {};
-  for (const key of FLOOR_KEYS) {
-    if (raw[key] === undefined) continue;
-    const item = raw[key];
-    if (typeof item !== 'number' || !Number.isFinite(item) || item <= 0) return null;
-    floor[key] = item;
-  }
-  return floor;
-}
-
-function readVisibility(value: unknown): VisibilitySettings | null {
-  if (value === undefined) {
-    return {
-      schema: copyFloor(DEFAULT_VISIBILITY.schema),
-      thumb: copyFloor(DEFAULT_VISIBILITY.thumb),
-      print: copyFloor(DEFAULT_VISIBILITY.print)
-    };
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const raw = value as Record<string, unknown>;
-  if (Object.keys(raw).some(key => !(SURFACES as readonly string[]).includes(key))) return null;
-  const schema = readFloor(raw.schema, DEFAULT_VISIBILITY.schema);
-  const thumb = readFloor(raw.thumb, DEFAULT_VISIBILITY.thumb);
-  const printed = readFloor(raw.print, DEFAULT_VISIBILITY.print);
-  if (!schema || !thumb || !printed) return null;
-  return { schema, thumb, print: printed };
-}
-
-function writeFloor(floor: VisibilityFloor): YAMLMap {
-  const node = new YAMLMap();
-  if (floor.line) node.set('line', floor.line);
-  if (floor.text) node.set('text', floor.text);
-  if (floor.token) node.set('token', floor.token);
-  if (floor.label) node.set('label', floor.label);
-  node.flow = true;
-  return node;
+  if (Object.keys(raw).some(key => key !== 'width' && key !== 'height')) return null;
+  const width = raw.width === undefined ? DEFAULT_DISPLAY.width : raw.width;
+  const height = raw.height === undefined ? DEFAULT_DISPLAY.height : raw.height;
+  if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0) return null;
+  if (typeof height !== 'number' || !Number.isFinite(height) || height <= 0) return null;
+  return { width, height };
 }
 
 const DASHES = new Set<LineDash>(['plein', 'pointille', 'tirets', 'tiret-point']);
@@ -599,7 +519,7 @@ function readPitchName(value: unknown, styles: PitchStyle[]): string | null {
 export function readSettings(value: unknown): AppSettings | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'visibility' && key !== 'pitch' && key !== 'pitches' && key !== 'properties' && key !== 'shortcuts' && key !== 'logo' && key !== 'columns')) return null;
+  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'display' && key !== 'pitch' && key !== 'pitches' && key !== 'properties' && key !== 'shortcuts' && key !== 'logo' && key !== 'columns')) return null;
   const logo = readLogo(raw.logo);
   if (logo === null) return null;
   const columns = readColumns(raw.columns);
@@ -624,8 +544,8 @@ export function readSettings(value: unknown): AppSettings | null {
   if (!styles) return null;
   const speed = readSpeed(raw.speed);
   if (!speed) return null;
-  const visibility = readVisibility(raw.visibility);
-  if (!visibility) return null;
+  const display = readDisplay(raw.display);
+  if (!display) return null;
   const pitches = readPitches(raw.pitches);
   if (!pitches) return null;
   const pitch = readPitchName(raw.pitch, pitches);
@@ -634,7 +554,7 @@ export function readSettings(value: unknown): AppSettings | null {
   if (properties === null) return null;
   const shortcuts = readShortcuts(raw.shortcuts);
   if (shortcuts === null) return null;
-  return { params, toolbar, styles, pitch, pitches, speed, visibility, properties, shortcuts, logo, columns };
+  return { params, toolbar, styles, pitch, pitches, speed, display, properties, shortcuts, logo, columns };
 }
 
 function readColumns(value: unknown): number | null {
@@ -683,11 +603,11 @@ export function formatSettings(settings: AppSettings): string {
   speed.set('pass', settings.speed.pass);
   speed.set('shoot', settings.speed.shoot);
   root.set('speed', speed);
-  const visibility = new YAMLMap();
-  visibility.set('schema', writeFloor(settings.visibility.schema));
-  visibility.set('thumb', writeFloor(settings.visibility.thumb));
-  visibility.set('print', writeFloor(settings.visibility.print));
-  root.set('visibility', visibility);
+  const display = new YAMLMap();
+  display.set('width', settings.display.width);
+  display.set('height', settings.display.height);
+  display.flow = true;
+  root.set('display', display);
   root.set('pitch', settings.pitch);
   const pitches = new YAMLSeq();
   for (const style of settings.pitches) {
@@ -749,10 +669,9 @@ function copySettings(value: AppSettings): AppSettings {
   return {
     params,
     speed: { ...ACTION_SPEED, ...value.speed },
-    visibility: {
-      schema: copyFloor(value.visibility?.schema || DEFAULT_VISIBILITY.schema),
-      thumb: copyFloor(value.visibility?.thumb || DEFAULT_VISIBILITY.thumb),
-      print: copyFloor(value.visibility?.print || DEFAULT_VISIBILITY.print)
+    display: {
+      width: value.display?.width > 0 ? value.display.width : DEFAULT_DISPLAY.width,
+      height: value.display?.height > 0 ? value.display.height : DEFAULT_DISPLAY.height
     },
     styles: (value.styles || []).map(style => ({ ...style })),
     pitch: value.pitch || '',
@@ -783,7 +702,7 @@ function loadSettings(): AppSettings {
       const legacy = readLegacy(JSON.parse(sessionStorage.getItem(LEGACY) || 'null'));
       if (Object.keys(legacy).length) {
         sessionStorage.removeItem(LEGACY);
-        return copySettings({ params: legacy, toolbar: [], styles: [], pitch: EMPTY.pitch, pitches: copyPitches(EMPTY.pitches), speed: { ...ACTION_SPEED }, visibility: EMPTY.visibility, properties: copyProperties(DEFAULT_PROPERTIES), shortcuts: copyShortcuts(DEFAULT_SHORTCUTS), logo: '', columns: DEFAULT_COLUMNS });
+        return copySettings({ params: legacy, toolbar: [], styles: [], pitch: EMPTY.pitch, pitches: copyPitches(EMPTY.pitches), speed: { ...ACTION_SPEED }, display: { ...DEFAULT_DISPLAY }, properties: copyProperties(DEFAULT_PROPERTIES), shortcuts: copyShortcuts(DEFAULT_SHORTCUTS), logo: '', columns: DEFAULT_COLUMNS });
       }
     }
     return current;

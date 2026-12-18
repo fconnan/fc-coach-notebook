@@ -15,12 +15,12 @@ import type { LibraryEntry, SchemaDoc } from './types';
 const flat = readSchema(`version: fccn-schema:1
 params:
   - $layer.fixed: true
-  - $drawing.width: 0.8
-  - $size.min: 3.5%
+  - $real.width: 0.8
   - surface: { x: -20.16, w: 40.32, h: 16.5 }
   - penalty: { y: 11 }
 items:
-  - svg: { path: half-defense.svg }
+  - $draw:
+      - svg: { path: half-defense.svg }
 `);
 assert.equal(flat.fixed, true);
 assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $insert.unique: true\n').unique, true);
@@ -34,11 +34,12 @@ assert.equal(bareZone.wash, false);
 const barePitch = behaviorOf({ type: 'pitch', id: 'pitch.rect' }, new Map());
 assert.equal(barePitch.frame, false);
 assert.equal(flat['real-w'], 0.8);
-assert.equal(flat['min-size'], '3.5%');
+assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $display.width: 18\n')['display-w'], 18);
+assert.throws(() => readSchema('version: fccn-schema:1\nparams:\n  - $display.height: 0\n'), SchemaLayoutError);
 assert.equal(flat.parameters?.find(item => 'surface.x' in item)?.['surface.x'], -20.16);
 assert.equal(flat.parameters?.find(item => 'penalty.y' in item)?.['penalty.y'], 11);
 assert.equal(flat.parameters?.find(item => 'surface.h' in item)?.['surface.h'], 16.5);
-const headed = readSchema('version: fccn-schema:1\nname: Dribble\nparams:\n  - $action.role: player_move\n  - $drawing.height: 1\n  - $action.trace: { motif: sine }\n');
+const headed = readSchema('version: fccn-schema:1\nname: Dribble\nparams:\n  - $action.role: player_move\n  - $real.height: 1\n  - $action.trace: { motif: sine }\n');
 assert.equal(headed.name, 'Dribble');
 assert.equal(headed['real-h'], 1);
 assert.equal(headed.actor, 'player_move');
@@ -62,18 +63,18 @@ assert.throws(
 
 const shaped = readSchema(`version: fccn-schema:1
 params:
-  - $drawing.width: 0.8
-  - $size.min: 5%
+  - $real.width: 0.8
+  - $display.width: 18
   - $drawing.upright: [ label ]
-  - shape=arms: { $drawing.width: 1.2, $size.min: 7% }
-  - shape=token-arrow: { $size.min: 4% }
+  - shape=arms: { $real.width: 1.2 }
+  - shape=token-arrow: { $display.width: 12 }
 `);
 assert.equal(shaped['real-w'], 0.8);
-assert.equal(shaped['min-size'], '5%');
+assert.equal(shaped['display-w'], 18);
 assert.deepEqual(shaped.upright, ['label']);
 assert.deepEqual(shaped.whenSettings, [
-  { param: 'shape', value: 'arms', doc: { 'real-w': 1.2, 'min-size': '7%' } },
-  { param: 'shape', value: 'token-arrow', doc: { 'min-size': '4%' } }
+  { param: 'shape', value: 'arms', doc: { 'real-w': 1.2 } },
+  { param: 'shape', value: 'token-arrow', doc: { 'display-w': 12 } }
 ]);
 assert.throws(
   () => readSchema('version: fccn-schema:1\nparams:\n  - shape=arms: { $insert.kind: path }\n'),
@@ -86,33 +87,35 @@ assert.throws(
 
 const worn = readSchema(`version: fccn-schema:1
 items:
-  - player: { name: 4, $layer.order: 7, $size.min: 3% }
-  - player: { name: 5, z-index: 1 }
+  - player:
+      - { name: 4, $layer.order: 7, $real.width: 0.3 }
+      - { name: 5, z-index: 1 }
 `);
 const wornCall = callOf(worn.items?.[0]);
 assert.equal(wornCall?.args['z-index'], 7);
-assert.equal(wornCall?.args['min-size'], '3%');
+assert.equal(wornCall?.args['real-w'], 0.3);
 assert.equal(wornCall?.args.name, 4);
 const legacyCall = callOf(worn.items?.[1]);
 assert.equal(legacyCall?.args['z-index'], 1);
 assert.throws(
-  () => readSchema('version: fccn-schema:1\nitems:\n  - player: { $insert.kind: number }\n'),
+  () => readSchema('version: fccn-schema:1\nitems:\n  - player:\n      - { name: 1, $insert.kind: number }\n'),
   (err: unknown) => err instanceof SchemaLayoutError && /non recouvrable dans appel/.test(err.message)
 );
 
 const zone = `version: fccn-schema:1
 items:
-  - zone.rect: { x: 4, y: 5, w: 6, h: 7 }
+  - zone:
+      - rect: { x: 4, y: 5, w: 6, h: 7 }
 `;
-assert.equal(itemAt(zone, zone.indexOf('zone.rect')), 'items/0/zone.rect');
-const moved = movePoint(zone, 'items/0/zone.rect', 8, 9);
+assert.equal(itemAt(zone, zone.indexOf('rect:')), 'items/0/zone/0/rect');
+const moved = movePoint(zone, 'items/0/zone/0/rect', 8, 9);
 assert.match(moved, /x: 8/);
 assert.match(moved, /y: 9/);
-assert.match(moved, /zone\.rect:/);
+assert.match(moved, /rect:/);
 
-assert.equal(instanceSetting('min-size', { 'min-size': '5%' }, [{ player: { 'min-size': '8%' } }], ['player']), '5%');
-assert.equal(instanceSetting('min-size', {}, [{ player: { 'min-size': '8%' } }, { player: { 'min-size': '3%' } }], ['player']), '3%');
-assert.equal(instanceSetting('min-size', {}, [{ player: { 'min-size': '8%' } }], ['player']), '8%');
+assert.equal(instanceSetting('real-w', { 'real-w': 0.5 }, [{ player: { 'real-w': 0.8 } }], ['player']), 0.5);
+assert.equal(instanceSetting('real-w', {}, [{ player: { 'real-w': 0.8 } }, { player: { 'real-w': 0.3 } }], ['player']), 0.3);
+assert.equal(instanceSetting('real-w', {}, [{ player: { 'real-w': 0.8 } }], ['player']), 0.8);
 
 function entry(id: string, doc: Partial<SchemaDoc>, svgs: LibraryEntry['svgs'] = []): LibraryEntry {
   const [type, ...rest] = id.split('.');
@@ -158,7 +161,7 @@ const library = new Map<string, LibraryEntry>([
     when: {},
     markup: '<g id="label"/>',
     viewBox: '-1 -1 2 2',
-    size: { realW: 0.8, min: 0.02 },
+    size: { realW: 0.8 },
     upright: ['label']
   }])
 ].map(item => [item.id, item]));
@@ -170,20 +173,6 @@ const surface = attack.zones[0];
 assert.ok(surface, 'surface reprise du terrain miroir');
 assert.ok(Math.abs(surface.w - 40.32) < 1e-6, `largeur ${surface?.w}`);
 assert.ok(Math.abs(surface.h - 16.5) < 1e-6, `hauteur ${surface?.h}`);
-
-const placed = buildScene({
-  width: 40,
-  length: 40,
-  parameters: [{ 'player.min-size': '8%' }],
-  items: [
-    { player: { name: 1, x: 4, y: 4 } },
-    { player: { name: 2, x: 8, y: 8, 'min-size': '2%' } }
-  ]
-} as SchemaDoc, library, 0, 0);
-const fromDefaults = placed.players.find(player => player.id.endsWith(':1'));
-const fromArg = placed.players.find(player => player.id.endsWith(':2'));
-assert.ok(Math.abs((fromDefaults?.min ?? 0) - 0.08) < 1e-6, `defaults ${fromDefaults?.min}`);
-assert.ok(Math.abs((fromArg?.min ?? 0) - 0.02) < 1e-6, `argument ${fromArg?.min}`);
 
 const raised = new Map<string, LibraryEntry>([
   entry('player', {
@@ -233,10 +222,9 @@ try {
   await writeFile(path.join(dir, 'arms.svg'), svg);
   await writeFile(path.join(dir, 'mark.yaml'), `version: fccn-schema:1
 params:
-  - $drawing.width: 0.8
-  - $size.min: 5%
+  - $real.width: 0.8
   - $drawing.upright: [ label ]
-  - shape=arms: { $drawing.width: 1.2, $size.min: 7% }
+  - shape=arms: { $real.width: 1.2 }
   - shape: token
 items:
   - shape=token:
@@ -246,8 +234,8 @@ items:
 `);
   await writeFile(path.join(dir, 'mark.child.yaml'), `version: fccn-schema:1
 params:
-  - $drawing.width: 2
-  - shape=token: { $drawing.width: 0.5 }
+  - $real.width: 2
+  - shape=token: { $real.width: 0.5 }
 items:
   - mark: {}
 `);
@@ -256,18 +244,14 @@ items:
   const token = mark?.svgs.find(asset => asset.when.shape === 'token');
   const arms = mark?.svgs.find(asset => asset.when.shape === 'arms');
   assert.equal(token?.size?.realW, 0.8);
-  assert.equal(token?.size?.min, 0.05);
   assert.deepEqual(token?.upright, ['label']);
   assert.equal(arms?.size?.realW, 1.2);
-  assert.equal(arms?.size?.min, 0.07);
   assert.deepEqual(arms?.upright, ['label']);
   const child = loaded.find(entry => entry.id === 'mark.child');
   const childToken = child?.svgs.find(asset => asset.when.shape === 'token');
   const childArms = child?.svgs.find(asset => asset.when.shape === 'arms');
   assert.equal(childToken?.size?.realW, 0.5);
-  assert.equal(childToken?.size?.min, 0.05);
   assert.equal(childArms?.size?.realW, 1.2);
-  assert.equal(childArms?.size?.min, 0.07);
 } finally {
   await rm(root, { recursive: true, force: true });
 }

@@ -304,7 +304,7 @@ export function fitShape(tag: string, attrs: ShapeAttrs, anchorX: number, anchor
 /** Pose une rotation autour du centre. L’angle est celui de SVG, en degrés. */
 export function rotateShape(tag: string, attrs: ShapeAttrs, angle: number): ShapeAttrs {
   const center = shapeCenter(tag, attrs);
-  if (!center) return attrs;
+  if (!center || !Number.isFinite(angle)) return attrs;
   const snapped = snapAngle(angle);
   const call = `rotate(${num(snapped)} ${num(center.x)} ${num(center.y)})`;
   const rest = (attrs.transform || '').replace(/rotate\([^)]*\)/g, '').trim();

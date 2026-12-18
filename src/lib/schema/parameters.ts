@@ -169,7 +169,6 @@ function matchKeys(entry: LibraryEntry | undefined, callType: string, library: M
   for (const step of lineage(entry, library)) {
     push(step.id);
     push(leafOf(step.id));
-    if (typeof step.doc.alias === 'string') push(step.doc.alias);
   }
   push(callType);
   const head = callType.split('.')[0] || '';

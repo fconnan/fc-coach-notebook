@@ -7,7 +7,8 @@ import type { ArrowStyle, ShapeStyle } from './shapeStyle';
 import type { SchemaDoc } from './types';
 import { fieldIdOf } from './bar';
 import type { ToolbarSlot } from './family';
-import { DEFAULT_PROPERTIES, type PropertyShortcut, type PropertyTab, type VisibilitySettings } from './viewStyles';
+import { DEFAULT_DISPLAY } from './size';
+import { DEFAULT_PROPERTIES, type PropertyShortcut, type PropertyTab } from './viewStyles';
 
 export interface InspectorParam {
   key: string;
@@ -42,7 +43,6 @@ export interface InspectorInput {
   defaults: DefaultSlot[];
   /** Réglages de l'application, hérités par le fond d'un schéma. */
   appSpeed: ActionSpeed;
-  appVisibility: VisibilitySettings;
   appParams: ParamSession;
   pitch?: SettingsValues['pitch'];
   params: InspectorParam[];
@@ -75,17 +75,6 @@ function textOf(value: unknown): string {
 }
 
 function pageValue(doc: SchemaDoc, field: EngineField): string {
-  if (field.path === 'display.scale') {
-    const scale = doc.sizes?.scale;
-    return scale == null ? '' : String(scale);
-  }
-  if (field.path === 'display.min') {
-    const sizes = doc.sizes;
-    if (!sizes) return '';
-    const rest: Record<string, unknown> = { ...sizes };
-    delete rest.scale;
-    return Object.keys(rest).length ? JSON.stringify(rest) : '';
-  }
   if (field.path === 'field.origin' && doc.origin) {
     return `${doc.origin.x ?? 0} ${doc.origin.y ?? 0}`;
   }
@@ -168,11 +157,10 @@ function arrowGroup(arrow: ArrowStyle): InspectorGroup {
 function engineGroups(doc: SchemaDoc | null, args: Record<string, unknown> | null, page: boolean, arrow: ArrowStyle | null): InspectorGroup[] {
   const groups: InspectorGroup[] = [];
   for (const category of engineCategories()) {
-    if (category.id === 'visibility') continue;
     const fields = category.fields.filter(field => field.path !== 'action.speed' && field.path !== 'action.past' && field.path !== 'display.numbers' && (page || field.overridable));
     if (!fields.length) continue;
     const shown = fields.map(field => fieldOf(field, page && doc ? pageValue(doc, field) : textOf(args?.[field.internal])));
-    if (!page && shown.every(field => field.value === '') && category.id !== 'layer' && category.id !== 'size' && category.id !== 'drawing') continue;
+    if (!page && shown.every(field => field.value === '') && category.id !== 'layer' && category.id !== 'size' && category.id !== 'real' && category.id !== 'drawing') continue;
     groups.push({ id: `engine-${category.id}`, title: category.label, fields: shown });
   }
   if (arrow) groups.push(arrowGroup(arrow));
@@ -234,7 +222,6 @@ function keep(id: InspectorTab['id'], label: string, groups: InspectorGroup[]): 
 function blockId(group: InspectorGroup): string {
   if (group.id === 'pitches') return 'pitch';
   if (group.id.startsWith('defaults-')) return group.id.slice('defaults-'.length);
-  if (group.id.startsWith('visibility-')) return `visibility.${group.id.slice('visibility-'.length)}`;
   if (group.id.startsWith('engine-')) return group.id.slice('engine-'.length);
   if (group.id === 'layout') return 'place';
   return group.id;
@@ -253,13 +240,6 @@ function indexGroups(groups: InspectorGroup[]): Map<string, InspectorGroup[]> {
 }
 
 function takeBlocks(id: string, bag: Map<string, InspectorGroup[]>, used: Set<string>): InspectorGroup[] {
-  if (id === 'visibility') {
-    const parts = ['visibility.schema', 'visibility.thumb', 'visibility.print'].filter(part => !used.has(part) && bag.get(part)?.length);
-    if (!parts.length) return [];
-    used.add('visibility');
-    for (const part of parts) used.add(part);
-    return parts.flatMap(part => bag.get(part) || []);
-  }
   if (used.has(id)) return [];
   const found = bag.get(id) || [];
   if (!found.length) return [];
@@ -325,11 +305,11 @@ function pageGroups(input: InspectorInput): InspectorGroup[] {
   const shared = settingsGroups({
     defaults: input.defaults,
     speed: input.doc?.speed || {},
-    visibility: input.doc?.visibility || {},
-    inherited: { speed: input.appSpeed, visibility: input.appVisibility, params: input.appParams },
+    display: DEFAULT_DISPLAY,
+    inherited: { speed: input.appSpeed, display: DEFAULT_DISPLAY, params: input.appParams },
     pitch: input.pitch
   });
-  groups.push(...shared.params, ...shared.speed, ...shared.visibility, ...engineGroups(input.doc, input.args, true, null), layoutGroup(input));
+  groups.push(...shared.params, ...shared.speed, ...engineGroups(input.doc, input.args, true, null), layoutGroup(input));
   return groups;
 }
 

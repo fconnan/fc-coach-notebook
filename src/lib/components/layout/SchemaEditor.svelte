@@ -2,7 +2,6 @@
   import { browser } from '$app/environment';
   import { onDestroy, tick, untrack, type Snippet } from 'svelte';
   import { get } from 'svelte/store';
-  import { parse } from 'yaml';
   import { readSchema } from '$lib/schema/layout';
   import { insertElement, insertLine, insertShape, pitchOfSource } from '$lib/schema/assist';
   import { actionAimsPlayer, addAction, addVia, appendBody, blankCopiedPlayer, clearArg, cloneItem, ensureId, groupBlocksUngroup, groupChildRefs, groupHasBox, groupItems, groupSchema, inlineGroup, itemAnchor, itemAt, itemBody, itemOffset, moveKnot, movePoint, passAimsAt, raiseFront, readArg, readKnotTitle, readTitleAt, recenter, rekind, relocate, removeAction, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, retargetPass, seatBeside, seatFree, seatShift, setAngle, setArg, setSize, setTravel, shiftEnd, shiftItem, unbindEnd, ungroupItems, writeArg, writeArgToken, writeArrowStyle, writeEngine, writeKnotTitle, writeShape, writeStyle, writeTitle, type KnotRole } from '$lib/schema/edit';
@@ -16,20 +15,21 @@
   import type { LibraryEntry } from '$lib/schema/types';
   import { toolbarTiles, type ToolbarTile } from '$lib/schema/toolbar';
   import { arrowWrites, styleKind, styleWrites, type ArrowStyle, type ShapeStyle } from '$lib/schema/shapeStyle';
-  import { clearSettings, DEFAULT_SHORTCUTS, loadPalette, palette, pitchArgs, PREVIEW_PIXELS, publishSettings, settings, settingsAsk, storeSettings } from '$lib/schema/viewStyles';
+  import { clearSettings, DEFAULT_SHORTCUTS, loadPalette, palette, pitchArgs, publishSettings, settings, settingsAsk, storeSettings } from '$lib/schema/viewStyles';
   import { behaviorOf } from '$lib/schema/behavior';
-  import { argsAt, genreOf, styleArgs } from '$lib/schema/items';
+  import { argsAt, callAt, genreOf, listHome, styleArgs } from '$lib/schema/items';
   import { engineField } from '$lib/schema/engineFields';
   import { buildInspector, pickShortcuts, toolbarPicks } from '$lib/schema/inspectorBuild';
   import { namedEntry, toolbarOf } from '$lib/schema/family';
-  import { callPreview, libraryFor, paramChoicePreview, recenterFrame, seatedPitchBoxes } from '$lib/schema/scene';
+  import { callPreview, frameSize, libraryFor, paramChoicePreview, recenterFrame, seatedPitchBoxes } from '$lib/schema/scene';
   import ChoiceDialog, { type ChoiceTile } from './ChoiceDialog.svelte';
   import DrawTools from './DrawTools.svelte';
   import type { ObjectTools } from './objectTools';
   import PropertyShortcuts from './PropertyShortcuts.svelte';
   import SchemaInspector from './SchemaInspector.svelte';
   import SchemaPalette from './SchemaPalette.svelte';
-  import { PaletteOutline, WindowOutline } from 'flowbite-svelte-icons';
+  import { accountAdmin } from '$lib/workspace/profiles';
+  import { CodeOutline, PaletteOutline, WindowOutline } from 'flowbite-svelte-icons';
   import DrawingStage from './DrawingStage.svelte';
   import LoadingIcon from './LoadingIcon.svelte';
   import RawWait from './RawWait.svelte';
@@ -118,7 +118,10 @@
   let fault = $state('');
   let picked = $state('');
   let picker = $state<number | null>(null);
-  let look = $state<{ x: number; y: number; span?: number } | null>(null);
+  let look = $state<{ x: number; y: number; ppm?: number } | null>(null);
+  let displayPpm = $state(0);
+  let scaleTo = $state<((ppm: number) => void) | undefined>(undefined);
+  const oneToOne = $derived(displayPpm > 0 && !!look?.ppm && Math.abs(look.ppm - displayPpm) <= Math.max(0.05, displayPpm * 0.02));
   let fitHome = $state(true);
   let fitZoom = $state<(() => void) | undefined>(undefined);
   let objectCenter = $state<(() => { x: number; y: number } | null) | undefined>(undefined);
@@ -259,7 +262,7 @@
     id: String(index),
     label: tile.label,
     preview: tile.preview,
-    current: Boolean(tile.entry && behaviorOf(tile.entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && (tile.entry.id === currentPitch || tile.entry.doc.alias === currentPitch))
+    current: Boolean(tile.entry && behaviorOf(tile.entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && tile.entry.id === currentPitch)
   })));
   const parsedDoc = $derived.by(() => {
     try {
@@ -279,31 +282,31 @@
     const rows = [...fileChoices];
     const add = (id: string, key: string) => {
       if (key === 'team' || rows.some(item => item.element === id && item.key === key)) return;
-      const entry = shownLibrary.find(item => item.id === id || item.doc.alias === id);
+      const entry = shownLibrary.find(item => item.id === id);
       const choice = entry ? paramChoices(entry, shownLibrary).find(item => item.key === key) : undefined;
       if (!choice || !entry) return;
-      rows.push({ element: entry.doc.alias || entry.id, key: choice.key, names: choice.names });
+      rows.push({ element: entry.id, key: choice.key, names: choice.names });
     };
     const addColor = (id: string, key: string) => {
-      const entry = shownLibrary.find(item => item.id === id || item.doc.alias === id);
+      const entry = shownLibrary.find(item => item.id === id);
       if (!entry) return;
-      const element = entry.doc.alias || entry.id;
+      const element = entry.id;
       if (rows.some(item => item.element === element && item.key === key)) return;
       if (!declaredParams(entry, shownLibrary).some(item => item.key === key)) return;
       rows.push({ element, key, names: [] });
     };
     add('player', 'shape');
-    add('object.ball', 'shape');
-    addColor('object.ball', 'color');
+    add('equipement.ball', 'shape');
+    addColor('equipement.ball', 'color');
     return rows;
   });
 
   const defaultChoices = $derived(shownLibrary.flatMap(entry => {
     const own = (entry.doc.parameters || []).some(item => item && typeof item === 'object' && !Array.isArray(item) && Object.keys(item).length > 0);
     if (!own) return [];
-    const element = entry.doc.alias || entry.id;
+    const element = entry.id;
     const choices = paramChoices(entry, shownLibrary).filter(choice => choice.key !== 'team').map(choice => ({ element, key: choice.key, names: choice.names }));
-    if ((entry.id === 'ball' || entry.doc.alias === 'object.ball') && !choices.some(item => item.key === 'color') && declaredParams(entry, shownLibrary).some(item => item.key === 'color')) {
+    if (entry.id === 'equipement.ball' && !choices.some(item => item.key === 'color') && declaredParams(entry, shownLibrary).some(item => item.key === 'color')) {
       choices.push({ element, key: 'color', names: [] });
     }
     return choices;
@@ -478,7 +481,7 @@
     if (knot && knot.ref === ref) return { id: 'knot', label: 'Nœud' };
     if (!ref) return { id: 'page', label: 'Page' };
     if (/\/actions\/\d+\/(?:run|dribble|pass|shoot)$/.test(ref)) return { id: 'action', label: 'Action' };
-    const name = ref.split('/').pop() || '';
+    const name = callAt(ref)?.id || '';
     const genre = genreOf(name);
     const entry = shownLibrary.find(item => item.id === name);
     const titled = typeof entry?.doc.name === 'string' ? entry.doc.name : '';
@@ -508,16 +511,15 @@
   const lockedNow = $derived.by(() => {
     if (!picked) return false;
     const raw = readArg(source, picked, 'locked');
-    if (raw == null) return genreOf(picked.split('/').pop() || '') === 'pitch';
+    if (raw == null) return genreOf(callAt(picked)?.id || '') === 'pitch';
     return raw === 'true';
   });
   const canGroupNow = $derived.by(() => {
     if (chosen.length < 2) return false;
-    const parent = (item: string) => item.split('/').slice(0, -2).join('/');
-    const key = parent(chosen[0]);
-    return chosen.every(item => parent(item) === key);
+    const key = listHome(chosen[0]);
+    return Boolean(key) && chosen.every(item => listHome(item) === key);
   });
-  const canUngroupNow = $derived(chosen.length === 1 && chosen[0].endsWith('/group') && !groupHasBox(source, chosen[0]));
+  const canUngroupNow = $derived(chosen.length === 1 && callAt(chosen[0])?.family === '$group' && !callAt(chosen[0])?.name && !groupHasBox(source, chosen[0]));
   const ungroupHint = $derived(chosen.length === 1 && groupBlocksUngroup(source, chosen[0]) ? 'le groupe parent a déjà un terrain' : '');
   const inspector = $derived.by(() => {
     const page = !picked;
@@ -575,13 +577,13 @@
       }
     }
     const entry = element
-      ? shownLibrary.find(item => item.id === elementId || item.file === elementId || item.file.endsWith(`/${elementId}`))
+      ? shownLibrary.find(item => item.id === elementId || item.file === elementId || item.file.endsWith(`/${elementId}`) || item.file.endsWith(`/${elementId}.yaml`))
       : undefined;
     const selfName = entry?.id.split('.').pop() || '';
     const choiceNames = new Map((entry ? paramChoices(entry, shownLibrary) : []).map(item => [item.key, item.names]));
     const tone = $uiDark ? 'dark' : 'light';
     const names = libraryFor('', shownLibrary);
-    const thumb = { ppm: 0, pixels: PREVIEW_PIXELS, rules: $settings.visibility.thumb };
+    const thumb = $settings.display;
     const chosen = $settings.pitches.find(style => style.name === $settings.pitch) || $settings.pitches[0];
     return buildInspector({
       page,
@@ -603,11 +605,11 @@
         ? pageChoices
           .filter(item => item.key !== 'team' && (!element || (item.element !== selfName && item.element !== entry?.id)))
           .map(item => {
-            const found = shownLibrary.find(row => row.id === item.element || row.doc.alias === item.element);
+            const found = shownLibrary.find(row => row.id === item.element);
             const declared = found ? (declaredParams(found, shownLibrary).find(row => row.key === item.key)?.value || '') : '';
             const map = libraryFor('', shownLibrary);
             const mode = $uiDark ? 'dark' : 'light';
-            const view = { ppm: 0, pixels: PREVIEW_PIXELS, rules: $settings.visibility.thumb };
+            const view = $settings.display;
             const inherited = $settings.params[item.element]?.[item.key] || '';
             return {
               element: item.element,
@@ -625,7 +627,6 @@
           })
         : [],
       appSpeed: $settings.speed,
-      appVisibility: $settings.visibility,
       appParams: $settings.params,
       pitch: page ? {
         styles: $settings.pitches,
@@ -657,8 +658,9 @@
       const page = ($settings.shortcuts ?? DEFAULT_SHORTCUTS).filter(item => item.on === 'page');
       return pickShortcuts(inspector.tabs, page, 'page');
     }
+    const place = callAt(picked);
     const leaf = picked.split('/').pop() || '';
-    const kind = leaf === 'run' || leaf === 'dribble' || leaf === 'pass' || leaf === 'shoot' ? `arrow.${leaf}` : leaf === 'group' ? 'object' : leaf;
+    const kind = leaf === 'run' || leaf === 'dribble' || leaf === 'pass' || leaf === 'shoot' ? `arrow.${leaf}` : place?.family === '$group' ? 'object' : place?.id || '';
     const catalog = new Map(shownLibrary.map(entry => [entry.id, entry]));
     const entry = namedEntry(catalog, kind) || catalog.get('object');
     const angle = readArg(source, picked, 'angle') || '0';
@@ -680,10 +682,9 @@
     titleItem(focus?.ref || picked || 'page', focus?.role ?? null, focus?.index ?? 0, text, dx, dy);
   }
 
-  function lastRootRef(text: string): string {
+  function lastInFamily(text: string, family: string): string {
     try {
-      const hits = genreHits(parse(text) as { items?: unknown[] });
-      return hits.at(-1)?.ref || '';
+      return genreHits(readSchema(text)).map(hit => hit.ref).filter(item => callAt(item)?.family === family).at(-1) || '';
     } catch {
       return '';
     }
@@ -696,13 +697,21 @@
     if (focus) revealItem(focus, false);
   }
 
+  /** Taille d'insertion tirée du terrain, indépendante du zoom optique. */
+  function dropView(point?: { x: number; y: number } | null): { x: number; y: number; span: number } {
+    const frame = parsedDoc ? frameSize(parsedDoc, libraryFor('', shownLibrary)) : { width: 20, length: 20 };
+    const span = Math.min(frame.width, frame.length);
+    if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) return { x: point.x, y: point.y, span };
+    return { x: Number.NaN, y: Number.NaN, span };
+  }
+
   async function insertTile(tile: ToolbarTile) {
     const entry = tile.entry;
     if (!entry) return;
     const frame = behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame;
-    if (frame && (entry.id === currentPitch || entry.doc.alias === currentPitch)) return;
+    if (frame && entry.id === currentPitch) return;
     const current = yamlEditor?.getValue() || source;
-    let next = insertElement(current, entry, shownLibrary, look, tile.args);
+    let next = insertElement(current, entry, shownLibrary, dropView(look), tile.args);
     const ref = lastRootRef(next);
     if (ref) next = raiseFront(next, ref, shownLibrary);
     fault = '';
@@ -835,7 +844,7 @@
   function groupDrawn(refs: string[]) {
     const editor = yamlEditor;
     if (!editor) return;
-    const grouped = groupItems(editor.getValue(), refs);
+    const grouped = groupItems(editor.getValue(), refs, shownLibrary);
     if (!grouped) return;
     commitYaml(grouped.source);
     picked = grouped.ref;
@@ -858,7 +867,7 @@
   }
 
   function zoneRef(ref: string): boolean {
-    return genreOf(ref.split('/').pop() || '') === 'zone';
+    return genreOf(callAt(ref)?.id || '') === 'zone';
   }
 
   /** Une zone qui recouvre son parent omet le centre (0,5) et la taille (1). */
@@ -889,17 +898,29 @@
   let editKind = $state<'file' | 'group'>('file');
   let editDraft = $state('');
 
-  function canEdit(ref: string): boolean {
-    const id = ref.split('/').filter(Boolean).pop() || '';
-    if (!id) return false;
-    if (id === 'group') return groupSchema(yamlEditor?.getValue() || '', ref) != null;
-    const entry = shownLibrary.find(item => item.id === id);
-    return Boolean(entry?.doc.items?.length);
+  function entryOf(ref: string): LibraryEntry | undefined {
+    const id = callAt(ref)?.id || '';
+    if (!id || id === 'group') return undefined;
+    return shownLibrary.find(item => item.id === id);
   }
 
+  function canEdit(ref: string): boolean {
+    const place = callAt(ref);
+    if (!place) return false;
+    if (place.family === '$group') return groupSchema(yamlEditor?.getValue() || '', ref) != null;
+    return Boolean(entryOf(ref)?.doc.items?.length);
+  }
+
+  const yamlShortcut = $derived.by(() => {
+    if (!$accountAdmin || !picked) return false;
+    const entry = entryOf(picked);
+    return Boolean(entry?.file && entry.doc.items?.length);
+  });
+
   function openEdit(ref: string) {
-    const id = ref.split('/').filter(Boolean).pop() || '';
-    if (id === 'group') {
+    const place = callAt(ref);
+    const id = place?.id || '';
+    if (place?.family === '$group' && !place.name) {
       const text = groupSchema(yamlEditor?.getValue() || '', ref);
       if (!text) return;
       editKind = 'group';
@@ -911,11 +932,11 @@
       if (!ElementEditDialog) void import('./ElementEditDialog.svelte').then(mod => ElementEditDialog = mod.default);
       return;
     }
-    const entry = shownLibrary.find(item => item.id === id);
-    if (!entry?.doc.items?.length) return;
+    const entry = entryOf(ref);
+    if (!entry?.file || !entry.doc.items?.length) return;
     editKind = 'file';
     editRef = ref;
-    editId = id;
+    editId = entry.id;
     editFile = entry.file;
     editDraft = '';
     editOpen = true;
@@ -1002,14 +1023,15 @@
     const ref = editRef;
     if (!editor || !ref) return;
     editOpen = false;
-    commitYaml(inlineGroup(editor.getValue(), ref, text));
-    revealItem(ref.replace(/[^/]+$/, 'group'), false);
+    const next = inlineGroup(editor.getValue(), ref, text);
+    commitYaml(next);
+    revealItem(lastInFamily(next, '$group'), false);
   }
 
   function lockItem(ref: string, locked: boolean) {
     const editor = yamlEditor;
     if (!editor || !ref) return;
-    const pitch = genreOf(ref.split('/').pop() || '') === 'pitch';
+    const pitch = genreOf(callAt(ref)?.id || '') === 'pitch';
     const current = editor.getValue();
     const next = pitch
       ? (locked ? clearArg(current, ref, 'locked') : setArg(current, ref, 'locked', 'false'))
@@ -1115,12 +1137,20 @@
     writeItem(ref, setTravel(editor.getValue(), ref, key, value), false);
   }
 
-  function resizeItem(ref: string, w: number | null, h: number | null, x?: number | null, y?: number | null) {
+  function resizeItem(ref: string, w: number | null, h: number | null, x?: number | null, y?: number | null, pixels?: boolean) {
     const editor = yamlEditor;
     const model = editor?.getModel();
     if (!editor || !model) return;
     const current = editor.getValue();
-    let next = setSize(current, ref, w, h, x, y);
+    let next = current;
+    if (pixels && displayPpm > 0) {
+      const px = (meters: number) => String(Math.max(1, Math.round(meters * displayPpm)));
+      if (w != null) next = writeArg(next, ref, '$display.width', px(w));
+      if (h != null) next = writeArg(next, ref, '$display.height', px(h));
+      if (w != null) next = clearArg(next, ref, 'w');
+      if (h != null) next = clearArg(next, ref, 'h');
+      if (x != null || y != null) next = setSize(next, ref, null, null, x, y);
+    } else next = setSize(current, ref, w, h, x, y);
     if (zoneRef(ref) && readArg(next, ref, 'unit') !== 'meters') next = setArg(next, ref, 'unit', 'relative');
     next = resizeJoined(current, ref, next);
     next = tidyZone(next, ref, { w, h, x, y });
@@ -1142,7 +1172,7 @@
     const entry = tile?.entry;
     if (!tile || !entry) return;
     picker = null;
-    if (behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && (entry.id === currentPitch || entry.doc.alias === currentPitch)) return;
+    if (behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item]))).frame && entry.id === currentPitch) return;
     insertTile(tile);
   }
 
@@ -1295,21 +1325,6 @@
       commitYaml(writeEngine(current, 'action.speed', Object.keys(speed).length ? speed : null), field);
       return;
     }
-    if (id.startsWith('visibility:')) {
-      const parts = id.split(':');
-      const surface = parts[1];
-      const key = parts[2];
-      if ((surface !== 'schema' && surface !== 'thumb' && surface !== 'print') || (key !== 'line' && key !== 'text' && key !== 'token' && key !== 'label')) return;
-      const floor = { ...(parsedDoc?.visibility?.[surface] || {}) };
-      if (!value) delete floor[key];
-      else {
-        const number = Number(value);
-        if (!Number.isFinite(number) || number <= 0) return;
-        floor[key] = number;
-      }
-      commitYaml(writeEngine(current, `visibility.${surface}`, Object.keys(floor).length ? floor : null), field);
-      return;
-    }
     if (id.startsWith('engine:')) {
       const path = id.slice(7);
       if (!picked) commitYaml(writeEngine(current, path, enginePayload(path, value)), field);
@@ -1357,13 +1372,11 @@
   function drawShape(kind: string) {
     try {
       let next = kind === 'line' || kind === 'path'
-        ? insertLine(source, shownLibrary, look, kind === 'path' ? 'smooth' : 'line')
-        : insertShape(source, kind, shownLibrary, look);
-      const doc = parse(next) as { items?: unknown[] };
-      const index = Math.max(0, (doc.items?.length || 1) - 1);
-      const placed = kind === 'line' || kind === 'path' ? 'arrow.line' : kind;
-      const ref = `items/${index}/${placed}`;
-      next = raiseFront(next, ref, shownLibrary);
+        ? insertLine(source, shownLibrary, dropView(look), kind === 'path' ? 'smooth' : 'line')
+        : insertShape(source, kind, shownLibrary, dropView(look));
+      const family = kind === 'line' || kind === 'path' ? 'arrow' : '$draw';
+      const ref = lastInFamily(next, family);
+      if (ref) next = raiseFront(next, ref, shownLibrary);
       fault = '';
       writeYaml(next);
       selectDrawn([ref]);
@@ -1373,13 +1386,12 @@
   }
 
   function listIndex(ref: string): number {
-    const index = Number(ref.split('/').at(-2));
-    return Number.isInteger(index) ? index : -1;
+    return callAt(ref)?.index ?? -1;
   }
 
   function anchorsOf(text: string): { x: number; y: number }[] {
     try {
-      return genreHits(parse(text) as { items?: unknown[] })
+      return genreHits(readSchema(text))
         .map(hit => itemAnchor(text, hit.ref))
         .filter((point): point is { x: number; y: number } => !!point);
     } catch {
@@ -1398,7 +1410,7 @@
     const behavior = behaviorOf(entry.doc, new Map(shownLibrary.map(item => [item.id, item])));
     let args: Record<string, unknown> | null = null;
     try {
-      args = argsAt(parse(text) as { items?: unknown[] }, ref);
+      args = argsAt(readSchema(text), ref);
     } catch {
       args = null;
     }
@@ -1409,15 +1421,15 @@
 
   /** Pose une copie comme si on l’avait prise dans la palette. */
   function dropFresh(text: string, ref: string, at: { x: number; y: number }): { source: string; ref: string } | null {
-    const id = ref.split('/').pop() || '';
+    const id = callAt(ref)?.id || '';
     if (ref.includes('/actions/')) return cloneItem(text, ref);
     const names = new Map(shownLibrary.map(item => [item.id, item]));
     if (genreOf(id, names) === 'pitch') return null;
-    const entry = shownLibrary.find(item => item.id === id || item.doc.alias === id);
+    const entry = shownLibrary.find(item => item.id === id);
     const kind = genreOf(id, names);
     if (entry && kind !== 'svg' && kind !== 'group' && kind !== '') {
-      let next = insertElement(text, entry, shownLibrary, { x: at.x, y: at.y, span: look?.span }, paletteArgs(text, ref, entry));
-      const created = lastRootRef(next);
+      let next = insertElement(text, entry, shownLibrary, dropView(at), paletteArgs(text, ref, entry));
+      const created = lastInFamily(next, callAt(ref)?.family || entry.id.split('.')[0] || '');
       if (!created) return null;
       if (kind === 'player') next = blankCopiedPlayer(text, ref, next, created);
       next = raiseFront(next, created, shownLibrary);
@@ -1481,7 +1493,7 @@
     cloneRefs([ref]);
   }
 
-  type ClipPiece = { body: string; dx: number; dy: number };
+  type ClipPiece = { body: string; dx: number; dy: number; family: string };
   let clip: ClipPiece[] = [];
 
   function selectionRefs(refs?: string[]): string[] {
@@ -1500,7 +1512,7 @@
       const body = itemBody(current, ref);
       if (!body) continue;
       const at = itemAnchor(current, ref) || base;
-      pieces.push({ body, dx: at.x - base.x, dy: at.y - base.y });
+      pieces.push({ body, dx: at.x - base.x, dy: at.y - base.y, family: callAt(ref)?.family || '' });
     }
     clip = pieces;
   }
@@ -1513,7 +1525,7 @@
       : null;
     const created: string[] = [];
     for (const piece of clip) {
-      const added = appendBody(current, piece.body);
+      const added = appendBody(current, piece.body, piece.family);
       if (!added) continue;
       current = added.source;
       const ref = added.ref;
@@ -1699,13 +1711,12 @@
 <div class="flex h-full min-h-0 flex-col" data-schema-edit bind:this={root}>
 {#if fault}<p class="fault">{fault}</p>{/if}
 {#snippet zoomButton()}
-  {#if !fitHome}
-    <button type="button" class="zoom" title="Voir tous les objets" onclick={() => fitZoom?.()}>Zoom 100%</button>
-  {/if}
+  <button type="button" class="zoom" aria-pressed={oneToOne} title="1 pixel du display = 1 pixel à l'écran" onclick={() => { if (displayPpm > 0) scaleTo?.(displayPpm); }}>1:1</button>
+  <button type="button" class="zoom" aria-pressed={fitHome} title="Voir tous les objets" onclick={() => fitZoom?.()}>Fit</button>
 {/snippet}
 {#snippet board()}
   {#if loaded}
-    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:this={previewApi} bind:knot bind:chosen bind:fitHome bind:fitZoom bind:objectCenter pageTilt={pageTilt} bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onrecenter={recenterPage} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onstamp={stampDrawn} onparam={paramItem} onact={actItem} onrekind={rekindItem} onunbind={unbindItem} onball={ballItem} onmeet={meetItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} ontitle={titleItem} />
+    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:this={previewApi} bind:knot bind:chosen bind:fitHome bind:fitZoom bind:scaleTo bind:displayPpm bind:objectCenter pageTilt={pageTilt} bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onrecenter={recenterPage} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onstamp={stampDrawn} onparam={paramItem} onact={actItem} onrekind={rekindItem} onunbind={unbindItem} onball={ballItem} onmeet={meetItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} ontitle={titleItem} />
   {:else}
     <div class="flex h-full items-center justify-center text-body"><LoadingIcon /></div>
   {/if}
@@ -1801,14 +1812,6 @@
             <button type="button" class="pane edge" aria-pressed={!rightFold} aria-label={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} title={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} onclick={() => togglePanel('right')}>
               <WindowOutline />
             </button>
-            <PropertyShortcuts
-              picks={shortcutPicks}
-              kind={selection.id}
-              onfield={onInspector}
-              onaction={onInspectorAction}
-              onswatch={(style) => { if (picked) applyStyle(picked, style); }}
-              onstyles={(styles) => { void writeStyles(styles); }}
-            />
           </div>
         {:else}
           {@render zoomButton()}
@@ -1819,6 +1822,25 @@
       {/snippet}
       {@render board()}
     </DrawingStage>
+    {#if !bar}
+      {#if yamlShortcut && picked}
+        <div class="edge-yaml" data-act="1" onpointerdown={(event) => event.stopPropagation()}>
+          <button type="button" class="pane" data-act="1" aria-label="Modifier le YAML" title="Modifier le YAML" onclick={() => openEdit(picked)}>
+            <CodeOutline />
+          </button>
+        </div>
+      {/if}
+      <div class="edge-shortcuts">
+        <PropertyShortcuts
+          picks={shortcutPicks}
+          kind={selection.id}
+          onfield={onInspector}
+          onaction={onInspectorAction}
+          onswatch={(style) => { if (picked) applyStyle(picked, style); }}
+          onstyles={(styles) => { void writeStyles(styles); }}
+        />
+      </div>
+    {/if}
     </div>
     {#if !rightFold && rightWidth > 0}
     <div class="slot" style:width="{rightWidth}px">
@@ -1841,7 +1863,7 @@
 {/if}
 </div>
 {#if ElementEditDialog}
-  <ElementEditDialog bind:open={editOpen} id={editId} file={editFile} kind={editKind} draft={editDraft} library={shownLibrary} onoriginal={saveOriginal} onvariant={saveVariant} onembed={embedEdited} onapply={applyGroup} />
+  <ElementEditDialog bind:open={editOpen} id={editId} file={editFile} kind={editKind} draft={editDraft} library={shownLibrary} onoriginal={saveOriginal} onvariant={saveVariant} onembed={embedEdited} onapply={applyGroup} onlibrary={reloadLibrary} />
 {/if}
 <ChoiceDialog
   open={picker !== null}
@@ -1888,6 +1910,17 @@
     margin-left: auto;
     pointer-events: none;
   }
+  .edge-yaml,
+  .edge-shortcuts {
+    position: absolute;
+    z-index: 6;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+  .edge-yaml { left: calc(1.75rem + 0.45rem); }
+  .edge-yaml .pane { pointer-events: auto; }
+  .edge-shortcuts { right: 0.55rem; }
   .columns {
     position: relative;
     display: flex;
@@ -2012,10 +2045,15 @@
     cursor: pointer;
     transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
   }
+  .zoom + .zoom { margin-left: 0.35rem; }
   .zoom:hover {
     border-color: #166534;
     box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12);
     transform: translateY(-1px);
+  }
+  .zoom[aria-pressed='true'] {
+    border-color: #166534;
+    background: #dcfce7;
   }
   .zoom {
     color: #14532d;

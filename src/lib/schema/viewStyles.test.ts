@@ -2,13 +2,10 @@ import assert from 'node:assert/strict';
 import { parse } from 'yaml';
 import { ACTION_SPEED } from './play';
 import { readFileSync } from 'node:fs';
-import { DEFAULT_PITCH, DEFAULT_PITCHES, DEFAULT_PROPERTIES, DEFAULT_SHORTCUTS, DEFAULT_TOOLBAR, DEFAULT_VISIBILITY, formatPalette, formatSettings, readPalette, readSettings } from './viewStyles';
+import { DEFAULT_DISPLAY } from './size';
+import { DEFAULT_PITCH, DEFAULT_PITCHES, DEFAULT_PROPERTIES, DEFAULT_SHORTCUTS, DEFAULT_TOOLBAR, formatPalette, formatSettings, readPalette, readSettings } from './viewStyles';
 
-const visibility = {
-  schema: { ...DEFAULT_VISIBILITY.schema },
-  thumb: { ...DEFAULT_VISIBILITY.thumb },
-  print: { ...DEFAULT_VISIBILITY.print }
-};
+const display = { ...DEFAULT_DISPLAY };
 
 const speed = { ...ACTION_SPEED };
 const look = { pitch: DEFAULT_PITCH, pitches: DEFAULT_PITCHES };
@@ -17,8 +14,8 @@ assert.equal(readSettings(null), null);
 assert.equal(readSettings({ params: {}, extra: true }), null);
 assert.equal(readSettings({ toolbar: [{ name: '', items: [] }] }), null);
 assert.equal(readSettings({ toolbar: [{ name: 'A', items: [{ 'mauvais id': {} }] }] }), null);
-assert.deepEqual(readSettings({}), { params: {}, toolbar: [], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES, logo: '', columns: 3 });
-assert.deepEqual(readSettings({ hidden: ['ok', 1] }), { params: {}, toolbar: [], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES, logo: '', columns: 3 });
+assert.deepEqual(readSettings({}), { params: {}, toolbar: [], styles: [], speed, display, ...look, properties: DEFAULT_PROPERTIES, shortcuts: DEFAULT_SHORTCUTS, logo: '', columns: 3 });
+assert.deepEqual(readSettings({ hidden: ['ok', 1] }), { params: {}, toolbar: [], styles: [], speed, display, ...look, properties: DEFAULT_PROPERTIES, shortcuts: DEFAULT_SHORTCUTS, logo: '', columns: 3 });
 assert.deepEqual(readSettings({
   params: { player: { shape: 'arms' } },
   hidden: ['player.orange'],
@@ -31,9 +28,9 @@ assert.deepEqual(readSettings({
   }],
   styles: [],
   speed,
-  visibility,
+  display,
   ...look,
-  properties: DEFAULT_PROPERTIES, logo: '', columns: 3
+  properties: DEFAULT_PROPERTIES, shortcuts: DEFAULT_SHORTCUTS, logo: '', columns: 3
 });
 
 const settings = readSettings({
@@ -51,7 +48,7 @@ assert.match(text, /items: \[ object\.cone \]/);
 assert.deepEqual(readSettings(parse(text)), settings);
 
 const prefixed = readSettings({ toolbar: [{ name: 'Flèches', prefix: 'arrow' }] });
-assert.deepEqual(prefixed, { params: {}, toolbar: [{ name: 'Flèches', prefix: 'arrow', items: [] }], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES, logo: '', columns: 3 });
+assert.deepEqual(prefixed, { params: {}, toolbar: [{ name: 'Flèches', prefix: 'arrow', items: [] }], styles: [], speed, display, ...look, properties: DEFAULT_PROPERTIES, shortcuts: DEFAULT_SHORTCUTS, logo: '', columns: 3 });
 assert.equal(readSettings({ toolbar: [{ name: 'Flèches', prefix: 'arrow bad' }] }), null);
 const prefixedText = formatSettings(prefixed!);
 assert.match(prefixedText, /prefix: arrow \}/);
@@ -59,7 +56,7 @@ assert.equal(prefixedText.includes('items:'), false);
 assert.deepEqual(readSettings(parse(prefixedText)), prefixed);
 
 const varied = readSettings({ toolbar: [{ name: 'Joueurs', prefix: 'player', vary: 'team' }] });
-assert.deepEqual(varied, { params: {}, toolbar: [{ name: 'Joueurs', prefix: 'player', vary: ['team'], items: [] }], styles: [], speed, visibility, ...look, properties: DEFAULT_PROPERTIES, logo: '', columns: 3 });
+assert.deepEqual(varied, { params: {}, toolbar: [{ name: 'Joueurs', prefix: 'player', vary: ['team'], items: [] }], styles: [], speed, display, ...look, properties: DEFAULT_PROPERTIES, shortcuts: DEFAULT_SHORTCUTS, logo: '', columns: 3 });
 const many = readSettings({ toolbar: [{ name: 'Joueurs', vary: ['team', 'shape'] }] });
 assert.deepEqual(many?.toolbar[0].vary, ['team', 'shape']);
 assert.equal(readSettings({ toolbar: [{ name: 'Joueurs', vary: 'team bad' }] }), null);
@@ -97,15 +94,15 @@ assert.equal(paced?.speed.pass, ACTION_SPEED.pass);
 assert.equal(paced?.speed.shoot, ACTION_SPEED.shoot);
 assert.match(formatSettings(paced!), /run: 8/);
 assert.deepEqual(readSettings(parse(formatSettings(paced!)))?.speed, paced?.speed);
-assert.deepEqual(readSettings(parse(formatSettings(paced!)))?.visibility, visibility);
+assert.deepEqual(readSettings(parse(formatSettings(paced!)))?.display, display);
 
-assert.equal(readSettings({ visibility: { schema: { line: -1 } } }), null);
-assert.equal(readSettings({ visibility: { hop: { line: 1 } } }), null);
-const thin = readSettings({ visibility: { thumb: { line: 2 } } });
-assert.equal(thin?.visibility.thumb.line, 2);
-assert.equal(thin?.visibility.thumb.token, undefined);
-assert.equal(thin?.visibility.schema.text, 11);
-assert.deepEqual(readSettings(parse(formatSettings(thin!)))?.visibility.thumb, { line: 2 });
+assert.equal(readSettings({ display: { width: 0, height: 700 } }), null);
+assert.equal(readSettings({ display: { hop: 1 } }), null);
+const wide = readSettings({ display: { width: 800 } });
+assert.equal(wide?.display.width, 800);
+assert.equal(wide?.display.height, DEFAULT_DISPLAY.height);
+assert.equal(readSettings({ visibility: { schema: { line: 1 } } }), null);
+assert.deepEqual(readSettings(parse(formatSettings(wide!)))?.display, { width: 800, height: DEFAULT_DISPLAY.height });
 
 assert.equal(readSettings({ pitch: 'tacti.app' })?.pitch, 'tacti.app');
 assert.equal(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stripe: '#223344', shade: '#334455', lines: 0, ink: '#ffffff' }] })?.pitches[0].lines, 0);

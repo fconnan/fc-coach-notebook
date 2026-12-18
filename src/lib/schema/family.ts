@@ -1,24 +1,13 @@
+import { blockOrder } from './blocks';
 import type { LibraryEntry, SchemaDoc } from './types';
 
-/** Nom écrit dans un schéma. Le préfixe de `$alias` reste lisible sans bibliothèque. */
-export function publishedCall(entry: { id: string; doc?: { alias?: string } }): string {
-  const alias = typeof entry.doc?.alias === 'string' ? entry.doc.alias.trim() : '';
-  if (/^(zone|pitch|arrow|formation|shape|sample)\./.test(alias)) return alias;
-  return entry.id;
-}
-
-/** L'identifiant, ou l'ancien nom écrit dans `$alias`. */
-export function namedEntry<T extends { id: string; doc?: { alias?: string } }>(
+/** L'identifiant de l'élément. */
+export function namedEntry<T extends { id: string }>(
   library: Map<string, T>,
   id: string
 ): T | undefined {
   if (!id) return undefined;
-  const direct = library.get(id);
-  if (direct) return direct;
-  for (const entry of library.values()) {
-    if (entry.doc?.alias === id) return entry;
-  }
-  return undefined;
+  return library.get(id);
 }
 
 /** Identifiant écrit dans `$base`. Vide : l'élément n'a pas de base. */
@@ -38,6 +27,22 @@ export function baseChain(entry: LibraryEntry | undefined, library: Map<string, 
     current = next && next.id !== current.id ? next : undefined;
   }
   return out;
+}
+
+/** Rang d’écriture du bloc. `$group` et `$draw` se lisent sur `object`. */
+export function blockRank(key: string, library?: Map<string, LibraryEntry>): number {
+  const fallback = blockOrder(key);
+  if (!library) return fallback;
+  if (key === '$group') {
+    const value = library.get('object')?.doc['block-group'];
+    return typeof value === 'number' ? value : fallback;
+  }
+  if (key === '$draw') {
+    const value = library.get('object')?.doc['block-draw'];
+    return typeof value === 'number' ? value : fallback;
+  }
+  const written = library.get(key)?.doc['block-order'];
+  return typeof written === 'number' ? written : fallback;
 }
 
 /** Première couche écrite en remontant la base. Sans rien, les objets sont au-dessus des zones. */

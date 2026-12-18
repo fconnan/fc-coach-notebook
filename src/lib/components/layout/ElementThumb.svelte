@@ -3,10 +3,10 @@
   import { uiDark } from '$lib/schema/chrome';
   import { applyParams } from '$lib/schema/params';
   import { liveElementPreview } from '$lib/schema/preview';
-  import { readSchema } from '$lib/schema/layout';
   import type { ParamSession } from '$lib/schema/parameters';
-  import { seenFloor, settings, styledSession } from '$lib/schema/viewStyles';
-  import { dottedId, groundColor, thumbSvg } from '$lib/schema/scene';
+  import type { DisplaySize } from '$lib/schema/size';
+  import { settings, styledSession } from '$lib/schema/viewStyles';
+  import { groundColor, thumbSvg } from '$lib/schema/scene';
   import { readSvg } from '$lib/schema/svg';
   import { generateTrajectory } from '$lib/trajectory';
 
@@ -19,10 +19,10 @@
     const target = file;
     const shape = kind;
     const mode = $uiDark ? 'dark' : 'light';
-    const rules = $settings.visibility.thumb;
+    const display = $settings.display;
     const session = styledSession($settings);
     let alive = true;
-    void paint(target, shape, mode, rules, session).then(svg => {
+    void paint(target, shape, mode, display, session).then(svg => {
       if (!alive) return;
       markup = svg;
       ground = groundColor(svg);
@@ -47,20 +47,15 @@
     return applyParams(source.replace(/<script\b[\s\S]*?<\/script>/gi, ''), {});
   }
 
-  async function paint(target: string, shape: 'yaml' | 'svg', mode: 'dark' | 'light', rules: { line?: number; text?: number; token?: number }, session: ParamSession): Promise<string> {
+  async function paint(target: string, shape: 'yaml' | 'svg', mode: 'dark' | 'light', display: DisplaySize, session: ParamSession): Promise<string> {
     try {
       const response = await fetch(`/api/elements?file=${encodeURIComponent(target)}`);
       const body = await response.json() as { source?: string };
       if (!response.ok) return '';
       const source = body.source || '';
-      let over: { line?: number; text?: number; token?: number } | undefined;
-      try { over = readSchema(source).visibility?.thumb; } catch { over = undefined; }
-      const used = seenFloor(rules, over);
-      if (shape === 'svg') return thumbSvg(drawnSvg(source), 131, used);
-      const preview = await liveElementPreview(source, dottedId(target.split('/').pop() || ''), mode, true);
-      const sceneRules = { ...used };
-      delete sceneRules.line;
-      return thumbSvg(preview.render(0, false, undefined, session, undefined, { ppm: 0, pixels: 131, rules: sceneRules }), 131, used);
+      if (shape === 'svg') return thumbSvg(drawnSvg(source));
+      const preview = await liveElementPreview(source, target, mode, true);
+      return thumbSvg(preview.render(0, false, undefined, session, undefined, display));
     } catch {
       return '';
     }
@@ -78,5 +73,9 @@
     height: 100%;
     padding: 8%;
   }
-  .draw :global(svg) { width: 100%; height: 100%; }
+
+  .draw :global(svg) {
+    width: 100%;
+    height: 100%;
+  }
 </style>

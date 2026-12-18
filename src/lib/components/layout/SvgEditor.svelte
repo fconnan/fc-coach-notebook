@@ -4,7 +4,7 @@
   import { Button } from 'flowbite-svelte';
   import { CloseOutline, CodeOutline, ExpandOutline, FloppyDiskOutline, MinimizeOutline, PaletteOutline, WindowOutline } from 'flowbite-svelte-icons';
   import ActionMenu from './ActionMenu.svelte';
-  import { registerEditorGate } from '$lib/workspace/editorLeave';
+  import { confirmLeaveEditors, registerEditorGate, type EditorGate } from '$lib/workspace/editorLeave';
   import { attachViewChrome, detachViewChrome, pageWide, setPageWide, setViewFill, sideLock } from '$lib/schema/chrome';
   import { applyParams, hexForInput, isColorValue, paramsOf } from '$lib/schema/params';
   import { readSvg } from '$lib/schema/svg';
@@ -29,7 +29,14 @@
   import DrawingStage from './DrawingStage.svelte';
   import EditorFrame from './EditorFrame.svelte';
 
-  let { file }: { file: string } = $props();
+  let { file, onclose, onsaved }: {
+    file: string;
+    /** Fermer reste dans le dialogue au lieu de quitter l’exercice. */
+    onclose?: () => void;
+    onsaved?: () => void | Promise<void>;
+  } = $props();
+
+  const hosted = $derived(onclose != null);
 
   const VIEW_KEY = 'fctactics.svg.view';
   type SvgView = 'raw' | 'draw' | 'both';
@@ -131,7 +138,7 @@
     const parsed = readSvg(shown);
     const stretch = fileMeta.stretchX || fileMeta.stretchY ? { x: fileMeta.stretchX, y: fileMeta.stretchY } : undefined;
     const size = fileMeta.realW !== undefined || fileMeta.realH !== undefined
-      ? { realW: fileMeta.realW, realH: fileMeta.realH, min: fileMeta.min }
+      ? { realW: fileMeta.realW, realH: fileMeta.realH }
       : undefined;
     return { ...parsed, stretch, size };
   });
@@ -163,7 +170,6 @@
     const bits: string[] = [];
     if (fileMeta.realW !== undefined) bits.push(`data-real-w="${fileMeta.realW}"`);
     if (fileMeta.realH !== undefined) bits.push(`data-real-h="${fileMeta.realH}"`);
-    if (fileMeta.min !== undefined) bits.push(`data-min-size="${fileMeta.min}"`);
     if (fileMeta.fixed) bits.push('data-fixed="1"');
     if (!bits.length) return markup;
     return markup.replace(/<svg\b/i, `<svg ${bits.join(' ')}`);
@@ -346,6 +352,7 @@
       if (source === snapshot) disk = snapshot;
       rememberLibraryFile(file);
       status = 'Enregistré';
+      await onsaved?.();
       return true;
     } catch {
       if (token !== epoch) return true;
@@ -456,13 +463,23 @@
     window.addEventListener('pointerup', up);
   }
 
-  function close() {
+  const gate: EditorGate = { dirty: () => dirty, save, discard };
+
+  export async function leave(): Promise<boolean> {
+    return confirmLeaveEditors(gate);
+  }
+
+  async function close() {
+    if (onclose) {
+      if (await leave()) onclose();
+      return;
+    }
     const parent = elementRel(file).split('/').slice(0, -1).join('/');
     void openNavItem(parent);
   }
 
   onMount(() => {
-    const stopGate = registerEditorGate({ dirty: () => dirty, save, discard });
+    const stopGate = registerEditorGate(gate);
     const editors: XmlEditor[] = [];
     const stops: { dispose(): void }[] = [];
     let cancelled = false;
@@ -1221,6 +1238,7 @@
 
   let chromeReady = false;
   $effect(() => {
+    if (hosted) return;
     const view = `svg:${file}`;
     const saved = attachViewChrome(view);
     chromeReady = false;
@@ -1262,6 +1280,7 @@
           <CodeOutline class="h-4 w-4 shrink-0" />
           {view === 'draw' ? 'Afficher le XML' : view === 'raw' ? 'Afficher le dessin' : 'Masquer le XML'}
         </button>
+        {#if !hosted}
         <button type="button" role="menuitem" onclick={() => { void toggleFill(); }}>
           {#if filled}
             <MinimizeOutline class="h-4 w-4 shrink-0" />
@@ -1271,6 +1290,7 @@
             Agrandi
           {/if}
         </button>
+        {/if}
         <button type="button" role="menuitem" onclick={fit}>
           Ajuster le viewBox
         </button>

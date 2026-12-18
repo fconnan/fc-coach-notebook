@@ -1,5 +1,5 @@
 import type { ActionSpeed } from './play';
-import type { View } from './size';
+import type { DisplaySize } from './size';
 import type { ParamSession } from './parameters';
 import { readSchema } from './layout';
 import { buildScene, elementKind, elementPicture, elementScene, libraryFor, renderSvg, type PaintMode } from './scene';
@@ -20,6 +20,14 @@ function withOverlay(doc: SchemaDoc, overlay?: TrajectoryOverlay): SchemaDoc {
     trajectory: { ...doc.trace, ...doc.trajectory, ...overlay.trajectory },
     params: { ...doc.params, ...overlay.params }
   };
+}
+
+function resolvePreviewId(library: LibraryEntry[], elementId: string): string {
+  if (!elementId) return '';
+  if (library.some(item => item.id === elementId)) return elementId;
+  const rel = elementId.replaceAll('\\', '/');
+  const byFile = library.find(item => item.file === rel || item.file.endsWith(`/${rel}`));
+  return byFile?.id || elementId;
 }
 
 let libraryTask: Promise<LibraryEntry[]> | null = null;
@@ -47,9 +55,9 @@ function loadLibrary(): Promise<LibraryEntry[]> {
 export interface ExercisePreview {
   duration: number;
   measure: (session?: ParamSession, speed?: Partial<ActionSpeed>) => { duration: number };
-  render: (time: number, picks?: boolean, overlay?: TrajectoryOverlay, session?: ParamSession, speed?: Partial<ActionSpeed>, view?: View) => string;
-  picture: (time: number, picks?: boolean, overlay?: TrajectoryOverlay, session?: ParamSession, speed?: Partial<ActionSpeed>, view?: View) => { svg: string; titles: PlacedTitle[] };
-  scene: (time?: number, session?: ParamSession, speed?: Partial<ActionSpeed>, view?: View, mode?: PaintMode) => Scene;
+  render: (time: number, picks?: boolean, overlay?: TrajectoryOverlay, session?: ParamSession, speed?: Partial<ActionSpeed>, display?: DisplaySize) => string;
+  picture: (time: number, picks?: boolean, overlay?: TrajectoryOverlay, session?: ParamSession, speed?: Partial<ActionSpeed>, display?: DisplaySize) => { svg: string; titles: PlacedTitle[] };
+  scene: (time?: number, session?: ParamSession, speed?: Partial<ActionSpeed>, display?: DisplaySize, mode?: PaintMode) => Scene;
 }
 
 function measureOf(doc: SchemaDoc, names: Map<string, LibraryEntry>): ExercisePreview['measure'] {
@@ -71,18 +79,19 @@ export async function liveElementPreview(source: string, elementId = '', mode: P
   const library = await loadLibrary();
   const doc = readSchema(source);
   if (!doc || typeof doc !== 'object') throw new Error('YAML illisible');
-  if (elementId) {
-    doc.id = elementId;
-    doc.type = elementKind(elementId);
+  const resolved = resolvePreviewId(library, elementId);
+  if (resolved) {
+    doc.id = resolved;
+    doc.type = elementKind(resolved);
   }
   const names = libraryFor('components', library);
   const scene = buildScene(doc, names, 0);
   return {
     duration: scene.duration,
     measure: measureOf(doc, names),
-    picture: (time, picks, overlay, session, speed, view) => elementPicture(withOverlay(doc, overlay), names, time, Boolean(picks), session, speed, mode, thumb, view),
-    render: (time, picks, overlay, session, speed, view) => elementScene(withOverlay(doc, overlay), names, time, 0, Boolean(picks), session, speed, mode, thumb, view),
-    scene: (time = 0, session, speed, view, paint: PaintMode = mode) => buildScene(doc, names, time, session, speed, paint, thumb, view, paint === 'light')
+    picture: (time, picks, overlay, session, speed, display) => elementPicture(withOverlay(doc, overlay), names, time, Boolean(picks), session, speed, mode, thumb, display),
+    render: (time, picks, overlay, session, speed, display) => elementScene(withOverlay(doc, overlay), names, time, 0, Boolean(picks), session, speed, mode, thumb, display),
+    scene: (time = 0, session, speed, display, paint: PaintMode = mode) => buildScene(doc, names, time, session, speed, paint, thumb, display, paint === 'light')
   };
 }
 
@@ -95,9 +104,9 @@ export async function liveExercisePreview(source: string, at = '', id = ''): Pro
   return {
     duration: scene.duration,
     measure: measureOf(doc, names),
-    picture: (time, picks, _overlay, session, speed, view) => pictureOf(buildScene(doc, names, time, session, speed, 'dark', false, view), picks),
-    render: (time, picks, _overlay, session, speed, view) => svgOf(buildScene(doc, names, time, session, speed, 'dark', false, view), picks),
-    scene: (time = 0, session, speed, view, mode: PaintMode = 'dark') => buildScene(doc, names, time, session, speed, mode, false, view, mode === 'light')
+    picture: (time, picks, _overlay, session, speed, display) => pictureOf(buildScene(doc, names, time, session, speed, 'dark', false, display), picks),
+    render: (time, picks, _overlay, session, speed, display) => svgOf(buildScene(doc, names, time, session, speed, 'dark', false, display), picks),
+    scene: (time = 0, session, speed, display, mode: PaintMode = 'dark') => buildScene(doc, names, time, session, speed, mode, false, display, mode === 'light')
   };
 }
 
@@ -117,8 +126,8 @@ export async function loadExercisePreview(at: string, id = ''): Promise<Exercise
   return {
     duration: scene.duration,
     measure: measureOf(doc, names),
-    picture: (time, picks, _overlay, session, speed, view) => pictureOf(buildScene(doc, names, time, session, speed, 'dark', false, view), picks),
-    render: (time, picks, _overlay, session, speed, view) => svgOf(buildScene(doc, names, time, session, speed, 'dark', false, view), picks),
-    scene: (time = 0, session, speed, view, mode: PaintMode = 'dark') => buildScene(doc, names, time, session, speed, mode, false, view, mode === 'light')
+    picture: (time, picks, _overlay, session, speed, display) => pictureOf(buildScene(doc, names, time, session, speed, 'dark', false, display), picks),
+    render: (time, picks, _overlay, session, speed, display) => svgOf(buildScene(doc, names, time, session, speed, 'dark', false, display), picks),
+    scene: (time = 0, session, speed, display, mode: PaintMode = 'dark') => buildScene(doc, names, time, session, speed, mode, false, display, mode === 'light')
   };
 }

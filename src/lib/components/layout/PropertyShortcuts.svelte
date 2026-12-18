@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { DrawSquareOutline, PaletteOutline, PenOutline, SwatchbookOutline } from 'flowbite-svelte-icons';
+  import type { Component } from 'svelte';
   import type { ShortcutPick } from '$lib/schema/inspectorBuild';
   import type { ShapeStyle } from '$lib/schema/shapeStyle';
   import InspectorField from './InspectorField.svelte';
@@ -49,6 +51,26 @@
       window.removeEventListener('keydown', key);
     };
   });
+
+  function iconOf(pick: ShortcutPick): Component | null {
+    const id = pick.id;
+    if (id === 'style') return SwatchbookOutline;
+    const key = id.split(/[.:]/).pop() || '';
+    if (key === 'ink') return PenOutline;
+    if (key === 'fill') return DrawSquareOutline;
+    if (key === 'color' || pick.field?.kind === 'color') return PaletteOutline;
+    return null;
+  }
+
+  /** Encre lisible sur la pastille de couleur. */
+  function inkOn(color: string): string {
+    const hex = color.trim().replace(/^#/, '');
+    const full = hex.length === 3 ? hex.split('').map(item => item + item).join('') : hex;
+    if (!/^[0-9a-f]{6}$/i.test(full)) return '#111827';
+    const n = Number.parseInt(full, 16);
+    const y = (((n >> 16) & 255) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000;
+    return y > 160 ? '#111827' : '#fff';
+  }
 
   function face(pick: ShortcutPick): { text: string; color: string; preview: string; off: boolean } {
     const field = pick.field;
@@ -100,6 +122,7 @@
       <div class="row" class:bundle={row.length > 1} data-act="1">
     {#each row as pick (pick.id)}
       {@const shown = face(pick)}
+      {@const Icon = iconOf(pick)}
       <div class="slot">
         <button
           type="button"
@@ -110,7 +133,13 @@
           aria-pressed={pick.flip ? pick.field?.value === 'true' || pick.field?.value === '90' : undefined}
           onclick={() => press(pick)}
         >
-          {#if pick.id === '$orientation-0-90'}
+          {#if pick.id === 'engine:display.numbers'}
+            <span class="glyph" class:off={shown.off}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <text x="12" y="17" text-anchor="middle" font-size="15" font-weight="700" fill="currentColor">8</text>
+              </svg>
+            </span>
+          {:else if pick.id === '$orientation-0-90'}
             <svg class="pitch" viewBox="0 0 24 24" aria-hidden="true">
               {#if pick.field?.value === '90'}
                 <rect x="3" y="7" width="18" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="2" />
@@ -118,8 +147,12 @@
                 <rect x="7" y="3" width="10" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="2" />
               {/if}
             </svg>
-          {:else if shown.color}
-            <span class="swatch" style:background={shown.color}></span>
+          {:else if Icon}
+            {#if shown.color}
+              <span class="chip" class:off={shown.off} style:background={shown.color} style:color={inkOn(shown.color)}><Icon /></span>
+            {:else}
+              <span class="glyph" class:off={shown.off}><Icon /></span>
+            {/if}
           {:else if shown.preview}
             <span class="preview" class:token={pick.id === 'param:team'}>{@html shown.preview}</span>
           {:else}
@@ -154,9 +187,6 @@
 
 <style>
   .stack {
-    position: absolute;
-    top: calc(100% + 0.35rem);
-    right: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -177,22 +207,23 @@
     background: color-mix(in srgb, var(--color-neutral-secondary-medium) 50%, transparent);
   }
   .pitch {
-    width: 1.15rem;
-    height: 1.15rem;
+    width: 1rem;
+    height: 1rem;
   }
   .slot {
     position: relative;
   }
   button {
     display: grid;
-    width: 2.5rem;
-    height: 2.5rem;
+    box-sizing: border-box;
+    width: 2.25rem;
+    height: 2.25rem;
     place-items: center;
     border: 1px solid var(--color-default-medium);
     border-radius: 999px;
     background: var(--color-neutral-primary);
     color: var(--color-heading);
-    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18);
+    box-shadow: none;
     padding: 0;
     cursor: pointer;
   }
@@ -200,36 +231,35 @@
   button[aria-expanded="true"] {
     background: var(--color-neutral-secondary-medium);
   }
-  .swatch {
-    width: 100%;
-    height: 100%;
-    border-radius: inherit;
+  .glyph,
+  .chip {
+    display: grid;
+    place-items: center;
   }
-  button:has(.swatch) {
-    overflow: hidden;
+  .glyph :global(svg),
+  .chip :global(svg) {
+    width: 1rem;
+    height: 1rem;
+  }
+  .chip {
+    width: 1.35rem;
+    height: 1.35rem;
+    border-radius: 0.35rem;
+  }
+  .chip :global(svg) {
+    width: 0.85rem;
+    height: 0.85rem;
   }
   .preview {
     display: grid;
-    width: 1.55rem;
-    height: 1.55rem;
+    width: 1rem;
+    height: 1rem;
     place-items: center;
     overflow: hidden;
   }
-  .preview.token {
-    width: 100%;
-    height: 100%;
-    border-radius: inherit;
-  }
   .preview :global(svg) {
-    width: 1.55rem;
-    height: 1.55rem;
-  }
-  .preview.token :global(svg) {
-    width: 118%;
-    height: 118%;
-  }
-  button:has(.token) {
-    overflow: hidden;
+    width: 1rem;
+    height: 1rem;
   }
   .mark {
     max-width: 2.2rem;
@@ -240,8 +270,12 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .mark.off {
+  .mark.off,
+  .glyph.off,
+  .chip.off {
     opacity: 0.35;
+  }
+  .mark.off {
     text-decoration: line-through;
   }
   .bubble {

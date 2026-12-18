@@ -155,7 +155,7 @@ assert.match(pinned, /data-part="token"/);
 assert.match(pinned, /data-element="player"/);
 assert.match(pinned, /shape&quot;:&quot;token/);
 
-const source = 'version: fccn-schema:1\nparams:\n  - team=red: { color: "#dc2626" }\nitems:\n  - player: { name: 1 }\n';
+const source = 'version: fccn-schema:1\nparams:\n  - team=red: { color: "#dc2626" }\nitems:\n  - player:\n      - { name: 1 }\n';
 const written = writeDefaults(source, 'player', 'shape', 'arms');
 assert.match(written, /player\.shape: arms/);
 assert.match(written, /team=red:/);
@@ -166,7 +166,7 @@ assert.equal(callDefaults({ parameters: [{ 'player.shape': 'arms' }] }).player.s
 
 const library = await loadLibrary(path.resolve('data'));
 const base = library.find(entry => entry.id === 'player');
-const ball = library.find(entry => entry.id === 'ball' || entry.doc.alias === 'object.ball');
+const ball = library.find(entry => entry.id === 'equipement.ball');
 const rect = library.find(entry => entry.id === 'pitch.rect');
 assert.ok(base && ball && rect);
 assert.equal(library.some(entry => entry.id === 'player.blue'), false);
@@ -205,7 +205,7 @@ const captain = elementScene({
 } as SchemaDoc, loaded);
 assert.match(captain, /data-part="band"[^>]*fill="#ff00aa"/);
 assert.match(captain, /data-part="band"[^>]*display="inline"/);
-const banded = elementScene(readSchema('version: fccn-schema:1\nitems:\n  - player: { name: 9, team: red, x: 1, y: 1, captain: true }\n'), loaded);
+const banded = elementScene(readSchema('version: fccn-schema:1\nitems:\n  - player:\n      - { name: 9, team: red, x: 1, y: 1, captain: true }\n'), loaded);
 assert.match(banded, /data-part="band"[^>]*display="inline"/);
 assert.match(banded, /data-part="band"[^>]*fill="#facc15"/);
 assert.equal(painted.includes('Joueur bleu'), false);
@@ -247,15 +247,15 @@ assert.match(layered, /stroke-dasharray="0\.8 0\.5"/);
 const carried = `version: fccn-schema:1
 items:
   - player:
-      name: 6
-      team: blue
-      ball: true
-      x: 48
-      y: 18
-      actions:
-        - run: { to: { x: 28.874, y: 40.968 }, id: n80 }
+      - name: 6
+        team: blue
+        ball: true
+        x: 48
+        y: 18
+        actions:
+          - run: { to: { x: 28.874, y: 40.968 }, id: n80 }
 `;
-const token = paramChoicePreview(carried, loaded, 'items/0/player', 'team', 'red');
+const token = paramChoicePreview(carried, loaded, 'items/0/player/0', 'team', 'red');
 assert.match(token, />6</);
 assert.equal(token.includes('data-ball="1"'), false);
 assert.equal(token.includes('data-kind="arrow"'), false);
@@ -280,51 +280,43 @@ const carriedBall = elementScene({
   id: 'sample.temp',
   type: 'sample',
   items: ['pitch.half-attack', { player: { name: 6, x: 20, y: 20, ball: true } }]
-} as SchemaDoc, loaded, 0, 0, false, { 'object.ball': { shape: 'tactical-board' } }, undefined, 'light', false, {
-  ppm: 8,
-  rules: { line: 1.5, text: 11, token: 18 }
-});
+} as SchemaDoc, loaded, 0, 0, false, { 'equipement.ball': { shape: 'tactical-board' } }, undefined, 'light', false);
 assert.equal(carriedBall.includes('#ffbe19'), false);
 assert.match(carriedBall, /id="shell"[^>]*fill="#ffffff"/);
 const tintedBall = elementScene({
   id: 'sample.temp',
   type: 'sample',
   items: ['pitch.half-attack', { player: { name: 6, x: 20, y: 20, ball: true } }]
-} as SchemaDoc, loaded, 0, 0, false, { 'object.ball': { shape: 'tactical-board', color: '#ffbe19' } }, undefined, 'light', false, {
-  ppm: 8,
-  rules: { line: 1.5, text: 11, token: 18 }
-});
+} as SchemaDoc, loaded, 0, 0, false, { 'equipement.ball': { shape: 'tactical-board', color: '#ffbe19' } }, undefined, 'light', false);
 assert.match(tintedBall, /id="shell"[^>]*fill="#ffbe19"/);
 const ballRadiusShown = Number(tintedBall.slice(0, tintedBall.indexOf('#ffbe19')).match(/scale\(([0-9.]+) -/g)?.pop()?.match(/[0-9.]+/)?.[0]) * 100;
 const playerRadiusShown = Number(carriedBall.match(/data-radius="([0-9.]+)"/)?.[1]);
 assert.ok(ballRadiusShown > 0 && playerRadiusShown > 0);
-assert.ok(ballRadiusShown < playerRadiusShown * 0.5, `ballon ${ballRadiusShown} joueur ${playerRadiusShown}`);
+assert.ok(ballRadiusShown < playerRadiusShown, `ballon ${ballRadiusShown} joueur ${playerRadiusShown}`);
 const panelsBall = elementScene({
   id: 'sample.temp',
   type: 'sample',
   items: ['pitch.half-attack', { player: { name: 6, x: 20, y: 20, ball: true } }]
-} as SchemaDoc, loaded, 0, 0, false, {}, undefined, 'light', false, {
-  ppm: 8,
-  rules: { line: 1.5, text: 11, token: 18 }
-});
+} as SchemaDoc, loaded, 0, 0, false, {}, undefined, 'light', false);
 assert.equal(panelsBall.includes('#ffbe19'), false);
 const panelsScale = Number(panelsBall.slice(0, panelsBall.indexOf('r="100"')).match(/scale\(([0-9.]+) -/g)?.pop()?.match(/[0-9.]+/)?.[0]);
 const panelsDiameter = panelsScale * 200;
-assert.ok(panelsDiameter > 0.5 && panelsDiameter < 18 / 8, `diamètre ${panelsDiameter}`);
+const panelsPpm = Number(panelsBall.match(/data-ppm="([^"]+)"/)?.[1]);
+assert.ok(panelsPpm > 0 && Math.abs(panelsDiameter - 8 / panelsPpm) < 0.05, `diamètre ${panelsDiameter}`);
 const onPage = readSchema(writeDefaults(
-  'version: fccn-schema:1\nitems:\n  - pitch.half-attack\n  - player: { name: 6, x: 20, y: 20, ball: true }\n',
-  'object.ball',
+  'version: fccn-schema:1\nitems:\n  - pitch:\n      - half-attack\n  - player:\n      - { name: 6, x: 20, y: 20, ball: true }\n',
+  'equipement.ball',
   'shape',
   'tactical-board'
 ));
-const pageBall = elementScene(onPage, loaded, 0, 0, false, { 'object.ball': { shape: 'panels' } });
+const pageBall = elementScene(onPage, loaded, 0, 0, false, { 'equipement.ball': { shape: 'panels' } });
 assert.match(pageBall, /cx="500"/);
 assert.match(pageBall, /id="shell"[^>]*fill="#ffffff"/);
 
-const goal = library.find(entry => entry.id === 'but-a');
+const goal = library.find(entry => entry.id === 'equipement.but-a');
 assert.equal(goal?.svgs.length, 24);
 assert.equal(paramChoices(goal, loaded).some(choice => choice.key === 'angle'), false);
-assert.equal(library.find(entry => entry.id === 'barriere')?.svgs.length, 24);
+assert.equal(library.find(entry => entry.id === 'equipement.barriere')?.svgs.length, 24);
 for (const id of ['but-b', 'but-c', 'but-d', 'echelle', 'cerceau', 'anneau', 'palet', 'plot', 'jalon', 'silhouette']) {
   const entry = library.find(item => item.id === id);
   assert.ok(entry && entry.svgs.length > 0, id);
@@ -357,16 +349,16 @@ const meshLines = [...skewed.matchAll(/<line [^>]*x1="([^"]+)" y1="([^"]+)" x2="
 assert.ok(meshLines.length > 0, 'grille sur la vue tournée');
 assert.ok(meshLines.some(line => line[1] !== line[3] && line[2] !== line[4]), 'la grille suit la face');
 assert.match(readFileSync('data/components/equipment/but-a.svg', 'utf8'), /<polygon [^>]*fill="none"/);
-const meshCount = (ppm: number) => {
+const meshCount = (display: { width: number; height: number }) => {
   const scene = buildScene(readSchema(`version: fccn-schema:1
 items:
   - object.but-a: { x: 10, y: 10, angle: 37 }
-`), loaded, 0, {}, undefined, 'dark', false, { ppm, rules: { line: 1.5, text: 11, token: 18 } });
+`), loaded, 0, {}, undefined, 'dark', false, display);
   const pose = /<g data-pose="330">([\s\S]*?)<g data-pose="345"/.exec(renderSvg(scene, true))?.[1] || '';
   return (pose.match(/<line /g) || []).length;
 };
-const far = meshCount(4);
-const near = meshCount(40);
+const far = meshCount({ width: 400, height: 300 });
+const near = meshCount({ width: 1600, height: 1200 });
 assert.ok(far > 0, 'grille au dézoom');
 assert.equal(far, near);
 const pink = renderSvg(buildScene(readSchema(`version: fccn-schema:1

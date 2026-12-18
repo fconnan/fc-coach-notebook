@@ -3,7 +3,8 @@ import { readSchema } from './layout';
 import { ACTION_SPEED } from './play';
 import { buildInspector } from './inspectorBuild';
 import { settingsGroups } from './settingsInspector';
-import { DEFAULT_PITCH, DEFAULT_PITCHES, DEFAULT_PROPERTIES, DEFAULT_VISIBILITY, formatSettings, readSettings, seenFloor } from './viewStyles';
+import { DEFAULT_DISPLAY } from './size';
+import { DEFAULT_PITCH, DEFAULT_PITCHES, DEFAULT_PROPERTIES, formatSettings, readSettings } from './viewStyles';
 import { parse } from 'yaml';
 
 const app = settingsGroups({
@@ -12,7 +13,7 @@ const app = settingsGroups({
     { value: 'red', label: 'red' }
   ] }],
   speed: { ...ACTION_SPEED },
-  visibility: DEFAULT_VISIBILITY,
+  display: { ...DEFAULT_DISPLAY },
   inherited: null
 });
 const team = app.params[0]?.fields[0];
@@ -23,10 +24,10 @@ assert.equal(team.value, 'blue');
 const schema = settingsGroups({
   defaults: [{ element: 'player', key: 'team', names: ['blue', 'red'], current: '', declared: 'blue' }],
   speed: {},
-  visibility: {},
+  display: { width: 800, height: 600 },
   inherited: {
     speed: { ...ACTION_SPEED },
-    visibility: DEFAULT_VISIBILITY,
+    display: { ...DEFAULT_DISPLAY },
     params: { player: { team: 'red' } }
   }
 });
@@ -35,12 +36,12 @@ assert.equal(inherited?.options?.[0]?.value, '');
 assert.equal(inherited?.options?.[0]?.label, 'Défaut (red)');
 assert.equal(inherited?.inherited, true);
 const paint = settingsGroups({
-  defaults: [{ element: 'object.ball', key: 'color', names: [], current: '', declared: '#ffffff' }],
+  defaults: [{ element: 'equipement.ball', key: 'color', names: [], current: '', declared: '#ffffff' }],
   speed: {},
-  visibility: {},
+  display: { ...DEFAULT_DISPLAY },
   inherited: {
     speed: { ...ACTION_SPEED },
-    visibility: DEFAULT_VISIBILITY,
+    display: { ...DEFAULT_DISPLAY },
     params: {}
   }
 });
@@ -49,14 +50,14 @@ assert.equal(paint.params[0]?.fields[0]?.value, '#ffffff');
 assert.equal(paint.params[0]?.fields[0]?.label, 'Couleur');
 assert.equal(schema.speed[0]?.fields[0]?.placeholder, '7');
 assert.equal(schema.speed[0]?.fields[0]?.value, '');
-assert.equal(seenFloor({ line: 1, token: 4 }, { line: 2 }).line, 2);
-assert.equal(seenFloor({ line: 1, token: 4 }, { line: 2 }).token, 4);
+assert.equal(schema.display[0]?.fields[0]?.id, 'display:width');
+assert.equal(schema.display[0]?.fields[0]?.value, '800');
+assert.equal(schema.display[0]?.fields[0]?.placeholder, '1000');
+assert.equal(schema.display[0]?.fields[1]?.id, 'display:height');
 
-const doc = readSchema('version: fccn-schema:1\nparams:\n  - $visibility.thumb.line: 2\n  - $visibility.print.text: 12\n');
-assert.equal(doc.visibility?.thumb?.line, 2);
-assert.equal(doc.visibility?.print?.text, 12);
-assert.equal(seenFloor(DEFAULT_VISIBILITY.thumb, doc.visibility?.thumb).line, 2);
-assert.equal(seenFloor(DEFAULT_VISIBILITY.thumb, doc.visibility?.thumb).token, 4);
+const doc = readSchema('version: fccn-schema:1\nparams:\n  - $display.width: 800\n  - $display.height: 500\n');
+assert.equal(doc['display-w'], 800);
+assert.equal(doc['display-h'], 500);
 
 const stored = readSettings(parse(formatSettings({
   params: {},
@@ -65,13 +66,14 @@ const stored = readSettings(parse(formatSettings({
   pitch: DEFAULT_PITCH,
   pitches: DEFAULT_PITCHES,
   speed: { ...ACTION_SPEED },
-  visibility: DEFAULT_VISIBILITY,
+  display: { ...DEFAULT_DISPLAY },
   properties: DEFAULT_PROPERTIES,
   shortcuts: [],
   logo: '',
   columns: 3
 })));
-assert.equal(stored?.visibility.thumb.line, 1);
+assert.equal(stored?.display.width, DEFAULT_DISPLAY.width);
+assert.equal(stored?.display.height, DEFAULT_DISPLAY.height);
 
 const blank = {
   page: true,
@@ -90,7 +92,6 @@ const blank = {
   author: [],
   defaults: [],
   appSpeed: { ...ACTION_SPEED },
-  appVisibility: DEFAULT_VISIBILITY,
   appParams: {},
   params: [],
   name: '',
@@ -116,7 +117,7 @@ assert.equal(params?.groups[1]?.title, 'Joueurs');
 assert.equal(params?.groups[2]?.title, 'Vue');
 assert.equal(page.tabs.some(tab => tab.label === 'Défauts'), false);
 assert.ok(page.tabs.some(tab => tab.label === 'Vitesses'));
-assert.ok(page.tabs.some(tab => tab.label === 'Lisibilité'));
+assert.ok(page.tabs.some(tab => tab.label === 'Affichage'));
 const engine = page.tabs.find(tab => tab.label === 'Moteur');
 assert.equal(engine?.groups.some(group => group.id === 'engine-view' || group.id === 'engine-visibility' || group.fields.some(field => field.id === 'engine:action.speed' || field.id === 'engine:action.past')), false);
 
@@ -124,7 +125,7 @@ const named = buildInspector({
   ...blank,
   defaults: [
     { element: 'player', key: 'shape', names: ['token'], current: '', declared: 'token' },
-    { element: 'object.ball', key: 'shape', names: ['panels'], current: '', declared: 'panels' }
+    { element: 'equipement.ball', key: 'shape', names: ['panels'], current: '', declared: 'panels' }
   ],
   pitch: {
     styles: DEFAULT_PITCHES,
@@ -136,7 +137,7 @@ const named = buildInspector({
 });
 const defaults = named.tabs.find(tab => tab.label === 'Défauts');
 assert.deepEqual(defaults?.groups.map(group => group.title), ['Terrains', 'Joueur', 'Ballon']);
-assert.deepEqual(defaults?.groups.map(group => group.id), ['pitches', 'defaults-player', 'defaults-object.ball']);
+assert.deepEqual(defaults?.groups.map(group => group.id), ['pitches', 'defaults-player', 'defaults-equipement.ball']);
 
 const drawn = buildInspector({
   ...blank,

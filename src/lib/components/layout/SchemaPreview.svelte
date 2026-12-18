@@ -9,7 +9,7 @@
   import { fitShape, moveShapeKnot, rotateShape, shapeCenter, shapeKnots, translateShape, type FittedShape, type ShapeAttrs } from '$lib/editor/shapeModel';
   import { ratioBox, squareBox, type FitMode } from '$lib/schema/fit';
   import { passAimsAt, readArg, readShape } from '$lib/schema/edit';
-  import { genreOf } from '$lib/schema/items';
+  import { callAt, genreOf, listHome, parentGroupRef } from '$lib/schema/items';
   import { readArrowStyle, readStyle, type ShapeStyle } from '$lib/schema/shapeStyle';
   import type { LibraryEntry } from '$lib/schema/types';
   import AnimationBar from './AnimationBar.svelte';
@@ -32,7 +32,7 @@
   import { draftOf, type TrajectoryDraft } from '$lib/schema/arrowDraft';
   import { liveElementPreview, liveExercisePreview, loadExercisePreview, type ExercisePreview, type TrajectoryOverlay } from '$lib/schema/preview';
   import { titleOffset } from '$lib/schema/title';
-  import { seenFloor, settings, styledSession } from '$lib/schema/viewStyles';
+  import { settings, styledSession } from '$lib/schema/viewStyles';
   import type { SchemaDoc, TrajectorySpec } from '$lib/schema/types';
   import TrajectoryControls from './TrajectoryControls.svelte';
 
@@ -57,8 +57,8 @@
     onvia = undefined as ((ref: string, action: 'add' | 'remove', index: number, x?: number, y?: number) => void) | undefined,
     ontune = undefined as ((ref: string, key: 'wave' | 'amp', value: number) => void) | undefined,
     onrotate = undefined as ((ref: string, angle: number) => void) | undefined,
-    onresize = undefined as ((ref: string, w: number | null, h: number | null, x?: number | null, y?: number | null) => void) | undefined,
-    onlook = undefined as ((point: { x: number; y: number; span?: number; ppm?: number }) => void) | undefined,
+    onresize = undefined as ((ref: string, w: number | null, h: number | null, x?: number | null, y?: number | null, pixels?: boolean) => void) | undefined,
+    onlook = undefined as ((point: { x: number; y: number; ppm?: number }) => void) | undefined,
     onfooter = undefined as ((bar: Snippet | undefined) => void) | undefined,
     onshape = undefined as ((ref: string, attrs: Record<string, string>, tag?: string) => void) | undefined,
     onstyle = undefined as ((ref: string, style: ShapeStyle) => void) | undefined,
@@ -85,6 +85,8 @@
     objectTools = $bindable<ObjectTools | null>(null),
     fitHome = $bindable(true),
     fitZoom = $bindable<(() => void) | undefined>(undefined),
+    scaleTo = $bindable<((ppm: number) => void) | undefined>(undefined),
+    displayPpm = $bindable(0),
     objectCenter = $bindable<(() => { x: number; y: number } | null) | undefined>(undefined),
     pageTilt = $bindable(0)
   }: {
@@ -109,8 +111,8 @@
     onvia?: (ref: string, action: 'add' | 'remove', index: number, x?: number, y?: number) => void;
     ontune?: (ref: string, key: 'wave' | 'amp', value: number) => void;
     onrotate?: (ref: string, angle: number) => void;
-    onresize?: (ref: string, w: number | null, h: number | null, x?: number | null, y?: number | null) => void;
-    onlook?: (point: { x: number; y: number; span?: number; ppm?: number }) => void;
+    onresize?: (ref: string, w: number | null, h: number | null, x?: number | null, y?: number | null, pixels?: boolean) => void;
+    onlook?: (point: { x: number; y: number; ppm?: number }) => void;
     /** Publie la barre d’animation pour qu’elle se place sous la zone de dessin. */
     onfooter?: (bar: Snippet | undefined) => void;
     onshape?: (ref: string, attrs: Record<string, string>, tag?: string) => void;
@@ -153,6 +155,10 @@
     objectTools?: ObjectTools | null;
     fitHome?: boolean;
     fitZoom?: () => void;
+    /** Pose le zoom optique : 1 pixel du display = 1 pixel à l'écran quand `ppm` est celui du display. */
+    scaleTo?: (ppm: number) => void;
+    /** Pixels par mètre du display résolu pour la scène affichée. */
+    displayPpm?: number;
     /** Centre du rectangle dessiné, en mètres. */
     objectCenter?: () => { x: number; y: number } | null;
     /** Inclinaison de la page, en degrés. */
@@ -292,12 +298,15 @@
     if (!source) return null;
     try { return readSchema(source); } catch { return null; }
   });
-  const schemaRules = $derived(seenFloor($settings.visibility.schema, pageDoc?.visibility?.schema));
-  let ppm = $state(0);
+  let cameraPpm = $state(0);
   const session = $derived(styledSession($settings, pageDoc));
   const clock = $derived(active ? active.measure(session, pace) : null);
-  const picture = $derived(active ? active.picture(time, editable, arrowOn && track && trackBase ? overlayOf(track, trackBase) : undefined, session, pace, ppm > 0 ? { ppm, rules: schemaRules } : undefined) : null);
+  const picture = $derived(active ? active.picture(time, editable, arrowOn && track && trackBase ? overlayOf(track, trackBase) : undefined, session, pace, $settings.display) : null);
+  const titlePx = $derived(displayPpm > 0 && cameraPpm > 0 ? 13 * cameraPpm / displayPpm : 13);
   const svg = $derived(picture?.svg ?? '');
+  $effect(() => {
+    displayPpm = Number(svg.match(/\bdata-ppm="([^"]+)"/)?.[1]) || 0;
+  });
   const ground = $derived(groundColor(svg));
   const titles = $derived(picture?.titles ?? []);
   const duration = $derived(clock?.duration ?? active?.duration ?? 0);
@@ -667,8 +676,8 @@
     const node = root.querySelector(`[data-field="${CSS.escape(ref)}"]`);
     if (!(node instanceof SVGGraphicsElement)) return null;
     const group = boxAttrs(node);
-    const parentRef = ref.replace(/\/items\/\d+\/group$/, '');
-    const parentNode = parentRef !== ref && parentRef.endsWith('/group')
+    const parentRef = parentGroupRef(ref);
+    const parentNode = parentRef && callAt(parentRef)?.family === '$group'
       ? root.querySelector(`[data-field="${CSS.escape(parentRef)}"]`)
       : [...root.querySelectorAll('[data-field]')].find(item => /(?:^|\/)pitch(?:\.|\/|$)/.test(item.getAttribute('data-field') || ''));
     const parent = parentNode instanceof SVGGraphicsElement ? boxAttrs(parentNode) : group;
@@ -677,9 +686,8 @@
 
   function sameList(refs: string[]): boolean {
     if (refs.length < 2) return false;
-    const parent = (item: string) => item.split('/').slice(0, -2).join('/');
-    const key = parent(refs[0]);
-    return refs.every(item => parent(item) === key);
+    const key = listHome(refs[0]);
+    return Boolean(key) && refs.every(item => listHome(item) === key);
   }
 
   function shift(ref: string, x: number, y: number, stick = true) {
@@ -775,11 +783,8 @@
       stretch: { x: xRule, y: yRule }
     }, w / ux, h / uy);
     ink.innerHTML = drawn.markup;
-    const min = Number(group.getAttribute('data-min')) || 0;
-    const span = Number(group.getAttribute('data-span')) || 0;
-    const factor = min > 0 && span > 0 ? Math.max(1, (min * span) / Math.max(w, h)) : 1;
+    const factor = 1;
     const u = Number(group.getAttribute('data-u')) || 1;
-    group.setAttribute('data-glyph', String(factor));
     const draw = group.querySelector('[data-draw]');
     if (draw instanceof SVGElement) {
       draw.setAttribute('transform', `scale(${factor * ux} ${-factor * uy})`);
@@ -1267,9 +1272,8 @@
     const vh = Number(group?.getAttribute('data-vh') || 0);
     const mw = Number(group?.getAttribute('data-mw') || vw);
     const mh = Number(group?.getAttribute('data-mh') || vh);
-    const glyph = Number(group?.getAttribute('data-glyph')) || 1;
     const edge = vw > 0 && vh > 0 ? frameOfSize({ x: vx, y: vy, w: vw, h: vh }, mw, mh) : null;
-    const localReal = { x: local.x / glyph, y: local.y / glyph };
+    const localReal = { x: local.x, y: local.y };
     drag = {
       ref,
       canMove: !!handle && !rotating && !resizing,
@@ -1591,9 +1595,10 @@
 
   /** Terrain ou groupe : cadre sans poignées. Une zone est un objet, avec les siennes. */
   function fieldRef(ref: string): boolean {
-    const name = ref.split('/').pop() || '';
-    if (name === 'group' && groupHasBox(source || '', ref)) return false;
-    return name === 'group' || name.startsWith('pitch');
+    const place = callAt(ref);
+    if (!place) return false;
+    if (place.family === '$group' && !place.name && groupHasBox(source || '', ref)) return false;
+    return (place.family === '$group' && !place.name) || place.family === 'pitch';
   }
 
   function fieldNodes(root: ParentNode, ref: string): SVGGraphicsElement[] {
@@ -1698,13 +1703,12 @@
   function zoneMates(ref: string): { ref: string; x: number; y: number; w: number; h: number; relative: boolean }[] {
     const sheet = sheetEl;
     if (!sheet) return [];
-    const parent = (item: string) => item.split('/').slice(0, -2).join('/');
-    const key = parent(ref);
+    const key = listHome(ref);
     const mates: { ref: string; x: number; y: number; w: number; h: number; relative: boolean }[] = [];
     for (const node of sheet.querySelectorAll('[data-kind="zone"][data-pick]')) {
       if (!(node instanceof SVGGraphicsElement)) continue;
       const id = node.getAttribute('data-pick') || '';
-      if (!id || id === ref || parent(id) !== key) continue;
+      if (!id || id === ref || listHome(id) !== key) continue;
       const box = boxAttrs(node);
       if (!(box.w > 0) || !(box.h > 0)) continue;
       mates.push({ ref: id, x: box.x, y: box.y, w: box.w, h: box.h, relative: node.getAttribute('data-rel') === '1' });
@@ -2222,7 +2226,7 @@
   /** Maj sur un dispositif : le cadre devient un carré. */
   function squareFrame(current: NonNullable<typeof drag>, shift: boolean): boolean {
     if (!shift) return false;
-    return genreOf(current.ref.split('/').pop() || '') === 'shape';
+    return genreOf(callAt(current.ref)?.id || '') === 'shape';
   }
 
   function nextBox(
@@ -2894,10 +2898,9 @@
   function resize(ref: string, world: { x: number; y: number }, current = drag) {
     const group = sheetEl?.querySelector(`[data-kind="mark"][data-ref="${CSS.escape(ref)}"]`);
     if (!current || !(group instanceof SVGElement)) return null;
-    const glyph = Number(group.getAttribute('data-glyph')) || 1;
     const local = localOf(current.angle, current.ax, current.ay, world);
-    const x = local.x / glyph;
-    const y = local.y / glyph;
+    const x = local.x;
+    const y = local.y;
     const w = current.axis === 'y' ? current.mw : lengthFrom(x - current.grabX, current.vx, current.vw, true);
     const h = current.axis === 'x' ? current.mh : lengthFrom(y - current.grabY, current.vy, current.vh, false);
     paintSize(group, w, h);
@@ -3048,12 +3051,14 @@
           const across = current.edge.includes('e') || current.edge.includes('w');
           const along = current.edge.includes('n') || current.edge.includes('s');
           const moved = current.fitted.kind === 'player' || current.fitted.kind === 'ball';
+          const host = sheetEl?.querySelector(`[data-ref="${CSS.escape(current.ref)}"]`);
           onresize?.(
             current.ref,
             across ? next.maxX - next.minX : null,
             along ? next.maxY - next.minY : null,
             moved && across ? (next.minX + next.maxX) / 2 : null,
-            moved && along ? (next.minY + next.maxY) / 2 : null
+            moved && along ? (next.minY + next.maxY) / 2 : null,
+            host?.getAttribute('data-px') === '1'
           );
         }
       }
@@ -3120,7 +3125,8 @@
       if (!sized) return;
       const w = current.relative ? (current.sx ? sized.w / current.sx : null) : sized.w;
       const h = current.relative ? (current.sy ? sized.h / current.sy : null) : sized.h;
-      onresize?.(current.ref, current.axis === 'y' ? null : w, current.axis === 'x' ? null : h);
+      const host = sheetEl?.querySelector(`[data-ref="${CSS.escape(current.ref)}"]`);
+      onresize?.(current.ref, current.axis === 'y' ? null : w, current.axis === 'x' ? null : h, null, null, host?.getAttribute('data-px') === '1');
       return;
     }
     if (!world) return;
@@ -3314,7 +3320,7 @@
   /** Cases et couleurs déclarées. La couleur d’équipe reste le choix d’équipe. */
   function colorSections(element: string, current: Record<string, string>, choices: { key: string }[]): ParamSection[] {
     if (!element) return [];
-    const entry = library.find(item => item.id === element || item.doc.alias === element);
+    const entry = library.find(item => item.id === element);
     if (!entry) return [];
     const skip = new Set(choices.map(item => item.key));
     const team = choices.some(item => item.key === 'team');
@@ -3588,7 +3594,7 @@
         ondelete: deleteMenuItem,
         onclone: cloneMenuItem,
         canGroup: sameList(marks),
-        canUngroup: marks.length === 1 && marks[0].endsWith('/group') && !groupHasBox(text, marks[0]),
+        canUngroup: marks.length === 1 && callAt(marks[0])?.family === '$group' && !callAt(marks[0])?.name && !groupHasBox(text, marks[0]),
         ungroupTitle: marks.length === 1 && groupBlocksUngroup(text, marks[0]) ? 'le groupe parent a déjà un terrain' : '',
         ongroup: () => {
           const refs = [...marks];
@@ -3719,7 +3725,7 @@
       canAdd: kind != null && anchors.length >= 2,
       canRemove: kind != null && anchors.length > 2
     } : null;
-    const label = ref.split('/').filter(Boolean).pop() || '';
+    const label = callAt(ref)?.id || '';
     const markup = genreOf(label) === 'zone'
       ? (library.find(entry => entry.id === label)?.svgs.map(asset => asset.markup).join('\n') || '')
       : '';
@@ -3899,7 +3905,7 @@
     const actionRef = /\/actions\/\d+\/(?:run|dribble|pass|shoot)$/.test(ref);
     const leaf = ref.split('/').pop() || '';
     const kind = leaf === 'run' || leaf === 'dribble' || leaf === 'pass' || leaf === 'shoot' ? leaf : '';
-    const elementId = kind ? `arrow.${kind}` : leaf === 'group' ? 'object' : leaf;
+    const elementId = kind ? `arrow.${kind}` : callAt(ref)?.family === '$group' ? 'object' : callAt(ref)?.id || '';
     const catalog = new Map(library.map(entry => [entry.id, entry]));
     const entry = namedEntry(catalog, elementId) || catalog.get('object');
     const playerNode = ref ? sheetEl?.querySelector(`[data-kind="player"][data-pick="${CSS.escape(ref)}"]`) : null;
@@ -3922,7 +3928,7 @@
       canAdd: Boolean(tools && tools.kind === toolLeaf && (tools.shape?.canAdd || tools.arrow?.canAdd)),
       canRemove: Boolean(tools && tools.kind === toolLeaf && (tools.shape?.canRemove || tools.arrow?.canRemove)),
       canGroup: sameList(marks),
-      canUngroup: marks.length === 1 && marks[0].endsWith('/group') && !groupHasBox(source || '', marks[0]) && !groupBlocksUngroup(source || '', marks[0])
+      canUngroup: marks.length === 1 && callAt(marks[0])?.family === '$group' && !callAt(marks[0])?.name && !groupHasBox(source || '', marks[0]) && !groupBlocksUngroup(source || '', marks[0])
     };
     const run = (id: string) => {
       if (id === 'lock' || id === 'unlock') {
@@ -4236,6 +4242,7 @@
         bind:lens={lensEl}
         bind:home={fitHome}
         bind:fitZoom
+        bind:scaleTo
         bind:objectCenter
         bind:tilt={pageTilt}
         ruled={editable || fitted}
@@ -4245,7 +4252,7 @@
         resetKey={token}
         frameOf={schemaFrame}
         preset={samplePreset}
-        onlook={(point) => { if (point.ppm && point.ppm > 0) ppm = point.ppm; onlook?.(point); }}
+        onlook={(point) => { if (point.ppm && point.ppm > 0) cameraPpm = point.ppm; onlook?.(point); }}
         onview={() => { viewEpoch += 1; refreshInk(); }}
         onpointerdown={editable ? down : undefined}
         onpointermove={editable ? move : undefined}
@@ -4258,7 +4265,7 @@
       >
         {@html svg}
         {#snippet overlay()}
-          <div class="titles" style:--title-size="{Math.max(13, schemaRules.text || 0)}px">
+          <div class="titles" style:--title-size="{titlePx}px">
             {#each placedTitles as title (title.ref)}
               {@const pull = titlePull?.ref === title.ref ? titlePull : null}
               <div

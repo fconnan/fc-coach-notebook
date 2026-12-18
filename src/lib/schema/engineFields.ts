@@ -20,6 +20,7 @@ export interface EngineField {
 const CATEGORIES: Record<string, string> = {
   insert: 'Insertion',
   size: 'Taille',
+  real: 'Taille réelle',
   drawing: 'Dessin',
   field: 'Terrain',
   layout: 'Mise en page',
@@ -27,8 +28,7 @@ const CATEGORIES: Record<string, string> = {
   render: 'Rendu',
   action: 'Action',
   view: 'Vue',
-  display: 'Affichage',
-  visibility: 'Lisibilité'
+  display: 'Affichage'
 };
 
 const META: Record<string, { label: string; kind: EngineKind; options?: string[] }> = {
@@ -37,10 +37,9 @@ const META: Record<string, { label: string; kind: EngineKind; options?: string[]
   'insert.unique': { label: 'Unique', kind: 'bool' },
   'size.width': { label: 'Largeur', kind: 'number' },
   'size.length': { label: 'Longueur', kind: 'number' },
-  'size.min': { label: 'Minimum', kind: 'share' },
   'size.fit': { label: 'Ajustement', kind: 'choice', options: ['none', 'ratio', 'free'] },
-  'drawing.width': { label: 'Largeur', kind: 'number' },
-  'drawing.height': { label: 'Hauteur', kind: 'number' },
+  'real.width': { label: 'Largeur', kind: 'number' },
+  'real.height': { label: 'Hauteur', kind: 'number' },
   'drawing.stretch-x': { label: 'Étirement x', kind: 'text' },
   'drawing.stretch-y': { label: 'Étirement y', kind: 'text' },
   'drawing.upright': { label: 'Horizontal', kind: 'list' },
@@ -64,12 +63,10 @@ const META: Record<string, { label: string; kind: EngineKind; options?: string[]
   'action.trace': { label: 'Tracé', kind: 'object' },
   'action.speed': { label: 'Vitesse', kind: 'object' },
   'action.past': { label: 'Garder les flèches passées', kind: 'bool' },
-  'visibility.schema': { label: 'Schéma', kind: 'object' },
-  'visibility.thumb': { label: 'Vignette', kind: 'object' },
-  'visibility.print': { label: 'Impression', kind: 'object' },
   'view.perspective': { label: 'Perspective', kind: 'number' },
-  'display.scale': { label: 'Échelle', kind: 'number' },
-  'display.min': { label: 'Minimum affiché', kind: 'object' },
+  'view.pivot': { label: 'Pivot', kind: 'number' },
+  'display.width': { label: 'Largeur (px)', kind: 'number' },
+  'display.height': { label: 'Hauteur (px)', kind: 'number' },
   'display.numbers': { label: 'Numéros', kind: 'bool' }
 };
 

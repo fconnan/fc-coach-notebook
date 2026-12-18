@@ -3,7 +3,7 @@
   import type { PlacedTitle } from '$lib/schema/title';
   import { readSchema } from '$lib/schema/layout';
   import type { SchemaDoc } from '$lib/schema/types';
-  import { seenFloor, settings, styledSession } from '$lib/schema/viewStyles';
+  import { settings, styledSession } from '$lib/schema/viewStyles';
   import { markPrintReady, printLandscape } from './print';
 
   let {
@@ -29,14 +29,7 @@
   let svg = $state('');
   let titles = $state<PlacedTitle[]>([]);
   let box = $state({ x: 0, y: 0, w: 1, h: 1, left: 0, top: 0, length: 0 });
-  const printRules = $derived.by(() => {
-    let over: { line?: number; text?: number; token?: number } | undefined;
-    if (source) {
-      try { over = readSchema(source).visibility?.print; } catch { over = undefined; }
-    }
-    return seenFloor($settings.visibility.print, over);
-  });
-  const textPx = $derived(Math.max(10, printRules.text || 10));
+  let textPx = $state(13);
 
   function readBox(markup: string) {
     const parts = markup.match(/\bviewBox="([^"]+)"/)?.[1]?.trim().split(/[\s,]+/).map(Number) ?? [];
@@ -53,13 +46,13 @@
   }
 
   $effect(() => {
-    const rules = printRules;
     let page: SchemaDoc | null = null;
     if (source) {
       try { page = readSchema(source); } catch { page = null; }
     }
     const session = styledSession($settings, page);
-    const key = `${element}:${elementId}:${at}:${id}:${source}:${widthMm}:${orient}:${rules.line}:${rules.text}:${rules.token}`;
+    const display = $settings.display;
+    const key = `${element}:${elementId}:${at}:${id}:${source}:${widthMm}:${orient}:${display.width}:${display.height}`;
     let stop = false;
     void (async () => {
       try {
@@ -69,17 +62,18 @@
             ? await liveExercisePreview(source, at, id)
             : await loadExercisePreview(at, id);
         if (stop) return;
-        const bare = preview.picture(0);
-        const frame = readBox(bare.svg);
+        const drawn = preview.picture(0, false, undefined, session, undefined, display);
+        if (stop) return;
+        const frame = readBox(drawn.svg);
         const land = orient && frame.w > frame.h;
         if (orient) printLandscape.set(land);
         const mm = orient ? (land ? 273 : 186) : widthMm;
-        const ppm = frame.w > 0 ? (mm / 25.4) * 96 / frame.w : 0;
-        const drawn = preview.picture(0, false, undefined, session, undefined, { ppm, rules });
-        if (stop) return;
+        const printPpm = frame.w > 0 ? (mm / 25.4) * 96 / frame.w : 0;
+        const displayPpm = Number(drawn.svg.match(/\bdata-ppm="([^"]+)"/)?.[1]) || 0;
         svg = drawn.svg;
         titles = drawn.titles;
-        box = readBox(drawn.svg);
+        box = frame;
+        textPx = displayPpm > 0 && printPpm > 0 ? 13 * printPpm / displayPpm : 13;
       } catch {
         if (!stop) svg = '';
       } finally {

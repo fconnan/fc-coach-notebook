@@ -55,12 +55,7 @@
     height *= scale;
     let drawn = html;
     if (tile?.entry) {
-      const px = Math.max(36, Math.min(width, height));
-      const fresh = callPreview(tile.element, { x: 0, y: 0, ...tile.args }, libraryFor('', library), $uiDark ? 'dark' : 'light', {
-        ppm: 0,
-        pixels: px,
-        rules: $settings.visibility.thumb
-      });
+      const fresh = callPreview(tile.element, { x: 0, y: 0, ...tile.args }, libraryFor('', library), $uiDark ? 'dark' : 'light', $settings.display);
       if (fresh) drawn = fresh;
     }
     let left = box.right + margin;
@@ -82,7 +77,7 @@
   <div class="body" onscroll={hideCard}>
     {#if !drawOnly && toolbar.length}
       {#each toolbar as category, index (`${category.name}:${index}`)}
-        {@const tiles = toolbarTiles(category, library, $uiDark ? 'dark' : 'light', { ppm: 0, pixels: 36, rules: $settings.visibility.thumb }).filter(tile => tile.entry)}
+        {@const tiles = toolbarTiles(category, library, $uiDark ? 'dark' : 'light', $settings.display).filter(tile => tile.entry)}
         <section>
           <button type="button" class="group" aria-expanded={!shut(category.name)} onclick={() => toggle(category.name)}>
             <span>{shut(category.name) ? '▸' : '▾'}</span> {category.name}

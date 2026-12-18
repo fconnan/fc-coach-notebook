@@ -1,4 +1,5 @@
 import { anchorOf, type Anchor } from './anchor';
+import { callAt } from './blocks';
 import { paintArrow } from './arrowPaint';
 import { fitMode } from './fit';
 import { behaviorOf, frameCall, frameCalls, frameSeat, guideCall, layoutFrame, resolveCall } from './behavior';
@@ -11,7 +12,7 @@ import { applyStyle, partValues, type PaintMode } from './partStyle';
 
 export type { PaintMode };
 import { dashArray, type LineDash } from './shapeStyle';
-import { fitView, glyphFactor, raiseStrokes, raiseText, realExtent, resolveMin, smallestFont, strokeFloor, type View } from './size';
+import { displayScale, hasDeclaredSize, realExtent, resolveDisplay, type DisplaySize, type SceneDisplay } from './size';
 import { callDefaults, declaredParams, leafOf, paramValues, pickAsset, resolveParams, snapAngle, testOf, type ParamSession } from './parameters';
 import { pathAnchors, setPathKind } from '$lib/editor/pathEdit';
 import { drawSvg, isSvgTag, type InkBox } from './svgShape';
@@ -41,7 +42,7 @@ import { SCHEMA_VERSION } from './types';
 import { frameOfSize, hasStretch, stretchSvg, viewBoxOf as parsedBox } from './stretch';
 import { wrapUpright } from './upright';
 
-/** `object.ball.svg` ou `pitch.half-attack.yaml` donne `object.ball`. Un fichier sans point, comme `player.svg` ou `arrow.svg`, est la base d’une famille. Un troisième point reste une variante, pas un élément. */
+/** `equipement.ball.svg` ou `pitch.half-attack.yaml` donne `equipement.ball`. Un fichier sans point, comme `player.svg` ou `arrow.svg`, est la base d’une famille. Un troisième point reste une variante, pas un élément. */
 export function dottedId(filename: string): string {
   const base = filename.replace(/\.(svg|ya?ml)$/i, '');
   const parts = base.split('.');
@@ -63,7 +64,7 @@ export function isPlayerId(id: string): boolean {
 }
 
 export function isBallId(id: string): boolean {
-  return id === 'ball' || id === 'object.ball';
+  return id === 'equipement.ball' || id === 'ball';
 }
 
 export function isArrowId(id: string): boolean {
@@ -201,7 +202,7 @@ interface PlaceBag {
   anchors: Map<string, Anchor>;
   /** Flèches posées après les autres objets, pour résoudre les liaisons. */
   pending: PendingArrow[];
-  /** Apparence commune des ballons portés, lue sur object.ball. */
+  /** Apparence commune des ballons portés, lue sur equipement.ball. */
   ballFace: BallFace;
   /** Ballons posés à une position, donc libres au départ. */
   freeBalls: PlacedBall[];
@@ -221,8 +222,8 @@ interface PlaceBag {
   striped?: boolean;
   /** Couleur de fond décidée par le terrain. */
   ground?: string;
-  /** Échelle du rendu, pour les minimums en pixels. */
-  view?: View;
+  /** Pixels par mètre du display résolu. Les tailles en pixels s'y convertissent. */
+  ppm: number;
   /** Textes à projeter après la mise en place, hors du SVG. */
   titleNotes: TitleNote[];
 }
@@ -246,9 +247,7 @@ interface BallFace {
   radiusY?: number;
   real: number;
   fit?: 'ratio' | 'free';
-  min?: number;
-  /** Le dessin garde sa proportion avec les joueurs, sans plancher propre. */
-  proportion?: boolean;
+  pixels?: boolean;
   z?: number;
   guard?: boolean;
 }
@@ -516,7 +515,7 @@ function callUnit(args: CallArgs, parent: Unit, doc: SchemaDoc | undefined): Uni
 }
 
 function layerBand(bag: PlaceBag, ref: string): number {
-  const id = ref.split('/').filter(Boolean).pop() || '';
+  const id = callAt(ref)?.id || '';
   const entry = id ? resolveElement(bag.library, id) : undefined;
   return bandOf(entry, bag.library);
 }
@@ -871,19 +870,6 @@ function resolvePercents(markup: string, w: number, h: number): string {
   });
 }
 
-/** Mètres par unité locale du `matrix` qui pose une forme. Sans matrice, l'unité est déjà le mètre. */
-function drawingScale(markup: string): number {
-  const match = markup.match(/\btransform="matrix\(\s*([-\d.eE+]+)[\s,]+([-\d.eE+]+)[\s,]+([-\d.eE+]+)[\s,]+([-\d.eE+]+)/);
-  if (!match) return 1;
-  const a = Number(match[1]);
-  const b = Number(match[2]);
-  const c = Number(match[3]);
-  const d = Number(match[4]);
-  if (![a, b, c, d].every(Number.isFinite)) return 1;
-  const scale = Math.max(Math.hypot(a, b), Math.hypot(c, d));
-  return scale > 0 ? scale : 1;
-}
-
 function fine(value: number): string {
   const n = Math.round(value * 10000) / 10000;
   return String(Object.is(n, -0) ? 0 : n);
@@ -1043,10 +1029,8 @@ function emitDrawing(entry: LibraryEntry | undefined, params: Record<string, str
   const left = origin ? -origin.x : 0;
   const top = origin ? origin.y - length : 0;
   const split = splitBorders(markup, xform, width, length, left, top, box, bag.frameLength, ref);
-  const vb = viewSpan(markup) || width;
-  const unit = vb > 0 ? box[2] / vb : 1;
-  const turned = raiseText(raiseStrokes(turnDrawing(split.markup, xform, width, length, left, top), unit, bag.view), unit, bag.view);
-  const borders = raiseStrokes(split.lines, 1, bag.view);
+  const turned = turnDrawing(split.markup, xform, width, length, left, top);
+  const borders = split.lines;
   const fixed = asset.fixed ? ' data-fixed="1"' : '';
   const field = ref ? ` data-field="${escAttr(ref)}"` : '';
   const rank = ref ? rankAttrs(z, guard) : '';
@@ -1092,13 +1076,24 @@ function posedAsset(asset: SvgAsset | undefined, args: CallArgs, bag: PlaceBag, 
   let fixed = asset.fixed;
   const realW = read('real-w');
   const realH = read('real-h');
-  if (realW !== undefined || realH !== undefined) {
+    if (realW !== undefined || realH !== undefined) {
     const w = realW !== undefined ? Number(realW) : size?.realW;
     const h = realH !== undefined ? Number(realH) : size?.realH;
     size = {
       ...size,
       realW: typeof w === 'number' && Number.isFinite(w) ? w : size?.realW,
       realH: typeof h === 'number' && Number.isFinite(h) ? h : size?.realH
+    };
+  }
+  const displayW = read('display-w');
+  const displayH = read('display-h');
+  if (displayW !== undefined || displayH !== undefined) {
+    const w = displayW !== undefined ? Number(displayW) : size?.displayW;
+    const h = displayH !== undefined ? Number(displayH) : size?.displayH;
+    size = {
+      ...size,
+      displayW: typeof w === 'number' && Number.isFinite(w) ? w : size?.displayW,
+      displayH: typeof h === 'number' && Number.isFinite(h) ? h : size?.displayH
     };
   }
   const sx = read('stretch-x');
@@ -1154,15 +1149,14 @@ function meterOf(value: number | undefined, relative: boolean, span: number): nu
 function placeBall(elementId: string, args: CallArgs, box: Box, local: Unit, xform: Xform, bag: PlaceBag, ref: string | undefined, own: boolean) {
   const at = placedAt(args);
   if (!at) return;
-  const def = resolveElement(bag.library, elementId) || resolveElement(bag.library, 'object.ball');
-  const params = paramsOf(bag, def, 'ball', args);
-  const id = def?.id || 'object.ball';
+  const def = resolveElement(bag.library, elementId) || resolveElement(bag.library, 'equipement.ball');
+  const params = paramsOf(bag, def, 'equipement.ball', args);
+  const id = def?.id || 'equipement.ball';
   const asset = posedAsset(faceOf(def, params), args, bag, id, 'ball');
   const painted = applyParts(asset?.markup || '', def, asset, paintFor(def, asset, args, params, bag.library, bag.mode), bag.library);
-  const extent = realExtent(asset?.size, parsedBox(asset?.viewBox || ''));
-  const declared = Boolean(asset?.size?.realW || asset?.size?.realH);
+  const extent = realExtent(asset?.size, parsedBox(asset?.viewBox || ''), bag.ppm);
+  const declared = hasDeclaredSize(asset?.size);
   const diameter = declared ? extent.w : ballRadius * 2;
-  const proportion = asset?.size?.min === 0;
   const width = meterOf(args.w, fractional(local), box[2]);
   const height = meterOf(args.h, fractional(local), box[3]);
   const rx = Math.max(0.025, width !== undefined ? width / 2 : diameter / 2);
@@ -1178,8 +1172,7 @@ function placeBall(elementId: string, args: CallArgs, box: Box, local: Unit, xfo
     radiusY: ry,
     fit: placedFit(args, def?.doc, asset, readSetting('fit', args, bag, id, 'ball')),
     real: Math.max(rx, ry) * 2,
-    min: proportion ? undefined : resolveMin(bag.host?.sizes, id, asset?.size?.min, readSetting('min-size', args, bag, id, 'ball')),
-    proportion,
+    pixels: Boolean(asset?.size?.displayW || asset?.size?.displayH) || undefined,
     fixed: asset?.fixed,
     z: zOf(args, def?.doc, bag, id, id),
     guard: shownGuard(args, id, bag),
@@ -1197,8 +1190,7 @@ function facedBall(face: BallFace, x: number, y: number, extra?: Partial<PlacedB
     radiusY: extra?.radiusY ?? face.radiusY,
     fit: extra?.fit ?? face.fit,
     real: extra?.real ?? face.real,
-    min: extra?.min ?? face.min,
-    proportion: extra?.proportion ?? face.proportion,
+    pixels: extra?.pixels ?? face.pixels,
     fixed: extra?.fixed,
     z: extra?.z ?? face.z,
     guard: extra?.guard ?? face.guard,
@@ -1540,12 +1532,12 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
   const asset = posedAsset(faceOf(def, facing), args, bag, id, callType);
   const posed = asset?.when?.angle !== undefined;
   const sourceBox = parsedBox(asset?.viewBox || '');
-  const extent = realExtent(asset?.size, sourceBox);
+  const extent = realExtent(asset?.size, sourceBox, bag.ppm);
   const givenW = meterOf(args.w, fractional(local), box[2]);
   const givenH = meterOf(args.h, fractional(local), box[3]);
   if (actor === 'player') {
     const face = asset;
-    const faceExtent = realExtent(face?.size, parsedBox(face?.viewBox || ''));
+    const faceExtent = realExtent(face?.size, parsedBox(face?.viewBox || ''), bag.ppm);
     const sx = givenW !== undefined ? Math.max(givenW / faceExtent.w, 0.05) : 1;
     const sy = givenH !== undefined ? Math.max(givenH / faceExtent.h, 0.05) : 1;
     const values = paintFor(def, face, args, params, bag.library, bag.mode);
@@ -1584,7 +1576,9 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
       uy: faceExtent.uy * sy,
       radius: playerTokenRadius * faceExtent.ux * Math.max(sx, sy),
       real: Math.max(faceExtent.w * sx, faceExtent.h * sy),
-      min: resolveMin(bag.host?.sizes, 'player', face?.size?.min, readSetting('min-size', args, bag, id, callType)),
+      realW: faceExtent.w * sx,
+      realH: faceExtent.h * sy,
+      pixels: Boolean(face?.size?.displayW || face?.size?.displayH) || undefined,
       fit: placedFit(args, def?.doc, face, readSetting('fit', args, bag, id, callType)),
       upright: face?.upright,
       fixed: face?.fixed,
@@ -1650,7 +1644,7 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
     ux: extent.ux,
     uy: extent.uy,
     real: widthM && heightM ? Math.max(widthM, heightM) : undefined,
-    min: resolveMin(bag.host?.sizes, def?.id || id, asset?.size?.min, readSetting('min-size', args, bag, id, callType)),
+    pixels: Boolean(asset?.size?.displayW || asset?.size?.displayH) || undefined,
     fit: placedFit(args, def?.doc, asset, readSetting('fit', args, bag, id, callType)),
     upright: asset?.upright,
     fixed: asset?.fixed,
@@ -1726,7 +1720,9 @@ function boxedSchema(args: CallArgs): SchemaDoc | null {
   if (typeof args.w !== 'number' || typeof args.h !== 'number') return null;
   const params = (args as { params?: unknown }).params;
   if (params === undefined && args.items === undefined) return null;
-  return normalizeSchema({ version: SCHEMA_VERSION, params, items: args.items });
+  const doc = normalizeSchema({ version: SCHEMA_VERSION, params, items: [] });
+  if (Array.isArray(args.items)) doc.items = args.items as ItemSpec[];
+  return doc;
 }
 
 /** x et y visent le centre, comme un rectangle. Le cadre part de son coin. */
@@ -2108,7 +2104,7 @@ function placeGroup(args: CallArgs, parent: Box, unit: Unit, xform: Xform, bag: 
     const { margin: _margin, width: _width, length: _length, w: _w, h: _h, x: _x, y: _y, ...rest } = frame.args;
     placeCall(frame.id, frame.type, {
       ...rest, x: 0, y: 0, w: width, h: length, unit: 'meters'
-    }, rect, 'meters', xform, 'full', bag, depth + 1, own ? `${ref}/items/${frame.index}/${frame.type}` : undefined, false, false);
+    }, rect, 'meters', xform, 'full', bag, depth + 1, own ? frame.ref : undefined, false, false);
     placeLists(host, rect, childUnit, {
       mirror: xform.mirror,
       rotate: xform.rotate,
@@ -2147,6 +2143,15 @@ function placeGroup(args: CallArgs, parent: Box, unit: Unit, xform: Xform, bag: 
   const shell = `<g data-group="${escAttr(ref)}" data-kind="group" data-pick="${escAttr(ref)}" data-gx="${num(args.x)}" data-gy="${num(args.y)}" data-sx="${parent[2]}" data-sy="${parent[3]}" data-rel="${rel}"${rank}>${hit}</g>`;
   bag.drawings.push(`<g data-group="${escAttr(ref)}" data-kind="group" data-pick="${escAttr(ref)}" data-gx="${num(args.x)}" data-gy="${num(args.y)}" data-sx="${parent[2]}" data-sy="${parent[3]}" data-rel="${rel}">${hit}${mine.join('')}</g>`);
   pushLayer(bag, { z, ref, space: 'screen', markup: shell });
+}
+
+function familyLoaded(library: Map<string, LibraryEntry>, type: string): boolean {
+  const head = type.split('.')[0];
+  if (!head || !library.size) return false;
+  if (library.has(head)) return true;
+  const prefix = `${head}.`;
+  for (const id of library.keys()) if (id.startsWith(prefix)) return true;
+  return false;
 }
 
 function placeLists(
@@ -2201,6 +2206,9 @@ function placeLists(
     }
     const id = callId(call.type, bag.library);
     const def = resolveElement(bag.library, id);
+    if (!def && !isSvgTag(call.type) && call.type !== 'svg' && familyLoaded(bag.library, call.type)) {
+      throw new SchemaLayoutError(`${call.type} est inconnu dans sa famille. Le nom se cherche dans le bloc, par exemple equipement puis silhouette.`);
+    }
     const behavior = behaviorOf(def?.doc, bag.library);
     let painted = applyGeometry(withInk(args, ink), bag);
     let seat = true;
@@ -2219,8 +2227,7 @@ function placeLists(
         const z = depthOf(args['z-index']);
         const guard = shownGuard(args, call.type, bag);
         const link = typeof args.id === 'string' && args.id ? ` data-link="${escAttr(args.id)}"` : '';
-        const unit = drawingScale(drawn.markup);
-        const markup = raiseText(raiseStrokes(`<g${rankAttrs(z, guard)}${link}>${markEnds(drawn.markup, placed.from, placed.to)}</g>`, unit, bag.view), unit, bag.view);
+        const markup = `<g${rankAttrs(z, guard)}${link}>${markEnds(drawn.markup, placed.from, placed.to)}</g>`;
         bag.ink.push(markup);
         bag.inkBounds.push(drawn.box);
         pushLayer(bag, { z, ref: own && ownRef ? ownRef : '', space: 'world', markup });
@@ -2380,9 +2387,9 @@ function flushArrows(bag: PlaceBag) {
   for (const arrow of waiting) placeArrow(arrow.id, arrow.args, arrow.box, arrow.unit, arrow.xform, bag, arrow.ref, arrow.own);
 }
 
-/** Apparence des ballons portés, lue sur l'élément object.ball. Les défauts du schéma sont encore là : ils ont été retirés de la pile après la pose. */
+/** Apparence des ballons portés, lue sur l'élément equipement.ball. Les défauts du schéma sont encore là : ils ont été retirés de la pile après la pose. */
 function primeBall(bag: PlaceBag) {
-  const def = resolveElement(bag.library, 'object.ball');
+  const def = resolveElement(bag.library, 'equipement.ball');
   const params = resolveParams({
     entry: def,
     library: bag.library,
@@ -2397,15 +2404,12 @@ function primeBall(bag: PlaceBag) {
     : '';
   if (svg) bag.ballFace.svg = svg;
   if (asset?.viewBox) bag.ballFace.viewBox = asset.viewBox;
-  const extent = realExtent(asset?.size, parsedBox(asset?.viewBox || ''));
-  const declared = Boolean(asset?.size?.realW || asset?.size?.realH);
+  const extent = realExtent(asset?.size, parsedBox(asset?.viewBox || ''), bag.ppm);
+  const declared = hasDeclaredSize(asset?.size);
   const diameter = declared ? extent.w : ballRadius * 2;
-  const proportion = asset?.size?.min === 0;
   bag.ballFace.radius = diameter / 2;
   bag.ballFace.real = diameter;
-  bag.ballFace.proportion = proportion;
-  const sizes = bag.host?.sizes;
-  bag.ballFace.min = proportion ? undefined : resolveMin(sizes, def?.id || 'object.ball', asset?.size?.min, undefined);
+  bag.ballFace.pixels = Boolean(asset?.size?.displayW || asset?.size?.displayH) || undefined;
   bag.ballFace.z = def?.doc?.['z-index'];
 }
 
@@ -2436,7 +2440,8 @@ function emptyBag(library: Map<string, LibraryEntry>, frameLength: number, sessi
     scripts: new Map(),
     paints: new Map(),
     titleNotes: [],
-    mode: 'dark'
+    mode: 'dark',
+    ppm: 0
   };
 }
 
@@ -2457,11 +2462,11 @@ function noteArrow(bag: PlaceBag, ref: string, value: unknown, at: 'mid' | 'star
   noteTitle(bag, { ref, ...title, seat: 'center', follow: { kind: 'arrow', ref: ref.split('@')[0], at, index, x, y } });
 }
 
-function cornerMarks([left, bottom, width, length]: Box, boundary: string, library: Map<string, LibraryEntry>): PlacedMark[] {
+function cornerMarks([left, bottom, width, length]: Box, boundary: string, library: Map<string, LibraryEntry>, ppm: number): PlacedMark[] {
   if (!boundary) return [];
   let entry: LibraryEntry | undefined;
   for (const item of library.values()) {
-    if ((item.id === boundary || item.name === boundary || item.id === qualify('object', boundary)) && item.svgs.length) {
+    if ((item.id === boundary || item.name === boundary || item.id === qualify('equipement', boundary)) && item.svgs.length) {
       entry = item;
       break;
     }
@@ -2472,79 +2477,17 @@ function cornerMarks([left, bottom, width, length]: Box, boundary: string, libra
   const viewBox = face?.viewBox;
   const right = left + width;
   const top = bottom + length;
+  const extent = realExtent(face?.size, parsedBox(viewBox || ''), ppm);
+  const pixels = Boolean(face?.size?.displayW || face?.size?.displayH) || undefined;
   const spots: [number, number][] = [[left, bottom], [right, bottom], [left, top], [right, top]];
-  return spots.map(([x, y]) => ({ svg, viewBox, x, y }));
+  return spots.map(([x, y]) => ({ svg, viewBox, x, y, ux: extent.ux, uy: extent.uy, w: extent.w, h: extent.h, pixels }));
 }
-interface GlyphPlayer {
-  real?: number;
-  min?: number;
-  svg?: string;
-  ux?: number;
-  radius?: number;
-}
-
-/** Plus petit écart entre deux joueurs, en mètres. 0 s'il n'y a pas de paire. */
-function playerCrowd(players: { x: number; y: number }[]): number {
-  let best = 0;
-  for (let i = 0; i < players.length; i++) {
-    for (let j = i + 1; j < players.length; j++) {
-      const gap = Math.hypot(players[i].x - players[j].x, players[i].y - players[j].y);
-      if (gap < 0.001) continue;
-      if (!best || gap < best) best = gap;
-    }
-  }
-  return best;
-}
-
-/**
- * Agrandissement d'un joueur.
- * Le numéro suit `label`, ou `text` quand `label` est absent.
- * Le rond affiché reste sous 90 % du plus petit écart, sans passer sous la part `$size.min`.
- */
-function playerGlyph(player: GlyphPlayer, span: number, view: View | undefined, crowd: number): number {
-  const unit = player.ux ?? 1;
-  const real = player.real ?? 0;
-  const fontReal = smallestFont(player.svg || '') * unit;
-  let share = 1;
-  if (player.min !== undefined && player.min > 0 && real > 0 && span > 0) {
-    share = Math.max(share, (player.min * span) / real);
-  }
-  const ppm = view?.ppm ?? 0;
-  const token = view?.rules.token;
-  const label = view?.rules.label ?? view?.rules.text;
-  let factor = share;
-  if (ppm > 0 && real > 0 && token && token > 0) factor = Math.max(factor, token / (ppm * real));
-  if (ppm > 0 && fontReal > 0 && label && label > 0) factor = Math.max(factor, label / (ppm * fontReal));
-  const radius = player.radius ?? playerTokenRadius;
-  if (crowd > 0 && radius > 0) {
-    const cap = (0.9 * crowd) / (2 * radius);
-    if (cap > 0) factor = Math.max(share, Math.min(factor, cap));
-  }
-  return factor;
-}
-
-/** Facteur déjà appliqué aux joueurs. Un ballon proportionnel le reprend tel quel. */
-function playerFactor(players: GlyphPlayer[], span: number, view: View | undefined, crowd: number): number {
-  let factor = 1;
-  for (const token of players) factor = Math.max(factor, playerGlyph(token, span, view, crowd));
-  return factor;
-}
-
-/** Le minimum du ballon est celui de l'élément. Le plancher des jetons ne le réagrandit pas. */
-function ballView(view: View | undefined): View | undefined {
-  if (!view?.rules.token) return view;
-  return { ...view, rules: { ...view.rules, token: undefined } };
-}
-
-function ballScale(ball: { real?: number; min?: number; radius?: number; svg: string; proportion?: boolean }, players: GlyphPlayer[], span: number, view: View | undefined, crowd: number): number {
-  if (ball.proportion) return playerFactor(players, span, view, crowd);
-  return glyphFactor(ball.real ?? 0, ball.min, span, ballView(view), smallestFont(ball.svg) * ((ball.radius ?? ballRadius) / 100));
-}
-
-function viewSpan(markup: string): number {
-  const match = markup.match(/viewBox="\s*[-0-9.]+\s+[-0-9.]+\s+([0-9.]+)/);
-  const width = match ? Number(match[1]) : 0;
-  return width > 0 ? width : 0;
+/** Mètres par unité du tracé. La hauteur réelle, en pixels ou en mètres, fixe l'épaisseur, l'onde et la pointe. */
+function arrowUnit(asset: SvgAsset | undefined, ppm: number): number {
+  if (!asset) return 1;
+  const box = parsedBox(asset.viewBox || '');
+  const extent = realExtent(asset.size, box, ppm);
+  return box && box.h > 0 ? extent.h / box.h : 1;
 }
 
 function round3(value: number): number {
@@ -2591,18 +2534,14 @@ function routeOf(arrow: ArrowMark): number {
 }
 
 /** Un seul tracé, en mètres de scène. Le préréglage est recouvert par le mouvement. */
-function trackArrow(library: Map<string, LibraryEntry>, arrow: ArrowMark, span: number, host: SchemaDoc, presetDoc?: SchemaDoc, mode: PaintMode = 'dark', view?: View): ArrowMark {
+function trackArrow(library: Map<string, LibraryEntry>, arrow: ArrowMark, span: number, host: SchemaDoc, presetDoc?: SchemaDoc, mode: PaintMode = 'dark', ppm = 0): ArrowMark {
   const hidden = arrow.arrow === 'none';
   const presetId = presetIdOf(arrow);
   const preset = presetDoc ?? resolveElement(library, presetId)?.doc;
   const asset = faceOf(resolveElement(library, preset?.id || presetId), {})
     || faceOf(resolveElement(library, 'arrow'), {});
   if (routeOf(arrow) < 0.05 || (!hidden && !asset)) return arrow;
-  const box = parsedBox(asset?.viewBox || '');
-  const extent = realExtent(asset?.size, box);
-  const factor = asset
-    ? glyphFactor(extent.h, resolveMin(host.sizes, preset?.id || presetId, asset.size?.min, undefined), span, view, smallestFont(asset.markup || '') * (extent.h / (box?.h || extent.h)))
-    : 1;
+  const factor = arrowUnit(asset, ppm);
   const spec = hidden ? undefined : preset?.trace ?? preset?.trajectory;
   const params = { ...(asset?.params || {}), ...(preset?.params || {}) };
   const motif = (arrow.motif ?? spec?.motif ?? 'none') as MotifKind;
@@ -2639,7 +2578,7 @@ function trackArrow(library: Map<string, LibraryEntry>, arrow: ArrowMark, span: 
     if (hidden || !path.d || !asset) return kept;
     const entry = resolveElement(library, preset?.id || presetId);
     const resolved = paintFor(entry, asset, {}, {}, library, mode);
-    const width = round3(strokeFloor((arrow.width ?? spec?.width ?? asNum(resolved.thickness ?? params?.width, 0.1)) * factor, 1, view));
+    const width = round3((arrow.width ?? spec?.width ?? asNum(resolved.thickness ?? params?.width, 0.1)) * factor);
     const values: Record<string, string | undefined> = {
       ...resolved,
       thickness: String(width),
@@ -2652,7 +2591,7 @@ function trackArrow(library: Map<string, LibraryEntry>, arrow: ArrowMark, span: 
     const painted = paintDash(dash, width, factor);
     if (painted) values.dash = painted;
     const svg = applyParts(paintArrow(asset.markup, path.d, values), entry, asset, values, library);
-    return { ...kept, head, svg, world: true, angle: 0, glyph: 1 };
+    return { ...kept, head, svg, world: true, angle: 0 };
   } catch (err) {
     if (!(err instanceof TrajectoryError)) throw err;
     return arrow;
@@ -2660,12 +2599,12 @@ function trackArrow(library: Map<string, LibraryEntry>, arrow: ArrowMark, span: 
 }
 
 /** Rayon du jeton tel qu’il est dessiné, en mètres de scène. */
-function tokenRadius(player: PlacedPlayer, span: number, view: View | undefined, crowd: number): number {
-  return (player.radius ?? playerTokenRadius) * playerGlyph(player, span, view, crowd);
+function tokenRadius(player: PlacedPlayer): number {
+  return player.radius ?? playerTokenRadius;
 }
 
 /** Longueur de pointe qui dépasse la fin du trait. Le marqueur est celui du dessin de flèche. */
-function headPast(arrow: ArrowMark, library: Map<string, LibraryEntry>, span: number, host: SchemaDoc, view?: View): number {
+function headPast(arrow: ArrowMark, library: Map<string, LibraryEntry>, span: number, host: SchemaDoc, ppm = 0): number {
   const presetId = presetIdOf(arrow);
   const preset = resolveElement(library, presetId)?.doc;
   const asset = faceOf(resolveElement(library, preset?.id || presetId), {})
@@ -2674,11 +2613,9 @@ function headPast(arrow: ArrowMark, library: Map<string, LibraryEntry>, span: nu
   const spec = preset?.trace ?? preset?.trajectory;
   const head = arrow.head ?? spec?.head ?? 'end';
   if (head !== 'end' && head !== 'both') return 0;
-  const box = parsedBox(asset.viewBox || '');
-  const extent = realExtent(asset.size, box);
-  const factor = glyphFactor(extent.h, resolveMin(host.sizes, preset?.id || presetId, asset.size?.min, undefined), span, view, smallestFont(asset.markup || '') * (extent.h / (box?.h || extent.h)));
+  const factor = arrowUnit(asset, ppm);
   const params = { ...(asset.params || {}), ...(preset?.params || {}) };
-  const width = strokeFloor((arrow.width ?? spec?.width ?? asNum(params.thickness ?? params.width, 0.1)) * factor, 1, view);
+  const width = (arrow.width ?? spec?.width ?? asNum(params.thickness ?? params.width, 0.1)) * factor;
   const markup = asset.markup || '';
   const refX = Number(markup.match(/\brefX="([\d.]+)"/)?.[1]);
   const markerWidth = Number(markup.match(/\bmarkerWidth="([\d.]+)"/)?.[1]);
@@ -2700,11 +2637,11 @@ function lastSpot(arrow: ArrowMark): { x: number; y: number } {
  * La cible reste le centre du joueur. Le trait s'arrête au contour,
  * pour que la pointe et la poignée restent visibles.
  */
-function clearToken(arrow: ArrowMark, players: PlacedPlayer[], span: number, library: Map<string, LibraryEntry>, host: SchemaDoc, view: View | undefined, crowd: number): ArrowMark {
+function clearToken(arrow: ArrowMark, players: PlacedPlayer[], span: number, library: Map<string, LibraryEntry>, host: SchemaDoc, ppm: number): ArrowMark {
   if (arrow.kind !== 'pass' && arrow.kind !== 'shoot') return arrow;
   const who = players.find(player => Math.hypot(player.x - arrow.x2, player.y - arrow.y2) < 0.08);
   if (!who) return arrow;
-  const gap = tokenRadius(who, span, view, crowd) + headPast(arrow, library, span, host, view);
+  const gap = tokenRadius(who) + headPast(arrow, library, span, host, ppm);
   const prev = lastSpot(arrow);
   const dx = arrow.x2 - prev.x;
   const dy = arrow.y2 - prev.y;
@@ -2808,11 +2745,11 @@ function aheadOf(who: { x: number; y: number }, action: ResolvedAction, gap: num
 }
 
 /** Ballon porté : décalé du jeton vers la cible de l'action en cours. */
-function sampleBall(item: SampleBall, bag: PlaceBag, actions: ResolvedAction[], time: number, span: number, crowd: number): PlacedBall {
+function sampleBall(item: SampleBall, bag: PlaceBag, actions: ResolvedAction[], time: number, span: number): PlacedBall {
   const free = item.ref ? bag.freeBalls.find(ball => ball.ref === item.ref) : undefined;
   const radius = free?.radius ?? bag.ballFace.radius;
-  const face: BallFace = free
-    ? { svg: free.svg, viewBox: free.viewBox, radius, radiusY: free.radiusY, real: free.real ?? radius * 2, fit: free.fit, min: free.min, proportion: free.proportion, z: free.z, guard: free.guard }
+    const face: BallFace = free
+    ? { svg: free.svg, viewBox: free.viewBox, radius, radiusY: free.radiusY, real: free.real ?? radius * 2, fit: free.fit, pixels: free.pixels, z: free.z, guard: free.guard }
     : bag.ballFace;
   let x = item.x;
   let y = item.y;
@@ -2829,14 +2766,15 @@ function sampleBall(item: SampleBall, bag: PlaceBag, actions: ResolvedAction[], 
     const next = actions.find(action => action.playerId === carrier && action.end > time)
       || [...actions].reverse().find(action => action.playerId === carrier);
     if (who) {
-      const playerR = (who.radius ?? playerTokenRadius) * playerGlyph(who, span, bag.view, crowd);
-      const ballR = face.radius * ballScale(face, bag.players, span, bag.view, crowd);
+      const playerR = who.radius ?? playerTokenRadius;
+      const ballR = face.radius;
       const gap = ballOnPlayer(playerR, ballR);
       stack = Math.max(face.z ?? 0, (who.z ?? 0) + 1);
       const riding = carryRide(actions, carrier, time);
       let aim = next?.to || leaving?.to;
-      const towardRide = Boolean(riding && aim && Math.hypot(aim.x - riding.to.x, aim.y - riding.to.y) < 0.25);
-      if (towardRide && riding && Math.hypot(aim.x - who.x, aim.y - who.y) < gap / 0.45) aim = aheadOf(who, riding, gap);
+      if (riding && aim && Math.hypot(aim.x - riding.to.x, aim.y - riding.to.y) < 0.25 && Math.hypot(aim.x - who.x, aim.y - who.y) < gap / 0.45) {
+        aim = aheadOf(who, riding, gap);
+      }
       if (aim) {
         const beside = ballBeside(who.x, who.y, aim.x, aim.y, gap);
         x = beside.x;
@@ -2856,13 +2794,38 @@ function sampleBall(item: SampleBall, bag: PlaceBag, actions: ResolvedAction[], 
     radiusY: face.radiusY,
     real: face.real,
     fit: face.fit,
-    min: face.min,
-    proportion: face.proportion,
     z: stack,
     guard: face.guard,
     x,
     y
   });
+}
+
+function writtenDisplay(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+/** `$display` d'un schéma ou d'un terrain. Sur un objet, ces champs sont sa taille en pixels, pas le rectangle. */
+function pageDisplay(doc: SchemaDoc): { width?: number; height?: number } | undefined {
+  if (doc.type && doc.type !== 'pitch') return undefined;
+  const width = writtenDisplay(doc['display-w']);
+  const height = writtenDisplay(doc['display-h']);
+  if (width === undefined && height === undefined) return undefined;
+  return { width, height };
+}
+
+function pitchRect(doc: SchemaDoc, library: Map<string, LibraryEntry>): { width?: number; height?: number } | undefined {
+  const frame = layoutFrame(doc, library);
+  if (!frame) return undefined;
+  const entry = resolveElement(library, frame.id);
+  const width = writtenDisplay(inheritedValue(entry, library, 'display-w'));
+  const height = writtenDisplay(inheritedValue(entry, library, 'display-h'));
+  if (width === undefined && height === undefined) return undefined;
+  return { width, height };
+}
+
+function hostScale(doc: SchemaDoc, library: Map<string, LibraryEntry>, widthM: number, lengthM: number, base?: DisplaySize): SceneDisplay {
+  return displayScale(resolveDisplay(base, pitchRect(doc, library), pageDisplay(doc)), widthM, lengthM);
 }
 
 export function buildScene(
@@ -2873,22 +2836,23 @@ export function buildScene(
   speed?: Partial<ActionSpeed>,
   mode: PaintMode = 'dark',
   thumb = false,
-  view?: View,
+  display?: DisplaySize,
   holdMode = false
 ): Scene {
   const clock = typeof time === 'number' && Number.isFinite(time) ? Math.max(0, time) : 0;
   const params: ParamSession = session && typeof session === 'object' ? session : {};
   const frame = frameSize(doc, library);
+  const scale = hostScale(doc, library, frame.width, frame.length, display);
   const bag = emptyBag(library, frame.length, params);
   bag.mode = mode;
   bag.holdMode = holdMode;
   bag.thumb = thumb;
   bag.host = doc;
-  bag.view = fitView(view, Math.max(frame.width, frame.length));
+  bag.ppm = scale.ppm;
   const origin = pitchOrigin(doc, library);
   const field: Box = [-origin.x, -origin.y, frame.width, frame.length];
   bag.frame = field;
-  bag.marks.push(...cornerMarks(field, frame.boundary, library));
+  bag.marks.push(...cornerMarks(field, frame.boundary, library, scale.ppm));
   placeDocument(doc, field, IDENTITY, 'full', bag, 0, true);
   const span = Math.max(frame.width, frame.length);
   const played = settlePlay(bag, doc, library, clock, span, paceOf(paceOf(ACTION_SPEED, speed), doc.speed));
@@ -2911,8 +2875,7 @@ export function buildScene(
     duration: played.duration,
     ground: bag.ground,
     titles: finishTitles(bag, played.arrows, doc, frame.width, frame.length, origin.x, origin.y),
-    view: bag.view,
-    crowd: played.crowd
+    display: scale
   };
 }
 
@@ -2963,7 +2926,6 @@ function finishTitles(bag: PlaceBag, arrows: ArrowMark[], doc: SchemaDoc, width:
 
 function settlePlay(bag: PlaceBag, doc: SchemaDoc, library: Map<string, LibraryEntry>, time: number, span: number, speed: ActionSpeed) {
   primeBall(bag);
-  const crowd = playerCrowd(bag.players);
   const play = resolvePlay(
     bag.players.map((player, index) => ({
       id: playKeyOf(player, index),
@@ -2988,14 +2950,14 @@ function settlePlay(bag: PlaceBag, doc: SchemaDoc, library: Map<string, LibraryE
     const end = play.actions.reduce((max, action) => action.playerId === id ? Math.max(max, action.end) : max, 0);
     player.owns = play.holdsAfter(id, end);
   });
-  const drawn = bag.arrows.map(arrow => trackArrow(library, arrow, span, doc, undefined, bag.mode, bag.view));
-  const rides = actionMarks(play.actions, bag.paints, bag.players, time, doc.past === true)
-    .map(arrow => trackArrow(library, clearToken(arrow, bag.players, span, library, doc, bag.view, crowd), span, doc, undefined, bag.mode, bag.view));
+  const rides = actionMarks(play.actions, bag.paints, bag.players, time, doc.past === true);
+  const drawn = bag.arrows.map(arrow => trackArrow(library, arrow, span, doc, undefined, bag.mode, bag.ppm));
+  const painted = rides
+    .map(arrow => trackArrow(library, clearToken(arrow, bag.players, span, library, doc, bag.ppm), span, doc, undefined, bag.mode, bag.ppm));
   return {
-    arrows: [...drawn, ...rides],
-    balls: sample.balls.map(item => sampleBall(item, bag, play.actions, time, span, crowd)),
-    duration: play.duration,
-    crowd
+    arrows: [...drawn, ...painted],
+    balls: sample.balls.map(item => sampleBall(item, bag, play.actions, time, span)),
+    duration: play.duration
   };
 }
 
@@ -3038,7 +3000,7 @@ function resizeHandles(x: number, y: number, w: number, h: number, size: number)
   return spot('x', x + w, y + h / 2) + spot('y', x + w / 2, y + h) + spot('xy', x + w, y + h);
 }
 
-function markFrame(mark: PlacedMark, u: number, glyph: number): string {
+function markFrame(mark: PlacedMark, u: number): string {
   if (!mark.ref) return '';
   const pad = chrome.pad * u;
   let x: number;
@@ -3047,14 +3009,14 @@ function markFrame(mark: PlacedMark, u: number, glyph: number): string {
   let h: number;
   if (mark.box && mark.w && mark.h) {
     const frame = frameOfSize(mark.box, mark.w, mark.h);
-    x = frame.x * glyph - pad;
-    y = frame.y * glyph - pad;
-    w = frame.w * glyph + pad * 2;
-    h = frame.h * glyph + pad * 2;
+    x = frame.x - pad;
+    y = frame.y - pad;
+    w = frame.w + pad * 2;
+    h = frame.h + pad * 2;
   } else {
     const box = markExtent(mark.svg);
-    const ux = (mark.ux ?? 1) * glyph;
-    const uy = (mark.uy ?? 1) * glyph;
+    const ux = mark.ux ?? 1;
+    const uy = mark.uy ?? 1;
     const minX = (box ? box.minX : -0.6) * ux;
     const minY = (box ? box.minY : -0.6) * uy;
     const maxX = (box ? box.maxX : 0.6) * ux;
@@ -3215,17 +3177,14 @@ function frameOf(scene: Scene): { left: number; right: number; top: number; bott
     bottom = Math.max(bottom, gap + pad - y);
     top = Math.max(top, y + pad - scene.length + gap);
   };
-  const span = Math.max(scene.width, scene.length);
   for (const mark of scene.marks) {
     const box = markExtent(mark.svg);
     if (!box) {
       cover(mark.x, mark.y);
       continue;
     }
-    const unit = mark.ux ?? 1;
-    const factor = glyphFactor(mark.real ?? 0, mark.min, span, scene.view, smallestFont(mark.svg) * unit);
-    const ux = unit * factor;
-    const uy = (mark.uy ?? 1) * factor;
+    const ux = mark.ux ?? 1;
+    const uy = mark.uy ?? 1;
     const angle = (mark.angle || 0) * Math.PI / 180;
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
@@ -3262,13 +3221,14 @@ function frameOf(scene: Scene): { left: number; right: number; top: number; bott
 }
 
 /** Forme sans terrain : objets dans le repère du fichier, sans rectangle. */
-function piecesScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, session: ParamSession = {}, speed?: Partial<ActionSpeed>, mode: PaintMode = 'dark', thumb = false, view?: View): Scene {
-  const sample = composePieces(doc, library, 1, session, mode, thumb);
+function piecesScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, session: ParamSession = {}, speed?: Partial<ActionSpeed>, mode: PaintMode = 'dark', thumb = false, display?: DisplaySize): Scene {
+  const frame = frameSize(doc, library);
+  const scale = hostScale(doc, library, frame.width, frame.length, display);
+  const sample = composePieces(doc, library, 1, session, mode, thumb, scale.ppm);
   const span = spanOf(sample);
   const reach = reachOf(sample);
   const side = span > 0.001 ? Math.max(1, reach * 3 / span) : Math.max(1, reach * 2);
-  const fitted = fitView(view, Math.max(side, 1));
-  const bag = !fitted && side === 1 ? sample : composePieces(doc, library, side, session, mode, thumb, fitted);
+  const bag = side === 1 ? sample : composePieces(doc, library, side, session, mode, thumb, scale.ppm);
   const played = settlePlay(bag, doc, library, 0, Math.max(side, 1), paceOf(paceOf(ACTION_SPEED, speed), doc.speed));
   return {
     width: side,
@@ -3287,16 +3247,16 @@ function piecesScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, session
     duration: played.duration,
     ground: bag.ground,
     titles: finishTitles(bag, played.arrows, doc, side, side),
-    view: bag.view
+    display: scale
   };
 }
 
-function composePieces(doc: SchemaDoc, library: Map<string, LibraryEntry>, side: number, session: ParamSession = {}, mode: PaintMode = 'dark', thumb = false, view?: View): PlaceBag {
+function composePieces(doc: SchemaDoc, library: Map<string, LibraryEntry>, side: number, session: ParamSession = {}, mode: PaintMode = 'dark', thumb = false, ppm = 0): PlaceBag {
   const self = entryOf(library, doc);
   const bag = emptyBag(library, side, session);
   bag.mode = readMode(doc) || mode;
   bag.thumb = thumb;
-  bag.view = view;
+  bag.ppm = ppm;
   bag.host = doc;
   bag.docs.push(callDefaults(doc));
   const params = paramsOf(bag, self, leafOf(doc.id), {});
@@ -3355,9 +3315,9 @@ function thumbSpan(width: number, height: number): { w: number; h: number } {
 }
 
 /** Flèche de démonstration, environ 5 m, avec la géométrie du préréglage. */
-function arrowDemo(doc: SchemaDoc, library: Map<string, LibraryEntry>, mode: PaintMode = 'dark', view?: View): Scene {
-  const host: SchemaDoc = { ...doc, sizes: doc.sizes ?? { scale: 0 } };
-  const fitted = fitView(view, 9);
+function arrowDemo(doc: SchemaDoc, library: Map<string, LibraryEntry>, mode: PaintMode = 'dark', display?: DisplaySize): Scene {
+  const frame = frameSize(doc, library);
+  const scale = hostScale(doc, library, frame.width, frame.length, display);
   const spec = doc.trace ?? doc.trajectory;
   return {
     width: 9,
@@ -3384,34 +3344,34 @@ function arrowDemo(doc: SchemaDoc, library: Map<string, LibraryEntry>, mode: Pai
       neck: spec?.neck,
       head: spec?.head,
       curve: spec?.curve
-    }, 9, host, doc, mode, fitted)],
+    }, 9, doc, doc, mode, scale.ppm)],
     balls: [],
     duration: 0,
-    view: fitted
+    display: scale
   };
 }
 
 /** Aperçu d’un élément, selon son identifiant. Le fichier reste la seule copie sur disque. */
-export function elementScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, time = 0, _progress = 0, picks = false, session: ParamSession = {}, speed?: Partial<ActionSpeed>, mode: PaintMode = 'dark', thumb = false, view?: View): string {
-  return elementPicture(doc, library, time, picks, session, speed, mode, thumb, view).svg;
+export function elementScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, time = 0, _progress = 0, picks = false, session: ParamSession = {}, speed?: Partial<ActionSpeed>, mode: PaintMode = 'dark', thumb = false, display?: DisplaySize): string {
+  return elementPicture(doc, library, time, picks, session, speed, mode, thumb, display).svg;
 }
 
 /** Dessin d’un élément et ses textes, issus de la même scène. */
-export function elementPicture(doc: SchemaDoc, library: Map<string, LibraryEntry>, time = 0, picks = false, session: ParamSession = {}, speed?: Partial<ActionSpeed>, mode: PaintMode = 'dark', thumb = false, view?: View): { svg: string; titles: PlacedTitle[] } {
+export function elementPicture(doc: SchemaDoc, library: Map<string, LibraryEntry>, time = 0, picks = false, session: ParamSession = {}, speed?: Partial<ActionSpeed>, mode: PaintMode = 'dark', thumb = false, display?: DisplaySize): { svg: string; titles: PlacedTitle[] } {
   const behavior = behaviorOf(doc, library);
   const field = frameCall(doc, library);
   const clock = typeof time === 'number' && Number.isFinite(time) ? time : 0;
   if (thumb && !field && guideCall(doc, library) && !behavior.frame && !behavior.wash) {
-    const scene = piecesScene(doc, library, session, speed, mode, thumb, view);
+    const scene = piecesScene(doc, library, session, speed, mode, thumb, display);
     return { svg: stripXml(renderSvg(scene, picks, false)), titles: scene.titles || [] };
   }
-  if (behavior.trace) return { svg: stripXml(renderSvg(arrowDemo(doc, library, mode, view), picks, false)), titles: [] };
+  if (behavior.trace) return { svg: stripXml(renderSvg(arrowDemo(doc, library, mode, display), picks, false)), titles: [] };
   if (behavior.frame || behavior.wash || behavior.inheritOrigin || field) {
-    const scene = buildScene(doc, library, clock, session, speed, mode, thumb, view);
+    const scene = buildScene(doc, library, clock, session, speed, mode, thumb, display);
     return { svg: stripXml(renderSvg(scene, picks)), titles: scene.titles || [] };
   }
   if (behavior.insert === 'group' || behavior.fill || hasPlaceable(doc, library)) {
-    const scene = field ? buildScene(doc, library, clock, session, speed, mode, thumb, view) : piecesScene(doc, library, session, speed, mode, thumb, view);
+    const scene = field ? buildScene(doc, library, clock, session, speed, mode, thumb, display) : piecesScene(doc, library, session, speed, mode, thumb, display);
     return { svg: stripXml(renderSvg(scene, picks, Boolean(field))), titles: scene.titles || [] };
   }
   if (doc.type === 'sample') {
@@ -3440,7 +3400,9 @@ export function elementPicture(doc: SchemaDoc, library: Map<string, LibraryEntry
   });
   const asset = faceOf(self, params);
   const box = asset ? parsedBox(asset.viewBox) : null;
-  const extent = realExtent(asset?.size, box);
+  const frame = frameSize(doc, library);
+  const scale = hostScale(doc, library, frame.width, frame.length, display);
+  const extent = realExtent(asset?.size, box, scale.ppm);
   const presetW = num(doc.width, 0);
   const presetH = num(doc.length, 0);
   const stretch = hasStretch(asset?.stretch);
@@ -3464,10 +3426,7 @@ export function elementPicture(doc: SchemaDoc, library: Map<string, LibraryEntry
     if (value !== undefined) values[key] = String(value);
   }
   const markup = applyParts(drawn?.markup || asset?.markup || '', self, asset, values, library);
-  const span = [w, h].every(value => value > 0) ? Math.max(w, h) : 1;
-  const fitted = fitView(view, span);
-  const ink = raiseText(raiseStrokes(markup, 1, fitted), 1, fitted);
-  return { svg: `<svg viewBox="${viewBox}" xmlns="http://www.w3.org/2000/svg">${bg}${ink}</svg>`, titles: [] };
+  return { svg: `<svg viewBox="${viewBox}" xmlns="http://www.w3.org/2000/svg" data-ppm="${scale.ppm}">${bg}${markup}</svg>`, titles: [] };
 }
 
 /** Cadre collé au dessin, trait compris, sans marge. */
@@ -3517,73 +3476,9 @@ function framePreview(svg: string): string {
   }
 }
 
-function inheritedStroke(node: Element): number {
-  let current: Element | null = node;
-  while (current) {
-    const value = Number(current.getAttribute('stroke-width'));
-    if (value > 0) return value;
-    current = current.parentElement;
-  }
-  return 0;
-}
-
-/**
- * Pose chaque trait à `line` pixels une fois le cadre connu.
- * Le plancher calculé avant le cadrage dépassait cette taille.
- */
-function fitThumbStrokes(svg: string, pixels: number, line: number): string {
-  if (typeof document === 'undefined' || typeof DOMParser === 'undefined') {
-    const parts = svg.match(/\bviewBox="([^"]+)"/)?.[1]?.trim().split(/[\s,]+/).map(Number) ?? [];
-    const long = Math.max(parts[2] || 0, parts[3] || 0);
-    if (!(long > 0)) return svg;
-    return raiseStrokes(svg, 1, { ppm: pixels / long, rules: { line } });
-  }
-  const parsed = new DOMParser().parseFromString(svg, 'image/svg+xml');
-  const root = parsed.documentElement;
-  if (!(root instanceof SVGSVGElement) || parsed.querySelector('parsererror')) return svg;
-  root.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-  root.style.cssText = `position:fixed;left:0;top:0;width:${pixels}px;height:${pixels}px;visibility:hidden;pointer-events:none`;
-  document.body.appendChild(root);
-  try {
-    for (const node of root.querySelectorAll('path, line, polyline, polygon, rect, circle, ellipse')) {
-      if (!(node instanceof SVGGraphicsElement) || node.closest('defs') || node.classList.contains('fc-ground')) continue;
-      const width = inheritedStroke(node);
-      if (!(width > 0)) continue;
-      const matrix = node.getScreenCTM();
-      const scale = matrix ? Math.hypot(matrix.a, matrix.b) : 0;
-      if (!(scale > 0)) continue;
-      const next = line / scale;
-      const dash = node.getAttribute('stroke-dasharray');
-      node.setAttribute('stroke-width', String(round3(next)));
-      if (dash && dash !== 'none') {
-        const factor = next / width;
-        node.setAttribute('stroke-dasharray', dash.split(/[\s,]+/).map(part => {
-          const n = Number(part);
-          return Number.isFinite(n) ? String(round3(n * factor)) : part;
-        }).join(' '));
-      }
-    }
-    root.removeAttribute('style');
-    return root.outerHTML;
-  } finally {
-    root.remove();
-  }
-}
-
-/** Vignette : le fond disparaît, le dessin est cadré, et les traits tiennent dans `line` pixels. */
-export function thumbSvg(svg: string, pixels = 0, rules?: View['rules']): string {
-  const framed = framePreview(svg.replace(/<rect\b[^>]*\bfc-ground\b[^>]*\/?>/g, ''));
-  const line = rules?.line;
-  if (!(pixels > 0) || !(line && line > 0)) return framed;
-  return fitThumbStrokes(framed, pixels, line);
-}
-
-/** La scène de vignette garde les jetons, pas le plancher de trait : il se pose après le cadrage. */
-function thumbSceneView(view: View | undefined): View | undefined {
-  if (!view) return undefined;
-  const rules = { ...view.rules };
-  delete rules.line;
-  return { ...view, rules };
+/** Vignette : le fond disparaît, le dessin est cadré. */
+export function thumbSvg(svg: string): string {
+  return framePreview(svg.replace(/<rect\b[^>]*\bfc-ground\b[^>]*\/?>/g, ''));
 }
 
 /** Couleur de fond écrite sur un schéma qui contient un terrain. */
@@ -3663,14 +3558,14 @@ function previewSession(callType: string, args: Record<string, unknown>): ParamS
 }
 
 /** Vignette d’un appel, cadrée sur le dessin. `mode` est celui de l’interface quand rien d’autre ne décide. */
-export function callPreview(callType: string, args: Record<string, unknown>, library: Map<string, LibraryEntry>, mode: PaintMode = 'dark', view?: View): string {
+export function callPreview(callType: string, args: Record<string, unknown>, library: Map<string, LibraryEntry>, mode: PaintMode = 'dark', display?: DisplaySize): string {
   try {
     const entry = resolveElement(library, callType);
     const doc = entry && previewDocument(entry, library)
       ? previewDoc(entry.doc, args)
       : { version: SCHEMA_VERSION, items: [{ [callType]: args } as ItemSpec] };
-    const drawn = elementScene(doc, library, 0, 0, false, previewSession(callType, args), undefined, mode, true, thumbSceneView(view));
-    return drawn.includes('<svg') ? thumbSvg(drawn, view?.pixels || 0, view?.rules) : '';
+    const drawn = elementScene(doc, library, 0, 0, false, previewSession(callType, args), undefined, mode, true, display);
+    return drawn.includes('<svg') ? thumbSvg(drawn) : '';
   } catch {
     return '';
   }
@@ -4006,17 +3901,15 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
   const height = scene.length + frame.top + frame.bottom;
   const span = Math.max(scene.width, scene.length);
   const u = Math.max(span, 1) / 100;
-  const crowd = scene.crowd ?? playerCrowd(scene.players);
   const playerNodes = scene.players.map(player => {
-    const unit = player.ux ?? 1;
-    const factor = playerGlyph(player, span, scene.view, crowd);
-    const ux = unit * factor;
-    const uy = (player.uy ?? 1) * factor;
-    const shown = (player.radius ?? playerTokenRadius) * factor;
+    const ux = player.ux ?? 1;
+    const uy = player.uy ?? 1;
+    const shown = player.radius ?? playerTokenRadius;
     const angle = player.angle || 0;
     const face = picks ? paramAttrs(player) : '';
     const held = player.fixed ? ' data-fixed="1"' : '';
-    const drawn = wrapUpright(raiseStrokes(player.svg, Math.abs(ux) || 1, scene.view), player.upright, angle, ux, -uy);
+    const px = player.pixels ? ' data-px="1"' : '';
+    const drawn = wrapUpright(player.svg, player.upright, angle, ux, -uy);
     const ringShown = picks && !player.fixed
       ? ring(player, 'player', Math.max(chrome.ring * u, shown + chrome.ringPad * u), u)
       : '';
@@ -4024,7 +3917,7 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     return {
       z: player.z ?? 0,
       ref: player.ref || '',
-      markup: `<g transform="translate(${player.x} ${player.y}) rotate(${angle})" data-x="${player.x}" data-y="${player.y}" data-link="${escAttr(player.id)}" data-owns="${player.owns ? 1 : 0}" data-ball="${player.ball ? 1 : 0}" data-angle="${angle}" data-radius="${shown}"${placed}${face}${held}${picks && !player.fixed ? pickAttrs(player, 'player') : ''}>
+      markup: `<g transform="translate(${player.x} ${player.y}) rotate(${angle})" data-x="${player.x}" data-y="${player.y}" data-link="${escAttr(player.id)}" data-owns="${player.owns ? 1 : 0}" data-ball="${player.ball ? 1 : 0}" data-angle="${angle}" data-radius="${shown}"${placed}${px}${face}${held}${picks && !player.fixed ? pickAttrs(player, 'player') : ''}>
       <g transform="scale(${ux} ${-uy})">${drawn}</g>
     </g>${ringShown}`
     };
@@ -4037,21 +3930,14 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
   const markNodes = scene.marks.map(mark => {
     const angle = mark.posed ? 0 : (mark.angle || 0);
     const heading = mark.heading ?? mark.angle ?? 0;
-    const unit = mark.ux ?? 1;
-    const factor = glyphFactor(mark.real ?? 0, mark.min, span, scene.view, smallestFont(mark.svg) * unit);
-    const frame = picks && mark.ref ? markFrame(mark, u, factor) : '';
+    const ux = mark.ux ?? 1;
+    const uy = mark.uy ?? 1;
+    const px = mark.pixels ? ' data-px="1"' : '';
+    const frame = picks && mark.ref ? markFrame(mark, u) : '';
     const rules = mark.box
       ? ` data-vx="${mark.box.x}" data-vy="${mark.box.y}" data-vw="${mark.box.w}" data-vh="${mark.box.h}" data-stretch-x="${escAttr(mark.stretch?.x || '')}" data-stretch-y="${escAttr(mark.stretch?.y || '')}" data-mw="${mark.w ?? ''}" data-mh="${mark.h ?? ''}"${mark.relative ? ` data-rel="1" data-sx="${mark.sx ?? 0}" data-sy="${mark.sy ?? 0}"` : ''}`
       : '';
-    const ux = unit * factor;
-    const uy = (mark.uy ?? 1) * factor;
-    const inkOf = (markup: string) => wrapUpright(
-      raiseStrokes(markup, Math.abs(ux) || 1, scene.view),
-      mark.upright,
-      angle,
-      ux,
-      -uy
-    );
+    const inkOf = (markup: string) => wrapUpright(markup, mark.upright, angle, ux, -uy);
     const drawn = mark.poses?.length
       ? mark.poses.map(pose => {
         const hidden = pose.angle === mark.pose ? '' : ' display="none"';
@@ -4063,7 +3949,7 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     return {
       z: mark.z ?? 0,
       ref: mark.ref || '',
-      markup: `<g transform="translate(${mark.x} ${mark.y}) rotate(${angle})" data-x="${mark.x}" data-y="${mark.y}" data-angle="${heading}"${mark.posed ? ' data-baked="1"' : ''}${mark.link ? ` data-link="${escAttr(mark.link)}"` : ''}${quiet} data-glyph="${factor}" data-ux="${mark.ux ?? 1}" data-uy="${mark.uy ?? 1}" data-min="${mark.min ?? 0}" data-span="${span}" data-u="${u}"${rules}${held}${picks && !mark.fixed ? paramAttrs(mark) + pickAttrs(mark, 'mark') : ''}>
+      markup: `<g transform="translate(${mark.x} ${mark.y}) rotate(${angle})" data-x="${mark.x}" data-y="${mark.y}" data-angle="${heading}"${mark.posed ? ' data-baked="1"' : ''}${mark.link ? ` data-link="${escAttr(mark.link)}"` : ''}${quiet} data-ux="${mark.ux ?? 1}" data-uy="${mark.uy ?? 1}"${px} data-u="${u}"${rules}${held}${picks && !mark.fixed ? paramAttrs(mark) + pickAttrs(mark, 'mark') : ''}>
       <g data-draw="1" transform="scale(${ux} ${-uy})">${drawn}</g>${frame}
     </g>`
     };
@@ -4079,17 +3965,16 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     markup: arrowKnots(arrow, u)
   })) : [];
   const ballNodes = scene.balls.map(ball => {
-    const factor = ballScale(ball, scene.players, span, scene.view, crowd);
-    const shown = (ball.radius ?? ballRadius) * factor;
-    const shownY = (ball.radiusY ?? ball.radius ?? ballRadius) * factor;
-    const body = ballMarkup(ball.x, ball.y, picks && !ball.fixed, raiseStrokes(ball.svg, shown / 100, scene.view), shown, shownY, ball.fit)
+    const shown = ball.radius ?? ballRadius;
+    const shownY = ball.radiusY ?? ball.radius ?? ballRadius;
+    const body = ballMarkup(ball.x, ball.y, picks && !ball.fixed, ball.svg, shown, shownY, ball.fit)
       .replace('<g', `<g${rankAttrs(ball.z ?? 0, ball.guard === true)}${ball.fixed ? ' data-fixed="1"' : ''}`);
     const halo = picks && ball.ref && !ball.fixed
       ? ring(ball, 'player', Math.max(chrome.ballRing * u, Math.max(shown, shownY) + chrome.ballPad * u), u)
       : '';
     return { z: ball.z ?? 0, ref: ball.ref || '', markup: `${body}${halo}` };
   });
-  const meta = ` data-left="${frame.left}" data-top="${frame.top}" data-length="${scene.length}"`;
+  const meta = ` data-left="${frame.left}" data-top="${frame.top}" data-width="${scene.width}" data-length="${scene.length}"${scene.display ? ` data-ppm="${scene.display.ppm}"` : ''}`;
   const named = scene.ground ? ` data-ground="${escAttr(scene.ground)}"` : '';
   const bare = ground ? '' : ' class="fc-bare"';
   const spread = Math.max(width, height, 1) * 40;
@@ -4103,7 +3988,7 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     const names = scene.library;
     const add = (z: number, ref: string, markup: string) => {
       if (!markup) return;
-      const id = ref.split('/').filter(Boolean).pop() || '';
+      const id = callAt(ref)?.id || '';
       const entry = names && id ? resolveElement(names, id) : undefined;
       frags.push({ z, ref, space: 'world', markup, band: names ? bandOf(entry, names) : 2, seq: frags.length });
     };
@@ -4123,7 +4008,7 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     body = `<g transform="translate(${frame.left} ${frame.top})">${scene.drawing}</g>
   <g transform="translate(${frame.left} ${frame.top + scene.length}) scale(1 -1)">
     ${zoneNodes.map(node => node.markup).join('')}
-    ${raiseText(raiseStrokes(scene.ink, 1, scene.view), 1, scene.view)}
+    ${scene.ink}
     ${markNodes.map(node => node.markup).join('')}
     ${arrowNodes.map(node => node.markup).join('')}
     ${playerNodes.map(node => node.markup).join('')}

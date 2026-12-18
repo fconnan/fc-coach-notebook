@@ -11,18 +11,16 @@ export interface StretchSpec {
   y?: string;
 }
 
-/** Taille réelle du viewBox, en mètres, et minimum lisible en part du grand côté. */
+/** Taille du viewBox. Les pixels l'emportent sur les mètres dès qu'un côté est écrit. */
 export interface SizeSpec {
+  /** Largeur réelle, en mètres. Ignorée si `displayW` est écrit. */
   realW?: number;
+  /** Hauteur réelle, en mètres. Ignorée si `displayH` est écrit. */
   realH?: number;
-  /** 0,035 pour 3,5 %. 0, ou absent, garde la taille réelle. */
-  min?: number;
-}
-
-/** Règles d’affichage d’un schéma. `scale` multiplie les minimums ; une clé d’élément les surcharge. */
-export interface SizeRules {
-  scale?: number;
-  [element: string]: number | string | undefined;
+  /** Largeur en pixels du display. Devient des mètres par `px / ppm`. */
+  displayW?: number;
+  /** Hauteur en pixels du display. Devient des mètres par `px / ppm`. */
+  displayH?: number;
 }
 
 export interface SvgAsset {
@@ -36,7 +34,7 @@ export interface SvgAsset {
   viewBox: string;
   /** Bandes d’étirement, lues sur le YAML de l’élément. */
   stretch?: StretchSpec;
-  /** Taille réelle et minimum lisible, lus sur le YAML de l’élément. */
+  /** Taille réelle, lue sur le YAML de l’élément. */
   size?: SizeSpec;
   /** Étirement à la pose. `ratio` garde les proportions, `free` déforme. Absent : pas de poignées. */
   fit?: 'ratio' | 'free';
@@ -57,7 +55,7 @@ export interface SchemaDoc {
   version?: string;
   /** Genre, posé à la lecture depuis le nom du fichier : object, pitch, shape, formation, zone. */
   type?: string;
-  /** Identifiant pointé, posé à la lecture : object.ball. Il n’est pas enregistré. */
+  /** Identifiant pointé, posé à la lecture : equipement.ball. Il n’est pas enregistré. */
   id?: string;
   /** Sur un exercice, le titre. Sur un élément, le nom affiché. Écrit juste après `version`. */
   name?: string;
@@ -80,12 +78,10 @@ export interface SchemaDoc {
   past?: boolean;
   /** `false` cache le numéro sur le jeton. Absent, il s'affiche. Le numéro reste l'adresse d'une passe. */
   numbers?: boolean;
-  /** Minimums d'affichage, en pixels. Une clé absente laisse le réglage de l'application. */
-  visibility?: {
-    schema?: { line?: number; text?: number; token?: number; label?: number };
-    thumb?: { line?: number; text?: number; token?: number; label?: number };
-    print?: { line?: number; text?: number; token?: number; label?: number };
-  };
+  /** Largeur du display, en pixels. Sur un schéma ou un terrain, le rectangle. Sur un objet, sa taille à l'écran. */
+  'display-w'?: number;
+  /** Hauteur du display, en pixels. */
+  'display-h'?: number;
   /** Paramètres déclarés et leur valeur. Une entrée, une clé. */
   parameters?: Array<Record<string, string | number>>;
   /** Valeurs conditionnelles `p=v`. Les groupes nommés des paramètres règlent les appels. */
@@ -98,8 +94,6 @@ export interface SchemaDoc {
   'real-w'?: number;
   /** Hauteur réelle du viewBox, en mètres. */
   'real-h'?: number;
-  /** Minimum lisible, en part du grand côté. `1.6%` ou `0`. */
-  'min-size'?: number | string;
   /** Bandes horizontales : fixed, stretch ou repeat(pas). */
   'stretch-x'?: string;
   /** Bandes verticales. */
@@ -122,6 +116,8 @@ export interface SchemaDoc {
   guide?: string;
   /** Inclinaison de la page, en degrés, de 0 à 60. */
   perspective?: number;
+  /** Quart de tour de la page : 0 ou 270. */
+  pivot?: number;
   /** Peint le rectangle. Une zone qui en contient d’autres ne se peint que posée sur un schéma. */
   wash?: boolean;
   /** Jeton, ballon tenu, ou flèche d’action. Une flèche de dessin n’a pas d’acteur. */
@@ -136,14 +132,16 @@ export interface SchemaDoc {
   hidden?: boolean;
   /** Couche de dessin. 0 terrain, 1 zone, 2 le reste. L’ordre dans la couche reste `z-index`. */
   band?: number;
+  /** Rang du bloc de cette famille à l’écriture. Il ne change pas l’ordre de dessin. */
+  'block-order'?: number;
+  /** Rang du bloc `$group`, lu sur `object`. */
+  'block-group'?: number;
+  /** Rang du bloc `$draw`, lu sur `object`. */
+  'block-draw'?: number;
   /** Place des boutons. `right`, `right.groupe`, `bottom` ou `bottom.groupe`. */
   toolbar?: Record<string, string>;
-  /** Ancien identifiant encore accepté, par exemple `object.ball`. */
-  alias?: string;
   /** id des parties du dessin qui gardent l'horizontale quand l'objet tourne. */
   upright?: string[];
-  /** Affichage des objets de ce schéma. `scale: 0` laisse tout à la taille réelle. */
-  sizes?: SizeRules;
   viewBox?: string;
   /** Tracé d’une flèche. Une clé posée sur la flèche le recouvre. */
   trace?: TraceSpec;
@@ -215,10 +213,12 @@ export interface CallArgs {
   w?: number;
   h?: number;
   angle?: number;
-  /** Minimum lisible de cet objet, en part du grand côté. 5% ou 0. */
-  'min-size'?: number | string;
   'real-w'?: number;
   'real-h'?: number;
+  /** Largeur de cette pose, en pixels du display. */
+  'display-w'?: number;
+  /** Hauteur de cette pose, en pixels du display. */
+  'display-h'?: number;
   'stretch-x'?: string;
   'stretch-y'?: string;
   upright?: string[];
@@ -416,7 +416,7 @@ export interface ActionSpec {
 
 export interface LibraryEntry {
   id: string;
-  /** Premier segment de l’identifiant : object, pitch, shape, formation, zone. */
+  /** Famille : pitch, zone, setup, equipement, formation, player, arrow, sample. */
   type: string;
   /** Reste de l’identifiant : ball, rect-20x15. */
   name: string;
@@ -457,8 +457,12 @@ export interface PlacedPlayer {
   radius?: number;
   /** Grand côté réel, en mètres. */
   real?: number;
-  /** Minimum lisible déjà multiplié par le facteur du schéma. */
-  min?: number;
+  /** Largeur réelle, en mètres. */
+  realW?: number;
+  /** Hauteur réelle, en mètres. */
+  realH?: number;
+  /** La taille vient de pixels du display. Un redimensionnement réécrit `$display`. */
+  pixels?: boolean;
   /** Poignées de la sélection. Absent : aucune. */
   fit?: 'ratio' | 'free';
   /** id des parties du dessin qui gardent l'horizontale. */
@@ -514,8 +518,8 @@ export interface PlacedMark {
   link?: string;
   /** Grand côté réel, en mètres. */
   real?: number;
-  /** Minimum lisible déjà multiplié par le facteur du schéma. */
-  min?: number;
+  /** La taille vient de pixels du display. Un redimensionnement réécrit `$display`. */
+  pixels?: boolean;
   /** Poignées de la sélection. Absent : aucune. */
   fit?: 'ratio' | 'free';
   /** id des parties du dessin qui gardent l'horizontale. */
@@ -561,8 +565,6 @@ export interface ArrowMark {
   svg?: string;
   /** Orientation dans le repère du schéma, en degrés. */
   angle?: number;
-  /** Agrandissement d’affichage, appliqué après l’étirement. */
-  glyph?: number;
   /** Préréglage arrow.*, s'il diffère du type de mouvement. `none` ne dessine pas le trait. */
   arrow?: string;
   /** Motif résolu : sine et zigzag portent une onde. */
@@ -655,10 +657,8 @@ export interface Scene {
   duration: number;
   /** Couleur du fond quand le schéma contient un terrain. */
   ground?: string;
-  /** Échelle du rendu, quand une surface impose des minimums en pixels. */
-  view?: { ppm: number; pixels?: number; rules: { line?: number; text?: number; token?: number; label?: number } };
-  /** Plus petit écart entre joueurs à leur position de départ, en mètres. */
-  crowd?: number;
+  /** Display résolu : rectangle en pixels, et pixels par mètre du terrain. */
+  display?: { width: number; height: number; ppm: number };
   /** Textes peints hors du dessin, pour qu’ils ne tournent pas avec la vue. */
   titles?: PlacedTitle[];
   error?: string;
@@ -674,10 +674,9 @@ export interface PlacedBall {
   radius?: number;
   radiusY?: number;
   real?: number;
+  /** La taille vient de pixels du display. */
+  pixels?: boolean;
   fit?: 'ratio' | 'free';
-  min?: number;
-  /** Même agrandissement que les joueurs : la proportion du dessin est gardée. */
-  proportion?: boolean;
   fixed?: boolean;
   locked?: boolean;
   ox?: number;

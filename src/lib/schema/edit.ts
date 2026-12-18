@@ -1,6 +1,8 @@
 import { Document, isMap, isScalar, isSeq, parse, parseDocument, YAMLMap, YAMLSeq } from 'yaml';
-import { bandOf, namedEntry } from './family';
+import { BLOCK_DRAW, BLOCK_GROUP, callAt, isBlockKey, isFamily, listHome } from './blocks';
+import { bandOf, blockRank, namedEntry } from './family';
 import { genreOf } from './items';
+import { compareRef } from './order';
 import { mapPath } from './svgGeometry';
 import { moveShapeKnot, shapeKnots } from '$lib/editor/shapeModel';
 import { isSvgTag, svgAttrsFromYaml, yamlAttrsFromSvg } from './svgShape';
@@ -88,7 +90,18 @@ function listAddress(path: (string | number)[]): { seq: (string | number)[]; ind
   if (path.length >= 2 && typeof path.at(-2) === 'number') {
     return { seq: path.slice(0, -2), index: path.at(-2) as number };
   }
+  if (path.length >= 1 && typeof path.at(-1) === 'number') {
+    return { seq: path.slice(0, -1), index: path.at(-1) as number };
+  }
   return null;
+}
+
+const TEST_BLOCK = /^([^=]+)=([\w.-]+)$/;
+
+function oneKey(node: unknown): { key: string; value: unknown } | null {
+  if (!isMap(node) || node.items.length !== 1 || !isScalar(node.items[0]?.key)) return null;
+  const key = String(node.items[0].key.value ?? '');
+  return key ? { key, value: node.items[0].value } : null;
 }
 
 /** Descend dans la valeur quand l’item n’a qu’une clé, le type. */
@@ -565,27 +578,68 @@ interface EndCall {
   player: { team: string; name: string } | null;
 }
 
+function walkActions(map: YAMLMap, ref: string, visit: (ref: string, args: YAMLMap, tag: string) => void) {
+  const actions = map.get('actions', true);
+  if (!isSeq(actions)) return;
+  actions.items.forEach((action, actionIndex) => {
+    if (!isMap(action)) return;
+    const kind = ACTION_KINDS.find(key => action.has(key));
+    if (!kind) return;
+    const body = action.get(kind, true);
+    if (isMap(body)) visit(`${ref}/actions/${actionIndex}/${kind}`, body, kind);
+  });
+}
+
+function walkBlockEntries(seq: YAMLSeq, family: string, path: string, visit: (ref: string, args: YAMLMap, tag: string) => void) {
+  seq.items.forEach((entry, index) => {
+    if (isScalar(entry) && typeof entry.value === 'string' && entry.value.trim()) {
+      const name = entry.value.trim();
+      visit(`${path}${index}/${name}`, new YAMLMap(), family === BLOCK_DRAW ? name : `${family}.${name}`);
+      return;
+    }
+    const one = oneKey(entry);
+    if (one) {
+      const args = isMap(one.value) ? one.value : new YAMLMap();
+      const ref = `${path}${index}/${one.key}`;
+      const id = family === BLOCK_DRAW ? one.key : one.key === family ? family : `${family}.${one.key}`;
+      visit(ref, args, id);
+      if (family === 'player') walkActions(args, ref, visit);
+      return;
+    }
+    if (isMap(entry)) {
+      const ref = `${path}${index}`;
+      visit(ref, entry, family);
+      if (family === 'player') walkActions(entry, ref, visit);
+    }
+  });
+}
+
+function walkGroupMap(doc: Document, group: YAMLMap, ref: string, visit: (ref: string, args: YAMLMap, tag: string) => void) {
+  const nested = group.get('items', true);
+  if (!isSeq(nested)) return;
+  walkCalls(doc, visit, nested, `${ref}/`);
+}
+
 function walkCalls(doc: Document, visit: (ref: string, args: YAMLMap, tag: string) => void, items: unknown = isMap(doc.contents) ? doc.contents.get('items', true) : undefined, path = '') {
   if (!isSeq(items)) return;
   items.items.forEach((item, index) => {
-    if (!isMap(item) || item.items.length !== 1 || !isScalar(item.items[0]?.key)) return;
-    const tag = String(item.items[0].key.value ?? '');
-    const value = item.items[0]?.value;
-    if (!tag || !isMap(value)) return;
-    const ref = `${path}items/${index}/${tag}`;
-    visit(ref, value, tag);
-    if (tag === 'group') walkCalls(doc, visit, value.get('items', true), `${ref}/`);
-    if (tag === 'player') {
-      const actions = value.get('actions', true);
-      if (!isSeq(actions)) return;
-      actions.items.forEach((action, actionIndex) => {
-        if (!isMap(action)) return;
-        const kind = ACTION_KINDS.find(key => action.has(key));
-        if (!kind) return;
-        const body = action.get(kind, true);
-        if (isMap(body)) visit(`${ref}/actions/${actionIndex}/${kind}`, body, kind);
-      });
+    const one = oneKey(item);
+    if (!one || !isSeq(one.value)) return;
+    const key = one.key;
+    if (TEST_BLOCK.test(key)) {
+      walkCalls(doc, visit, one.value, `${path}items/${index}/${key}/`);
+      return;
     }
+    if (key === BLOCK_GROUP) {
+      one.value.items.forEach((group, groupIndex) => {
+        if (!isMap(group)) return;
+        const ref = `${path}items/${index}/$group/${groupIndex}`;
+        visit(ref, group, 'group');
+        walkGroupMap(doc, group, ref, visit);
+      });
+      return;
+    }
+    if (key === BLOCK_DRAW || isFamily(key)) walkBlockEntries(one.value, key, `${path}items/${index}/${key}/`, visit);
   });
 }
 
@@ -766,20 +820,10 @@ function collectPlayer(node: YAMLMap, ref: string, into: PlayPlayer[]) {
 /** Joueurs du document, dans l'ordre où les passes prennent leur réception. */
 function scriptPlayers(doc: Document): PlayPlayer[] {
   const found: PlayPlayer[] = [];
-  const walk = (items: unknown, path: string) => {
-    if (!isSeq(items)) return;
-    items.items.forEach((item, index) => {
-      if (!isMap(item) || item.items.length !== 1 || !isScalar(item.items[0]?.key)) return;
-      const tag = String(item.items[0].key.value ?? '');
-      const value = item.items[0]?.value;
-      if (!tag || !isMap(value)) return;
-      const ref = `${path}items/${index}/${tag}`;
-      if (tag === 'player') collectPlayer(value, ref, found);
-      if (tag === 'group') walk(value.get('items', true), `${ref}/`);
-    });
-  };
   if (!isMap(doc.contents)) return found;
-  walk(doc.contents.get('items', true), '');
+  walkCalls(doc, (ref, args, tag) => {
+    if (tag === 'player' || tag.startsWith('player.')) collectPlayer(args, ref, found);
+  });
   const players = doc.contents.get('players', true);
   if (isSeq(players)) {
     players.items.forEach((player, index) => {
@@ -1036,6 +1080,11 @@ function removeSeqItem(source: string, seq: YAMLSeq, index: number): string | nu
   if (!span) return null;
   let start = span[0];
   let end = span[1];
+  const dashed = withDash(source, start);
+  if (dashed !== start) {
+    if (source[end] === '\n') end += 1;
+    return source.slice(0, dashed) + source.slice(end);
+  }
   let after = end;
   while (after < source.length && /[ \t]/.test(source[after])) after += 1;
   if (source[after] === ',') {
@@ -1519,37 +1568,68 @@ export function itemAnchor(source: string, ref: string): { x: number; y: number 
   return null;
 }
 
-/** Ajoute un item en fin de `items` (texte avec tiret, comme `itemBody`). */
-export function appendBody(source: string, body: string): { source: string; ref: string } | null {
+export function ensureBlock(doc: Document, family: string, rank: (key: string) => number): { seq: YAMLSeq; index: number } | null {
+  if (!isMap(doc.contents)) return null;
+  let items = doc.contents.get('items', true);
+  if (!isSeq(items)) {
+    items = new YAMLSeq();
+    doc.contents.set('items', items);
+  }
+  for (let i = 0; i < items.items.length; i += 1) {
+    const one = oneKey(items.items[i]);
+    if (one?.key === family && isSeq(one.value)) return { seq: one.value, index: i };
+  }
+  const seq = new YAMLSeq();
+  const block = new YAMLMap();
+  block.set(family, seq);
+  const want = rank(family);
+  let at = items.items.length;
+  for (let i = 0; i < items.items.length; i += 1) {
+    const key = oneKey(items.items[i])?.key || '';
+    if (key && rank(key) > want) {
+      at = i;
+      break;
+    }
+  }
+  items.items.splice(at, 0, block);
+  return { seq, index: at };
+}
+
+function dropEmptyBlocks(seq: YAMLSeq) {
+  for (let i = seq.items.length - 1; i >= 0; i -= 1) {
+    const one = oneKey(seq.items[i]);
+    if (!one || !isSeq(one.value)) continue;
+    if (one.key === BLOCK_GROUP) {
+      for (const group of one.value.items) {
+        if (!isMap(group)) continue;
+        const nested = group.get('items', true);
+        if (isSeq(nested)) dropEmptyBlocks(nested);
+      }
+    }
+    if (one.value.items.length === 0) seq.items.splice(i, 1);
+  }
+}
+
+/** Ajoute une entrée dans le bloc de sa famille. `body` est le texte d’un item, avec son tiret. */
+export function appendBody(source: string, body: string, family = ''): { source: string; ref: string } | null {
+  const trimmed = body.replace(/\s+$/, '').replace(/^\s*-\s?/, '');
+  if (!trimmed || !family || !isBlockKey(family)) return null;
+  let entry: unknown;
+  try { entry = parse(trimmed); } catch { return null; }
   const doc = parseDocument(source);
   if (doc.errors.length || !isMap(doc.contents)) return null;
-  const seq = doc.contents.get('items', true);
-  if (!isSeq(seq)) return null;
-  const trimmed = body.replace(/\s+$/, '');
-  if (!trimmed) return null;
-  let inserted: string;
-  if (!seq.items.length) {
-    const key = doc.contents.items.find(pair => isScalar(pair.key) && pair.key.value === 'items');
-    const keySpan = key ? ownSpan(key.key) : null;
-    if (!keySpan) return null;
-    let at = keySpan[1];
-    while (at < source.length && source[at] !== '\n') at += 1;
-    if (source[at] === '\n') at += 1;
-    inserted = source.slice(0, at) + trimmed + '\n' + source.slice(at);
-  } else {
-    const last = nodeSpan(seq.items[seq.items.length - 1]);
-    if (!last) return null;
-    const gap = source[last[1] - 1] === '\n' ? '' : '\n';
-    inserted = source.slice(0, last[1]) + gap + trimmed + '\n' + source.slice(last[1]);
-  }
-  const again = parseDocument(inserted);
-  if (again.errors.length || !isMap(again.contents)) return null;
-  const next = again.contents.get('items', true);
-  if (!isSeq(next) || !next.items.length) return null;
-  const index = next.items.length - 1;
-  const call = callOf(next.items[index]);
-  if (!call) return null;
-  return { source: inserted, ref: `items/${index}/${call.key}` };
+  const block = ensureBlock(doc, family, key => blockRank(key));
+  if (!block) return null;
+  const node = doc.createNode(entry);
+  block.seq.add(node);
+  let text = doc.toString({ collectionStyle: 'any', lineWidth: 0 });
+  if (!text.endsWith('\n')) text += '\n';
+  text = formatSchema(text);
+  const index = block.seq.items.length - 1;
+  const named = oneKey(node);
+  const scalar = isScalar(node) && node.value != null ? String(node.value) : '';
+  const leaf = named ? `/${named.key}` : scalar ? `/${scalar}` : '';
+  return { source: text, ref: `items/${block.index}/${family}/${index}${leaf}` };
 }
 
 /** Place l’item au-dessus des autres : `z-index` au-dessus du maximum connu. */
@@ -1561,27 +1641,19 @@ export function raiseFront(
   const doc = parseDocument(source);
   if (doc.errors.length || !isMap(doc.contents)) return source;
   const byId = new Map<string, LibraryEntry>(library.map(entry => [entry.id, entry as LibraryEntry]));
-  const mine = ref.split('/').pop() || '';
+  const mine = callAt(ref)?.id || '';
   const band = bandOf(namedEntry(byId, mine), byId);
   const defaults = new Map(
     library.map(entry => [entry.id, typeof entry.doc?.['z-index'] === 'number' ? entry.doc['z-index'] as number : 0])
   );
   let max = 0;
-  const walk = (seq: unknown) => {
-    if (!isSeq(seq)) return;
-    for (const item of seq.items) {
-      const call = callOf(item);
-      if (!call) continue;
-      const other = namedEntry(byId, call.key);
-      if (bandOf(other, byId) === band) {
-        const written = readNum(call.args.get('z-index', true));
-        const base = written ?? (other ? defaults.get(other.id) : undefined) ?? 0;
-        if (base > max) max = base;
-      }
-      walk(call.args.get('items', true));
-    }
-  };
-  walk(doc.contents.get('items', true));
+  walkCalls(doc, (_ref, args, id) => {
+    const other = namedEntry(byId, id);
+    if (bandOf(other, byId) !== band) return;
+    const written = readNum(args.get('z-index', true));
+    const base = written ?? (other ? defaults.get(other.id) : undefined) ?? 0;
+    if (base > max) max = base;
+  });
   return setArg(source, ref, 'z-index', String(Math.floor(max) + 1));
 }
 
@@ -1596,8 +1668,10 @@ export function cloneItem(source: string, ref: string, options: CloneOptions = {
   const body = itemBody(source, ref);
   if (!body) return null;
   const parts = ref.split('/');
-  const index = Number(parts[parts.length - 2]);
-  if (!Number.isInteger(index)) return null;
+  const place = callAt(ref);
+  const index = place?.index ?? -1;
+  if (!Number.isInteger(index) || index < 0 || !place) return null;
+  const indexAt = place.seq.split('/').filter(Boolean).length;
   let inserted: string;
   let cloned: string;
   if (options.atEnd) {
@@ -1605,13 +1679,13 @@ export function cloneItem(source: string, ref: string, options: CloneOptions = {
     if (!last) return null;
     const gap = source[last[1] - 1] === '\n' ? '' : '\n';
     inserted = source.slice(0, last[1]) + gap + body + source.slice(last[1]);
-    parts[parts.length - 2] = String(seq.items.length);
+    parts[indexAt] = String(seq.items.length);
     cloned = parts.join('/');
   } else {
     const span = nodeSpan(seq.items[address.index]);
     if (!span) return null;
     inserted = source.slice(0, span[1]) + '\n' + body + source.slice(span[1]);
-    parts[parts.length - 2] = String(index + 1);
+    parts[indexAt] = String(index + 1);
     cloned = parts.join('/');
   }
   if (options.to) {
@@ -1660,7 +1734,7 @@ function nudgeClone(source: string, ref: string): string {
 
 /** Retire plusieurs items. Les plus loin dans la liste partent d’abord, pour ne pas décaler les suivants. */
 export function removeItems(source: string, refs: string[]): string {
-  const ordered = [...new Set(refs)].sort((a, b) => refIndex(b) - refIndex(a));
+  const ordered = [...new Set(refs)].sort((a, b) => compareRef(b, a));
   return ordered.reduce((text, ref) => removeItem(text, ref), source);
 }
 
@@ -1675,7 +1749,19 @@ export function removeItem(source: string, ref: string): string {
   const seq = doc.getIn(address.seq, true);
   if (!isSeq(seq) || index < 0 || index >= seq.items.length) return source;
   const listKey = String(address.seq.at(-1) ?? '');
-  if (seq.items.length === 1 && (listKey === 'items' || listKey === 'object')) {
+  if (seq.items.length === 1 && isBlockKey(listKey)) {
+    const blockPath = address.seq.slice(0, -1);
+    const blockIndex = blockPath.at(-1);
+    const parentPath = blockPath.slice(0, -1);
+    const parent = parentPath.length ? doc.getIn(parentPath, true) : undefined;
+    if (typeof blockIndex === 'number' && isSeq(parent)) {
+      if (parent.items.length === 1 && parentPath.length === 1 && parentPath[0] === 'items' && isMap(doc.contents)) {
+        return dropListKey(source, doc.contents, 'items') ?? source;
+      }
+      return removeSeqItem(source, parent, blockIndex) ?? source;
+    }
+  }
+  if (seq.items.length === 1 && listKey === 'items') {
     const parentPath = address.seq.slice(0, -1);
     const parent = parentPath.length ? doc.getIn(parentPath, true) : doc.contents;
     if (isMap(parent)) return dropListKey(source, parent, listKey) ?? source;
@@ -1845,26 +1931,25 @@ export function groupHasBox(source: string, ref: string): boolean {
   return Number.isFinite(w) && Number.isFinite(h);
 }
 
+function entryArgs(item: unknown): YAMLMap {
+  const one = oneKey(item);
+  if (one && isMap(one.value)) return one.value;
+  if (isMap(item) && !one) return item;
+  return new YAMLMap();
+}
+
 /** L’appel devient un groupe. Il garde sa place et sa peinture, et reçoit la définition. */
 export function inlineGroup(source: string, ref: string, defSource: string): string {
   let plain: { params?: unknown; items?: unknown };
   try { plain = parse(defSource) as { params?: unknown; items?: unknown }; }
   catch { return source; }
   const doc = parseDocument(source);
-  if (doc.errors.length) return source;
-  const path = storedPath(doc, ref);
-  const name = path.at(-1);
-  if (typeof name !== 'string') return source;
-  const address = listAddress(path);
+  if (doc.errors.length || !isMap(doc.contents)) return source;
+  const address = listAddress(storedPath(doc, ref));
   if (!address) return source;
   const seq = doc.getIn(address.seq, true);
   if (!isSeq(seq)) return source;
-  const item = seq.items[address.index];
-  let args: YAMLMap | null = null;
-  if (isScalar(item) && String(item.value ?? '') === name) args = new YAMLMap();
-  else if (isMap(item) && item.items.length === 1 && isScalar(item.items[0]?.key) && String(item.items[0].key.value ?? '') === name) {
-    args = isMap(item.items[0].value) ? item.items[0].value as YAMLMap : new YAMLMap();
-  } else return source;
+  const args = entryArgs(seq.items[address.index]);
   const body = new YAMLMap();
   for (const key of PLACED_KEYS) {
     const node = args.get(key, true);
@@ -1872,9 +1957,12 @@ export function inlineGroup(source: string, ref: string, defSource: string): str
   }
   if (Array.isArray(plain.params) && plain.params.length) body.set('params', plain.params);
   if (Array.isArray(plain.items)) body.set('items', plain.items);
-  const next = new YAMLMap();
-  next.set('group', body);
-  seq.items[address.index] = next;
+  seq.items.splice(address.index, 1);
+  const items = doc.contents.get('items', true);
+  if (isSeq(items)) dropEmptyBlocks(items);
+  const block = ensureBlock(doc, BLOCK_GROUP, key => blockRank(key));
+  if (!block) return source;
+  block.seq.add(body);
   let text = doc.toString({ collectionStyle: 'any', lineWidth: 0 });
   if (!text.endsWith('\n')) text += '\n';
   return formatSchema(text);
@@ -1906,12 +1994,16 @@ export function groupSchema(source: string, ref: string): string | null {
   catch { return null; }
   const body = plainAt(root, ref);
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
-  const schema: Record<string, unknown> = { version: 'fccn-schema:1' };
+  const schema: Record<string, unknown> = { version: 'fccn-schema:1', items: [] as unknown[] };
+  const blocks = schema.items as unknown[];
   for (const [key, value] of Object.entries(body as Record<string, unknown>)) {
     if (placedKey(key)) continue;
-    schema[key] = value;
+    if (key === 'params') {
+      schema.params = value;
+      continue;
+    }
+    if (key === 'items' && Array.isArray(value)) blocks.push(...value);
   }
-  if (!Array.isArray(schema.items)) schema.items = [];
   const next = new Document(schema);
   let text = next.toString({ collectionStyle: 'any', lineWidth: 0 });
   if (!text.endsWith('\n')) text += '\n';
@@ -1937,10 +2029,8 @@ export function replaceGroup(source: string, ref: string, defSource: string): st
     return key && !placedKey(key) ? [key] : [];
   });
   for (const key of gone) node.delete(key);
-  for (const [key, value] of Object.entries(plain)) {
-    if (key === 'version' || placedKey(key)) continue;
-    node.set(key, value);
-  }
+  if (plain.params !== undefined) node.set('params', plain.params);
+  node.set('items', plain.items.filter(block => block && typeof block === 'object' && !Array.isArray(block)));
   let text = doc.toString({ collectionStyle: 'any', lineWidth: 0 });
   if (!text.endsWith('\n')) text += '\n';
   return formatSchema(text);
@@ -2165,7 +2255,7 @@ function zoneCall(item: unknown): { name: string; args: YAMLMap | null } | null 
  * La voisine s’agrandit quand la case rétrécit. Son autre côté reste fixe.
  */
 export function resizeJoined(source: string, ref: string, next: string): string {
-  const name = ref.split('/').filter(Boolean).pop() || '';
+  const name = callAt(ref)?.id || '';
   if (genreOf(name) !== 'zone') return next;
   const before = parseDocument(source);
   const after = parseDocument(next);
@@ -2261,33 +2351,60 @@ export function itemAt(source: string, offset: number): string {
     const span = nodeSpan(node);
     if (span) spans.push({ ref, start: withDash(source, span[0]), end: span[1] });
   };
+  const addActions = (map: YAMLMap, ref: string) => {
+    const actions = map.get('actions', true);
+    if (!isSeq(actions)) return;
+    actions.items.forEach((action, actionIndex) => {
+      if (!isMap(action)) return;
+      const kind = ACTION_KINDS.find(key => action.has(key));
+      if (!kind) return;
+      const body = action.get(kind, true);
+      const actionRef = `${ref}/actions/${actionIndex}/${kind}`;
+      add(action, actionRef);
+      if (body) add(body, actionRef);
+    });
+  };
+  const addEntries = (seq: YAMLSeq, family: string, path: string) => {
+    seq.items.forEach((entry, index) => {
+      if (isScalar(entry) && typeof entry.value === 'string' && entry.value.trim()) {
+        add(entry, `${path}${index}/${entry.value.trim()}`);
+        return;
+      }
+      const one = oneKey(entry);
+      if (one) {
+        const ref = `${path}${index}/${one.key}`;
+        add(entry, ref);
+        if (family === 'player' && isMap(one.value)) addActions(one.value, ref);
+        return;
+      }
+      if (isMap(entry)) {
+        const ref = `${path}${index}`;
+        add(entry, ref);
+        if (family === 'player') addActions(entry, ref);
+      }
+    });
+  };
+  const addGroup = (group: YAMLMap, ref: string) => {
+    add(group, ref);
+    const nested = group.get('items', true);
+    if (isSeq(nested)) walkItems(nested, `${ref}/`);
+  };
   const walkItems = (items: unknown, path: string) => {
     if (!isSeq(items)) return;
     items.items.forEach((item, index) => {
-      if (isScalar(item) && typeof item.value === 'string' && item.value.trim()) {
-        add(item, `${path}items/${index}/${item.value.trim()}`);
+      const one = oneKey(item);
+      if (!one || !isSeq(one.value)) return;
+      if (TEST_BLOCK.test(one.key)) {
+        walkItems(one.value, `${path}items/${index}/${one.key}/`);
         return;
       }
-      if (!isMap(item) || item.items.length !== 1 || !isScalar(item.items[0]?.key)) return;
-      const type = String(item.items[0].key.value ?? '');
-      if (!type) return;
-      const value = item.items[0]?.value;
-      const ref = `${path}items/${index}/${type}`;
-      add(item, ref);
-      if (type === 'group' && isMap(value)) walkItems(value.get('items', true), `${ref}/`);
-      if (type === 'player' && isMap(value)) {
-        const actions = value.get('actions', true);
-        if (!isSeq(actions)) return;
-        actions.items.forEach((action, actionIndex) => {
-          if (!isMap(action)) return;
-          const kind = ACTION_KINDS.find(key => action.has(key));
-          if (!kind) return;
-          const body = action.get(kind, true);
-          const actionRef = `${ref}/actions/${actionIndex}/${kind}`;
-          add(action, actionRef);
-          if (body) add(body, actionRef);
+      if (one.key === BLOCK_GROUP) {
+        one.value.items.forEach((group, groupIndex) => {
+          if (isMap(group)) addGroup(group, `${path}items/${index}/$group/${groupIndex}`);
         });
+        return;
       }
+      if (one.key === BLOCK_DRAW || isFamily(one.key)) addEntries(one.value, one.key, `${path}items/${index}/${one.key}/`);
     });
   };
   walkItems(doc.contents.get('items', true), '');
@@ -2320,13 +2437,11 @@ function roundNum(value: number): number {
 }
 
 function barePitch(node: unknown): boolean {
-  if (isScalar(node) && typeof node.value === 'string') return node.value.startsWith('pitch.');
-  if (!isMap(node) || node.items.length !== 1 || !isScalar(node.items[0]?.key)) return false;
-  const type = String(node.items[0].key.value ?? '');
-  if (!type.startsWith('pitch.')) return false;
-  const value = node.items[0].value;
-  if (!isMap(value)) return true;
-  return !value.has('x') && !value.has('y');
+  if (isScalar(node)) return true;
+  const one = oneKey(node);
+  if (!one) return isMap(node) && !node.has('x') && !node.has('y');
+  if (!isMap(one.value)) return true;
+  return !one.value.has('x') && !one.value.has('y');
 }
 
 function retargetZone(args: YAMLMap, frame: GroupFrame) {
@@ -2345,7 +2460,7 @@ function retargetZone(args: YAMLMap, frame: GroupFrame) {
   args.set('unit', 'relative');
 }
 
-function offsetChild(node: unknown, gx: number, gy: number, frame: GroupFrame): unknown {
+function offsetChild(node: unknown, gx: number, gy: number, frame: GroupFrame, family: string): unknown {
   if (isScalar(node) && typeof node.value === 'string') {
     if (!gx && !gy) return node;
     const args = new YAMLMap();
@@ -2355,17 +2470,41 @@ function offsetChild(node: unknown, gx: number, gy: number, frame: GroupFrame): 
     item.set(node.value, args);
     return item;
   }
+  if (isMap(node) && !oneKey(node)) {
+    node.set('x', roundNum((readNum(node.get('x', true)) ?? 0) + gx));
+    node.set('y', roundNum((readNum(node.get('y', true)) ?? 0) + gy));
+    return node;
+  }
   if (!isMap(node) || node.items.length !== 1 || !isScalar(node.items[0]?.key)) return node;
-  const type = String(node.items[0].key.value ?? '');
   if (!isMap(node.items[0].value)) node.items[0].value = new YAMLMap();
   const args = node.items[0].value as YAMLMap;
-  if (type.startsWith('zone.') && !args.has('r')) {
+  if (family === 'zone' && !args.has('r')) {
     retargetZone(args, frame);
     return node;
   }
   args.set('x', roundNum((readNum(args.get('x', true)) ?? 0) + gx));
   args.set('y', roundNum((readNum(args.get('y', true)) ?? 0) + gy));
   return node;
+}
+
+function groupFamilies(group: YAMLMap): { family: string; nodes: unknown[] }[] {
+  const nested = group.get('items', true);
+  if (!isSeq(nested)) return [];
+  const out: { family: string; nodes: unknown[] }[] = [];
+  for (const block of nested.items) {
+    const one = oneKey(block);
+    if (!one || !isSeq(one.value)) continue;
+    if (!isFamily(one.key) && one.key !== BLOCK_DRAW) continue;
+    out.push({ family: one.key, nodes: one.value.items });
+  }
+  return out;
+}
+
+function blockHasBarePitch(seq: YAMLSeq): boolean {
+  return seq.items.some(node => {
+    const one = oneKey(node);
+    return one?.key === 'pitch' && isSeq(one.value) && one.value.items.some(barePitch);
+  });
 }
 
 /** Le groupe et son parent ont déjà chacun un terrain. */
@@ -2375,14 +2514,16 @@ export function groupBlocksUngroup(source: string, ref: string): boolean {
   const address = listAddress(pathOf(ref));
   if (!address) return false;
   const seq = doc.getIn(address.seq, true);
-  if (!isSeq(seq)) return false;
-  const item = seq.items[address.index];
-  if (!isMap(item)) return false;
-  const body = item.get('group');
-  if (!isMap(body) || !isSeq(body.get('items'))) return false;
-  const inside = (body.get('items') as YAMLSeq).items.some(barePitch);
-  const outside = seq.items.some((node, index) => index !== address.index && barePitch(node));
-  return inside && outside;
+  if (!isSeq(seq) || !isMap(seq.items[address.index])) return false;
+  const nested = seq.items[address.index].get('items', true);
+  if (!isSeq(nested) || !blockHasBarePitch(nested)) return false;
+  const parent = doc.getIn(address.seq.slice(0, -2), true);
+  if (isSeq(parent)) return blockHasBarePitch(parent);
+  if (isMap(parent)) {
+    const outer = parent.get('items', true);
+    return isSeq(outer) && blockHasBarePitch(outer);
+  }
+  return false;
 }
 
 function callName(node: unknown): string {
@@ -2399,61 +2540,193 @@ export function groupChildRefs(source: string, ref: string): string[] {
   if (!address) return [];
   const seq = doc.getIn(address.seq, true);
   if (!isSeq(seq) || !isMap(seq.items[address.index])) return [];
-  const body = seq.items[address.index].get('group');
-  if (!isMap(body) || !isSeq(body.get('items'))) return [];
-  return (body.get('items') as YAMLSeq).items.map((child, index) => {
-    const name = callName(child);
-    return name ? [...address.seq, address.index + index, name].join('/') : '';
-  }).filter(Boolean);
+  const hostPath = address.seq.slice(0, -2);
+  const host = doc.getIn(hostPath, true);
+  const extra = new Map<string, number>();
+  const out: string[] = [];
+  for (const { family, nodes } of groupFamilies(seq.items[address.index])) {
+    let base = 0;
+    let blockIndex = 0;
+    if (isSeq(host)) {
+      const groupAt = address.seq.at(-2);
+      const leaving = typeof groupAt === 'number' ? groupAt : -1;
+      let found = false;
+      host.items.forEach((node, index) => {
+        const one = oneKey(node);
+        if (one?.key === family && isSeq(one.value)) {
+          found = true;
+          blockIndex = index;
+          base = one.value.items.length;
+        }
+      });
+      if (!found) {
+        const want = blockRank(family);
+        const present = host.items.map((node, index) => ({ node, index })).filter(item => item.index !== leaving);
+        blockIndex = present.length;
+        for (let i = 0; i < present.length; i += 1) {
+          const key = oneKey(present[i].node)?.key || '';
+          if (key && blockRank(key) > want) {
+            blockIndex = present[i].index > leaving ? present[i].index - 1 : present[i].index;
+            break;
+          }
+        }
+      }
+    }
+    for (const child of nodes) {
+      const at = base + (extra.get(family) || 0);
+      extra.set(family, (extra.get(family) || 0) + 1);
+      const name = callName(child);
+      const head = isSeq(host)
+        ? `${hostPath.join('/')}/${blockIndex}/${family}/${at}`
+        : `${hostPath.join('/')}/${family}/${at}`;
+      out.push(name ? `${head}/${name}` : head);
+    }
+  }
+  return out.filter(Boolean);
 }
 
-/** Plusieurs items de la même liste deviennent un groupe, à la place du premier. */
-export function groupItems(source: string, refs: string[]): { source: string; ref: string } | null {
+function blockIn(seq: YAMLSeq, family: string): { seq: YAMLSeq; index: number } {
+  for (let i = 0; i < seq.items.length; i += 1) {
+    const one = oneKey(seq.items[i]);
+    if (one?.key === family && isSeq(one.value)) return { seq: one.value, index: i };
+  }
+  const list = new YAMLSeq();
+  const block = new YAMLMap();
+  block.set(family, list);
+  const want = blockRank(family);
+  let at = seq.items.length;
+  for (let i = 0; i < seq.items.length; i += 1) {
+    const key = oneKey(seq.items[i])?.key || '';
+    if (key && blockRank(key) > want) {
+      at = i;
+      break;
+    }
+  }
+  seq.items.splice(at, 0, block);
+  return { seq: list, index: at };
+}
+
+function mergeLifted(doc: Document, host: unknown, lifted: { family: string; node: unknown }[]) {
+  const seq = isSeq(host)
+    ? host
+    : isMap(host) && isSeq(host.get('items', true))
+      ? host.get('items', true)
+      : null;
+  const target = seq || (isMap(doc.contents) ? doc.contents.get('items', true) : undefined);
+  if (!isSeq(target)) return;
+  const buckets = new Map<string, unknown[]>();
+  for (const item of lifted) {
+    const list = buckets.get(item.family) || [];
+    list.push(item.node);
+    buckets.set(item.family, list);
+  }
+  for (const [family, nodes] of buckets) {
+    const block = blockIn(target, family);
+    for (const node of nodes) block.seq.add(node);
+  }
+}
+
+/** Plusieurs items du même conteneur deviennent un groupe. */
+export function groupItems(source: string, refs: string[], library: LibraryEntry[] = []): { source: string; ref: string } | null {
   const doc = parseDocument(source);
-  if (doc.errors.length || refs.length < 2) return null;
-  const addresses = refs.map(ref => listAddress(pathOf(ref)));
-  if (addresses.some(item => !item)) return null;
-  const key = addresses[0]!.seq.join('/');
-  if (addresses.some(item => item!.seq.join('/') !== key)) return null;
-  const seq = doc.getIn(addresses[0]!.seq, true);
-  if (!isSeq(seq)) return null;
-  const indexes = [...new Set(addresses.map(item => item!.index))].sort((a, b) => a - b);
-  const nodes = indexes.map(index => seq.items[index]).filter(node => node !== undefined);
-  if (nodes.length < 2) return null;
-  for (let i = indexes.length - 1; i >= 0; i -= 1) seq.items.splice(indexes[i], 1);
+  if (doc.errors.length || !isMap(doc.contents) || refs.length < 2) return null;
+  const homes = refs.map(listHome);
+  if (homes.some(item => !item || item !== homes[0])) return null;
+  const rows = refs.map(ref => {
+    const address = listAddress(pathOf(ref));
+    const seq = address ? doc.getIn(address.seq, true) : undefined;
+    if (!address || !isSeq(seq) || seq.items[address.index] === undefined) return null;
+    return { address, seq, family: String(address.seq.at(-1) ?? ''), node: seq.items[address.index] };
+  });
+  if (rows.some(item => !item)) return null;
+  const picked = rows as NonNullable<(typeof rows)[number]>[];
+  const bySeq = new Map<YAMLSeq, number[]>();
+  for (const row of picked) {
+    const list = bySeq.get(row.seq) || [];
+    list.push(row.address.index);
+    bySeq.set(row.seq, list);
+  }
+  for (const [seq, indexes] of bySeq) {
+    for (const index of [...new Set(indexes)].sort((a, b) => b - a)) seq.items.splice(index, 1);
+  }
   const body = new YAMLMap();
   body.set('x', 0);
   body.set('y', 0);
-  const inner = new YAMLSeq();
-  for (const node of nodes) inner.add(node);
-  body.set('items', inner);
-  const item = new YAMLMap();
-  item.set('group', body);
-  seq.items.splice(indexes[0], 0, item);
+  const buckets = new Map<string, YAMLSeq>();
+  for (const row of picked) {
+    if (!row.family) continue;
+    let bucket = buckets.get(row.family);
+    if (!bucket) {
+      bucket = new YAMLSeq();
+      buckets.set(row.family, bucket);
+    }
+    bucket.add(row.node);
+  }
+  const nested = new YAMLSeq();
+  for (const family of [...buckets.keys()].sort((a, b) => blockRank(a) - blockRank(b))) {
+    const block = new YAMLMap();
+    block.set(family, buckets.get(family));
+    nested.add(block);
+  }
+  body.set('items', nested);
+  const items = doc.contents.get('items', true);
+  if (isSeq(items)) dropEmptyBlocks(items);
+  const names = new Map(library.map(entry => [entry.id, entry]));
+  const home = homes[0];
+  const host = doc.getIn(pathOf(home), true);
+  let groupRef = '';
+  if (isSeq(host) && home !== 'items') {
+    const block = blockIn(host, BLOCK_GROUP);
+    block.seq.add(body);
+    groupRef = `${home}/${block.index}/$group/${block.seq.items.length - 1}`;
+  } else if (isMap(host)) {
+    let list = host.get('items', true);
+    if (!isSeq(list)) {
+      list = new YAMLSeq();
+      host.set('items', list);
+    }
+    const block = blockIn(list, BLOCK_GROUP);
+    block.seq.add(body);
+    groupRef = `${home}/items/${block.index}/$group/${block.seq.items.length - 1}`;
+  } else {
+    const block = ensureBlock(doc, BLOCK_GROUP, key => blockRank(key, names));
+    if (!block) return null;
+    block.seq.add(body);
+    let blockIndex = block.index;
+    const fresh = doc.contents.get('items', true);
+    if (isSeq(fresh)) {
+      fresh.items.forEach((node, index) => {
+        if (oneKey(node)?.key === BLOCK_GROUP) blockIndex = index;
+      });
+    }
+    groupRef = `items/${blockIndex}/$group/${block.seq.items.length - 1}`;
+  }
   let text = doc.toString({ collectionStyle: 'any', lineWidth: 0 });
   if (!text.endsWith('\n')) text += '\n';
-  return { source: formatSchema(text), ref: [...addresses[0]!.seq, indexes[0], 'group'].join('/') };
+  return { source: formatSchema(text), ref: groupRef };
 }
 
 /** Les enfants reprennent la place du groupe. Le dessin ne bouge pas. */
 export function ungroupItems(source: string, ref: string, frame: GroupFrame): string | null {
   if (groupBlocksUngroup(source, ref)) return null;
   const doc = parseDocument(source);
-  if (doc.errors.length) return null;
+  if (doc.errors.length || !isMap(doc.contents)) return null;
   const address = listAddress(pathOf(ref));
   if (!address) return null;
   const seq = doc.getIn(address.seq, true);
-  if (!isSeq(seq)) return null;
-  const item = seq.items[address.index];
-  if (!isMap(item)) return null;
-  const body = item.get('group');
-  if (!isMap(body)) return null;
-  const children = body.get('items');
-  if (!isSeq(children)) return null;
-  const gx = readNum(body.get('x', true)) ?? 0;
-  const gy = readNum(body.get('y', true)) ?? 0;
-  const lifted = children.items.map(child => offsetChild(child, gx, gy, frame));
-  seq.items.splice(address.index, 1, ...lifted);
+  if (!isSeq(seq) || !isMap(seq.items[address.index])) return null;
+  const group = seq.items[address.index];
+  const gx = readNum(group.get('x', true)) ?? 0;
+  const gy = readNum(group.get('y', true)) ?? 0;
+  const lifted = groupFamilies(group).flatMap(item => item.nodes.map(node => ({
+    family: item.family,
+    node: offsetChild(node, gx, gy, frame, item.family)
+  })));
+  seq.items.splice(address.index, 1);
+  const host = doc.getIn(address.seq.slice(0, -2), true);
+  mergeLifted(doc, host, lifted);
+  const items = doc.contents.get('items', true);
+  if (isSeq(items)) dropEmptyBlocks(items);
   let text = doc.toString({ collectionStyle: 'any', lineWidth: 0 });
   if (!text.endsWith('\n')) text += '\n';
   return formatSchema(text);

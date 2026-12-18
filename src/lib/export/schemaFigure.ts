@@ -2,7 +2,7 @@ import { loadExercisePreview } from '$lib/schema/preview';
 import { readSchema } from '$lib/schema/layout';
 import type { PlacedTitle } from '$lib/schema/title';
 import type { SchemaDoc } from '$lib/schema/types';
-import { seenFloor, settings, styledSession } from '$lib/schema/viewStyles';
+import { settings, styledSession } from '$lib/schema/viewStyles';
 import { blankLegend, sheetLegend, type SheetLegend } from './legend';
 import { get } from 'svelte/store';
 
@@ -64,17 +64,15 @@ export async function schemaFigure(at: string, id: string, widthMm: number): Pro
   } catch {
     doc = null;
   }
-  const rules = seenFloor(get(settings).visibility.print, doc?.visibility?.print);
-  const textPx = Math.max(10, rules.text || 10);
+  const display = get(settings).display;
   const look = styledSession(get(settings), doc);
-  const bare = preview.picture(0);
-  const frame = readBox(bare.svg);
-  const ppm = frame.w > 0 ? (widthMm / 25.4) * 96 / frame.w : 0;
-  const view = { ppm, rules };
-  const drawn = preview.picture(0, false, undefined, look, undefined, view);
+  const drawn = preview.picture(0, false, undefined, look, undefined, display);
   const box = readBox(drawn.svg);
+  const printPpm = box.w > 0 ? (widthMm / 25.4) * 96 / box.w : 0;
+  const displayPpm = Number(drawn.svg.match(/\bdata-ppm="([^"]+)"/)?.[1]) || 0;
+  const textPx = displayPpm > 0 && printPpm > 0 ? 13 * printPpm / displayPpm : 13;
   return {
-    svg: embedTitles(drawn.svg, drawn.titles, box, textPx, ppm),
-    legend: sheetLegend(preview.scene(0, look, undefined, view, 'light'))
+    svg: embedTitles(drawn.svg, drawn.titles, box, textPx, printPpm),
+    legend: sheetLegend(preview.scene(0, look, undefined, display, 'light'))
   };
 }

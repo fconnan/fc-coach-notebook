@@ -1,5 +1,5 @@
 import { baseId, namedEntry } from './family';
-import { callOf, genreOf } from './items';
+import { callOf, genreOf, itemRef } from './items';
 import { SchemaLayoutError } from './layout';
 import { isSvgTag } from './svgShape';
 import type { CallArgs, ItemSpec, LibraryEntry, SchemaDoc } from './types';
@@ -141,7 +141,7 @@ export function frameCalls(
     if (!call || !entry || genreOf(entry.id, library) !== 'pitch') continue;
     if (!behaviorOf(entry.doc, library).frame) continue;
     if (call.args.x !== undefined || call.args.y !== undefined) continue;
-    found.push({ id: entry.id, type: call.type, args: call.args, ref: `items/${index}/${call.type}`, index });
+    found.push({ id: entry.id, type: call.type, args: call.args, ref: itemRef(list[index]) || `items/${index}/${call.type}`, index });
   }
   return found;
 }

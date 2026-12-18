@@ -1,7 +1,9 @@
 import { curvePath } from '$lib/trajectory';
-import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
+import { parseDocument, YAMLMap, YAMLSeq } from 'yaml';
 import { behaviorOf, frameCall } from './behavior';
-import { inheritedValue, publishedCall } from './family';
+import { BLOCK_DRAW, callParts } from './blocks';
+import { ensureBlock } from './edit';
+import { blockRank, inheritedValue } from './family';
 import { genreHits, genreOf, plainItems } from './items';
 import { readSchema } from './layout';
 import { parseShare } from './size';
@@ -70,35 +72,6 @@ function rewrite(source: string, change: (doc: ReturnType<typeof parseDocument>)
   let next = doc.toString({ collectionStyle: 'any', lineWidth: 0 });
   if (!next.endsWith('\n')) next += '\n';
   return formatSchema(next);
-}
-
-function ensureList(doc: ReturnType<typeof parseDocument>, key: string) {
-  if (!doc.has(key)) doc.set(key, doc.createNode([]));
-}
-
-/** `unique` : le nouvel appel prend la place du précédent de même type. */
-function placeUnique(doc: ReturnType<typeof parseDocument>, key: string, call: string, item: unknown) {
-  const seq = doc.get(key);
-  if (!isSeq(seq)) {
-    doc.addIn([key], item);
-    return;
-  }
-  const found: number[] = [];
-  const pitch = genreOf(call) === 'pitch';
-  seq.items.forEach((node, index) => {
-    const key = isScalar(node)
-      ? String(node.value ?? '')
-      : isMap(node) && node.items.length === 1 && isScalar(node.items[0].key)
-        ? String(node.items[0].key.value ?? '')
-        : '';
-    if (key === call || (pitch && genreOf(key) === 'pitch')) found.push(index);
-  });
-  if (!found.length) {
-    doc.addIn([key], item);
-    return;
-  }
-  for (let i = found.length - 1; i >= 1; i -= 1) doc.deleteIn([key, found[i]]);
-  doc.setIn([key, found[0]], item);
 }
 
 function libraryMap(library: LibraryEntry[]): Map<string, LibraryEntry> {
@@ -245,8 +218,29 @@ function shapeBody(kind: string, x: number, y: number, viewSpan = 0): Record<str
   return { x: cx, y: cy, width: span, height: meters(span * 0.7), ...ink };
 }
 
-function placedKey(): string {
-  return 'items';
+function addEntry(seq: YAMLSeq, name: string, bare: boolean, body: Record<string, unknown> | null) {
+  if (bare) {
+    seq.add(body || {});
+    return;
+  }
+  if (!name) return;
+  if (!body || !Object.keys(body).length) {
+    seq.add(name);
+    return;
+  }
+  const call = new YAMLMap();
+  call.set(name, body);
+  seq.add(call);
+}
+
+function writeCall(doc: ReturnType<typeof parseDocument>, entryId: string, library: LibraryEntry[], body: Record<string, unknown> | null, unique = false) {
+  const parts = callParts(entryId);
+  const family = parts.family;
+  const names = libraryMap(library);
+  const block = ensureBlock(doc, family, key => blockRank(key, names));
+  if (!block) return;
+  if (unique) block.seq.items.splice(0, block.seq.items.length);
+  addEntry(block.seq, parts.name, parts.bare, body);
 }
 
 /** Insère un tracé SVG dans `items`, au centre de la zone affichée. */
@@ -260,9 +254,12 @@ export function insertShape(
   const at = dropAt(source, library, view);
   const body = shapeBody(kind, at.x, at.y, view?.span || 0);
   return rewrite(source, doc => {
-    const key = placedKey();
-    ensureList(doc, key);
-    doc.addIn([key], { [kind]: body });
+    const names = libraryMap(library);
+    const block = ensureBlock(doc, BLOCK_DRAW, key => blockRank(key, names));
+    if (!block) return;
+    const call = new YAMLMap();
+    call.set(kind, body);
+    block.seq.add(call);
   });
 }
 
@@ -294,10 +291,7 @@ export function insertLine(
     head: 'end'
   };
   if (curve === 'smooth') body.via = [{ x: at.x + 1.5, y: at.y + 1 }];
-  return rewrite(source, doc => {
-    ensureList(doc, 'items');
-    doc.addIn(['items'], { 'arrow.line': body });
-  });
+  return rewrite(source, doc => writeCall(doc, entry.id, library, body));
 }
 
 /** Insère l’élément choisi. Un objet se pose au centre de la zone affichée. */
@@ -311,35 +305,21 @@ export function insertElement(
   if (entry.doc.hidden === true) return source;
   const names = libraryMap([entry, ...library]);
   const behavior = behaviorOf(entry.doc, names);
-  const call = publishedCall(entry);
   if (genreOf(entry.id, names) === 'zone') {
     const at = dropAt(source, library, view);
     const body = { ...zoneBody(at.x, at.y, view?.span || 0), ...givenArgs(args) };
-    return rewrite(source, doc => {
-      const key = placedKey();
-      ensureList(doc, key);
-      doc.addIn([key], { [call]: body });
-    });
+    return rewrite(source, doc => writeCall(doc, entry.id, library, body));
   }
   if (behavior.insert === 'field') {
-    return rewrite(source, doc => {
-      const key = placedKey();
-      ensureList(doc, key);
-      const item = call;
-      if (inheritedValue(entry, libraryMap(library), 'unique')) placeUnique(doc, key, call, item);
-      else doc.addIn([key], item);
-    });
+    const unique = Boolean(inheritedValue(entry, libraryMap(library), 'unique'));
+    return rewrite(source, doc => writeCall(doc, entry.id, library, null, unique));
   }
   if (behavior.insert === 'group') {
     const at = dropAt(source, library, view);
     const body = behavior.fill && genreOf(entry.id, names) === 'shape'
       ? { ...outlineBody(at.x, at.y, view?.span || 0), ...givenArgs(args) }
       : null;
-    return rewrite(source, doc => {
-      const key = placedKey();
-      ensureList(doc, key);
-      doc.addIn([key], body ? { [call]: body } : call);
-    });
+    return rewrite(source, doc => writeCall(doc, entry.id, library, body));
   }
   const at = dropAt(source, library, view);
   if (behavior.insert === 'number') {
@@ -350,19 +330,15 @@ export function insertElement(
     const body: Record<string, unknown> = { name, x: at.x, y: at.y };
     Object.assign(body, extras);
     body.name = name;
-    return rewrite(source, doc => {
-      const key = placedKey();
-      ensureList(doc, key);
-      doc.addIn([key], { [call]: body });
-    });
+    return rewrite(source, doc => writeCall(doc, entry.id, library, body));
   }
   if (behavior.insert === 'path') {
     const reach = insertReach(entry, source, library);
-    return rewrite(source, doc => {
-      const key = placedKey();
-      ensureList(doc, key);
-      doc.addIn([key], { [call]: { p: { x: at.x, y: at.y }, to: { x: at.x + reach, y: at.y }, ...givenArgs(args) } });
-    });
+    return rewrite(source, doc => writeCall(doc, entry.id, library, {
+      p: { x: at.x, y: at.y },
+      to: { x: at.x + reach, y: at.y },
+      ...givenArgs(args)
+    }));
   }
   const placed: Record<string, unknown> = { x: at.x, y: at.y, ...givenArgs(args) };
   if (behavior.insert === 'point' && (entry.doc['stretch-x'] || entry.doc['stretch-y'])) {
@@ -371,11 +347,7 @@ export function insertElement(
     const real = Number(entry.doc['real-w']) || 0;
     if (part !== undefined && span > 0 && real > 0) placed.w = Math.max(real, Math.round(part * span * 100) / 100);
   }
-  return rewrite(source, doc => {
-    const key = placedKey();
-    ensureList(doc, key);
-    doc.addIn([key], { [call]: placed });
-  });
+  return rewrite(source, doc => writeCall(doc, entry.id, library, placed));
 }
 
 export function libraryIcon(entry: LibraryEntry): string {

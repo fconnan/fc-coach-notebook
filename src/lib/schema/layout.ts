@@ -1,5 +1,6 @@
 import { parse } from 'yaml';
-import type { SchemaDoc } from './types';
+import { isBlockKey, isDrawTag, isFamily, stampRef } from './blocks';
+import type { ItemSpec, SchemaDoc } from './types';
 
 export const CATEGORIES = ['version', 'params', 'items'] as const;
 
@@ -30,10 +31,9 @@ export const ENGINE_PATHS: EnginePath[] = [
   { category: 'insert', field: 'unique', internal: 'unique', overridable: false, legacy: 'unique' },
   { category: 'size', field: 'width', internal: 'width', overridable: false, legacy: 'width' },
   { category: 'size', field: 'length', internal: 'length', overridable: false, legacy: 'length' },
-  { category: 'size', field: 'min', internal: 'min-size', overridable: true, legacy: 'min-size' },
   { category: 'size', field: 'fit', internal: 'fit', overridable: true, legacy: 'fit' },
-  { category: 'drawing', field: 'width', internal: 'real-w', overridable: true, legacy: 'real-w' },
-  { category: 'drawing', field: 'height', internal: 'real-h', overridable: true, legacy: 'real-h' },
+  { category: 'real', field: 'width', internal: 'real-w', overridable: true, legacy: 'real-w' },
+  { category: 'real', field: 'height', internal: 'real-h', overridable: true, legacy: 'real-h' },
   { category: 'drawing', field: 'stretch-x', internal: 'stretch-x', overridable: true, legacy: 'stretch-x' },
   { category: 'drawing', field: 'stretch-y', internal: 'stretch-y', overridable: true, legacy: 'stretch-y' },
   { category: 'drawing', field: 'upright', internal: 'upright', overridable: true, legacy: 'upright' },
@@ -58,12 +58,13 @@ export const ENGINE_PATHS: EnginePath[] = [
   { category: 'action', field: 'speed', internal: 'speed', overridable: false, legacy: 'speed' },
   { category: 'action', field: 'past', internal: 'past', overridable: false, legacy: '' },
   { category: 'view', field: 'perspective', internal: 'perspective', overridable: false, legacy: 'perspective' },
-  { category: 'display', field: 'scale', internal: 'sizes', overridable: false, legacy: '' },
-  { category: 'display', field: 'min', internal: 'sizes', overridable: false, legacy: 'sizes' },
+  { category: 'view', field: 'pivot', internal: 'pivot', overridable: false, legacy: 'pivot' },
+  { category: 'display', field: 'width', internal: 'display-w', overridable: true, legacy: '' },
+  { category: 'display', field: 'height', internal: 'display-h', overridable: true, legacy: '' },
   { category: 'display', field: 'numbers', internal: 'numbers', overridable: false, legacy: '' },
-  { category: 'visibility', field: 'schema', internal: 'visibility', overridable: false, legacy: '' },
-  { category: 'visibility', field: 'thumb', internal: 'visibility', overridable: false, legacy: '' },
-  { category: 'visibility', field: 'print', internal: 'visibility', overridable: false, legacy: '' }
+  { category: 'block', field: 'order', internal: 'block-order', overridable: false, legacy: '' },
+  { category: 'block', field: 'group', internal: 'block-group', overridable: false, legacy: '' },
+  { category: 'block', field: 'draw', internal: 'block-draw', overridable: false, legacy: '' }
 ];
 
 /** Chemins `$catégorie.champ` qu’un test ou un appel peut recouvrir. */
@@ -191,28 +192,7 @@ function readSpeed(value: unknown): NonNullable<SchemaDoc['speed']> {
   return speed;
 }
 
-function readVisibility(current: unknown, surface: string, value: unknown, written: string): NonNullable<SchemaDoc['visibility']> {
-  if (surface !== 'schema' && surface !== 'thumb' && surface !== 'print') {
-    throw new SchemaLayoutError(`Clé ${written} inconnue dans params`);
-  }
-  if (!isRecord(value)) throw new SchemaLayoutError(`${written} doit être un groupe`);
-  const floor: { line?: number; text?: number; token?: number; label?: number } = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (key !== 'line' && key !== 'text' && key !== 'token' && key !== 'label') {
-      throw new SchemaLayoutError(`Clé ${key} inconnue dans ${written}`);
-    }
-    if (typeof item !== 'number' || !Number.isFinite(item) || item <= 0) {
-      throw new SchemaLayoutError(`${written}.${key} doit être un nombre positif`);
-    }
-    floor[key] = item;
-  }
-  const visibility = (isRecord(current) ? { ...current } : {}) as NonNullable<SchemaDoc['visibility']>;
-  if (visibility[surface]) throw new SchemaLayoutError(`Clé ${written} en double dans params`);
-  visibility[surface] = floor;
-  return visibility;
-}
-
-/** Feuilles d’un groupe, en chemins `a.b`. Sert à `$display.min` et aux params. */
+/** Feuilles d’un groupe, en chemins `a.b`. Sert aux groupes de paramètres. */
 function flattenScalars(value: unknown, prefix: string): Record<string, string | number> {
   if (typeof value === 'string' || typeof value === 'number') {
     if (!prefix) throw new SchemaLayoutError('Clé vide dans params');
@@ -228,26 +208,6 @@ function flattenScalars(value: unknown, prefix: string): Record<string, string |
 }
 
 function assignEngine(out: Record<string, unknown>, spec: EnginePath, value: unknown, written: string): void {
-  if (spec.internal === 'sizes') {
-    const sizes = (out.sizes && isRecord(out.sizes) ? out.sizes : {}) as Record<string, unknown>;
-    if (spec.field === 'scale') {
-      if ('scale' in sizes) throw new SchemaLayoutError(`Clé ${written} en double dans params`);
-      sizes.scale = value;
-    } else {
-      if (!isRecord(value)) throw new SchemaLayoutError(`${written} doit être un groupe`);
-      const mins = flattenScalars(value, '');
-      for (const [key, item] of Object.entries(mins)) {
-        if (key in sizes) throw new SchemaLayoutError(`Clé ${written}.${key} en double dans params`);
-        sizes[key] = item;
-      }
-    }
-    out.sizes = sizes;
-    return;
-  }
-  if (spec.internal === 'visibility') {
-    out.visibility = readVisibility(out.visibility, spec.field, value, written);
-    return;
-  }
   if (Object.prototype.hasOwnProperty.call(out, spec.internal)) {
     throw new SchemaLayoutError(`Clé ${written} en double dans params`);
   }
@@ -263,6 +223,12 @@ function assignEngine(out: Record<string, unknown>, spec: EnginePath, value: unk
   }
   if (spec.internal === 'numbers' && typeof value !== 'boolean') {
     throw new SchemaLayoutError('$display.numbers vaut true ou false');
+  }
+  if (spec.internal === 'pivot' && value !== 0 && value !== 270) {
+    throw new SchemaLayoutError('$view.pivot vaut 0 ou 270');
+  }
+  if ((spec.internal === 'display-w' || spec.internal === 'display-h') && (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)) {
+    throw new SchemaLayoutError(`${written} doit être un nombre positif`);
   }
   if (spec.internal === 'band' && (typeof value !== 'number' || !Number.isInteger(value))) {
     throw new SchemaLayoutError('$layer.band est un entier');
@@ -331,16 +297,16 @@ function addParams(list: Array<Record<string, string | number>>, seen: Set<strin
 
 const SLOT = /^(right|bottom)(?:\.[\w-]+)?$/;
 
-/** `$base`, `$hidden`, `$alias` et `$toolbar` ne sont pas des groupes `$catégorie.champ`. */
+/** `$base`, `$hidden` et `$toolbar` ne sont pas des groupes `$catégorie.champ`. */
 function readFamily(out: Record<string, unknown>, key: string, item: unknown): void {
   if (Object.prototype.hasOwnProperty.call(out, key.slice(1) === 'base' ? 'base' : key.slice(1))) {
     throw new SchemaLayoutError(`Clé ${key} en double dans params`);
   }
-  if (key === '$base' || key === '$alias') {
+  if (key === '$base') {
     if (typeof item !== 'string' || !/^[\w.-]+$/.test(item)) {
-      throw new SchemaLayoutError(`${key} nomme un élément`);
+      throw new SchemaLayoutError('$base nomme un élément');
     }
-    out[key.slice(1)] = item;
+    out.base = item;
     return;
   }
   if (key === '$hidden') {
@@ -375,7 +341,7 @@ function readParams(value: unknown): Partial<SchemaDoc> {
       if (Object.keys(split.kept).length) defaults.push({ [key]: split.kept });
       continue;
     }
-    if (key === '$base' || key === '$hidden' || key === '$alias' || key === '$toolbar') {
+    if (key === '$base' || key === '$hidden' || key === '$toolbar') {
       readFamily(out, key, item);
       continue;
     }
@@ -420,15 +386,109 @@ function normalizeCallArgs(args: Record<string, unknown>): Record<string, unknow
   return out;
 }
 
-function normalizeItem(item: unknown): unknown {
-  if (!isRecord(item)) return item;
-  const keys = Object.keys(item);
-  if (keys.length !== 1) return item;
-  const type = keys[0];
-  const value = item[type];
-  if (Array.isArray(value)) return { [type]: value.map(normalizeItem) };
-  if (!isRecord(value)) return item;
-  return { [type]: normalizeCallArgs(value) };
+const BLOCK_FORM = 'un bloc de famille, par exemple `- equipement:` puis `- silhouette: { x: 1, y: 1 }`';
+
+function rejectRoot(key: string): never {
+  throw new SchemaLayoutError(`${key || 'cet item'} n’est plus un appel à la racine. Écrire ${BLOCK_FORM}.`);
+}
+
+function asBlockList(value: unknown, key: string): unknown[] {
+  if (!Array.isArray(value)) rejectRoot(key);
+  return value;
+}
+
+function flattenFamily(family: string, list: unknown[], ref: string): ItemSpec[] {
+  return list.map((entry, index) => {
+    if (typeof entry === 'string') {
+      const name = entry.trim();
+      if (!name) throw new SchemaLayoutError(`Nom vide dans ${family}`);
+      return stampRef({ [family === 'player' && name === 'player' ? family : `${family}.${name}`]: {} }, `${ref}/${index}/${name}`);
+    }
+    if (!isRecord(entry)) throw new SchemaLayoutError(`Entrée illisible dans ${family}`);
+    const keys = Object.keys(entry);
+    if (keys.length === 1) {
+      const name = keys[0];
+      const body = entry[name];
+      if (Array.isArray(body)) throw new SchemaLayoutError(`${family}.${name} n’est pas une liste`);
+      const args = isRecord(body) ? normalizeCallArgs(body) : body == null ? {} : { name: body };
+      const id = name === family ? family : `${family}.${name}`;
+      return stampRef({ [id]: args }, `${ref}/${index}/${name}`);
+    }
+    return stampRef({ [family]: normalizeCallArgs(entry) }, `${ref}/${index}`);
+  });
+}
+
+function flattenDraw(list: unknown[], ref: string): ItemSpec[] {
+  return list.map((entry, index) => {
+    if (typeof entry === 'string') {
+      const tag = entry.trim();
+      if (!isDrawTag(tag)) throw new SchemaLayoutError(`${tag || 'ce dessin'} n’est pas une balise. $draw contient rect, line, polygon, text, circle, path, ellipse, polyline ou svg.`);
+      return stampRef({ [tag]: {} }, `${ref}/${index}/${tag}`);
+    }
+    if (!isRecord(entry) || Object.keys(entry).length !== 1) {
+      throw new SchemaLayoutError('Un dessin a une seule clé : rect, line, polygon, text, circle, path, ellipse, polyline ou svg.');
+    }
+    const tag = Object.keys(entry)[0];
+    if (!isDrawTag(tag)) {
+      throw new SchemaLayoutError(`${tag} n’est pas un dessin. $draw contient rect, line, polygon, text, circle, path, ellipse, polyline ou svg.`);
+    }
+    const body = entry[tag];
+    if (Array.isArray(body)) throw new SchemaLayoutError(`${tag} n’est pas une liste`);
+    const args = isRecord(body) ? normalizeCallArgs(body) : body == null ? {} : {};
+    return stampRef({ [tag]: args }, `${ref}/${index}/${tag}`);
+  });
+}
+
+function flattenGroups(list: unknown[], ref: string): ItemSpec[] {
+  return list.map((entry, index) => {
+    if (!isRecord(entry)) throw new SchemaLayoutError('Un groupe est une map');
+    const settings: Record<string, unknown> = {};
+    let children: ItemSpec[] = [];
+    for (const [key, value] of Object.entries(entry)) {
+      if (key === 'group' || isFamily(key) || key === '$draw' || key === '$group') {
+        throw new SchemaLayoutError(`Dans un groupe, ${key} s’écrit dans items, par exemple items: puis - ${key === 'group' ? '$group' : key}:`);
+      }
+      if (key === 'items') {
+        children = flattenItems(asBlockList(value, 'items'), `${ref}/${index}/`);
+        continue;
+      }
+      settings[key] = value;
+    }
+    const args = normalizeCallArgs(settings);
+    args.items = children;
+    return stampRef({ group: args }, `${ref}/${index}`);
+  });
+}
+
+/** Valide les blocs et produit des appels à une clé, avec leur chemin YAML. */
+function flattenItems(list: unknown[], base: string): ItemSpec[] {
+  const seen = new Set<string>();
+  const out: ItemSpec[] = [];
+  list.forEach((item, index) => {
+    if (typeof item === 'string') rejectRoot(item.trim());
+    if (!isRecord(item)) throw new SchemaLayoutError('Item illisible');
+    const keys = Object.keys(item);
+    if (keys.length !== 1) throw new SchemaLayoutError(`Un item est ${BLOCK_FORM}.`);
+    const key = keys[0];
+    const value = item[key];
+    const ref = `${base}items/${index}/${key}`;
+    const test = TEST_KEY.exec(key);
+    if (test) {
+      if (seen.has(key)) throw new SchemaLayoutError(`Bloc ${key} en double`);
+      seen.add(key);
+      const inner = flattenItems(asBlockList(value, key), `${ref}/`);
+      out.push(stampRef({ [key]: inner }, ref));
+      return;
+    }
+    if (!isBlockKey(key)) rejectRoot(key);
+    if (seen.has(key)) throw new SchemaLayoutError(`Bloc ${key} en double`);
+    seen.add(key);
+    const nested = asBlockList(value, key);
+    if (key === '$group') out.push(...flattenGroups(nested, ref));
+    else if (key === '$draw') out.push(...flattenDraw(nested, ref));
+    else out.push(...flattenFamily(key, nested, ref));
+  });
+  return out;
 }
 
 /** Document aplati : `params` devient les champs internes, les paramètres et les tests. Les `$` d’un appel deviennent le champ interne. */
@@ -455,8 +515,8 @@ export function normalizeSchema(raw: unknown): SchemaDoc {
     ...head,
     version: raw.version === undefined ? undefined : String(raw.version)
   };
-  const items = asList<NonNullable<SchemaDoc['items']>[number]>(raw.items, 'items');
-  if (items) out.items = items.map(normalizeItem) as NonNullable<SchemaDoc['items']>;
+  const items = asList<unknown>(raw.items, 'items');
+  if (items) out.items = flattenItems(items, '');
   return out;
 }
 

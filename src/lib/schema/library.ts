@@ -1,10 +1,10 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { FAMILIES } from './blocks';
 import { baseId } from './family';
 import { fitMode } from './fit';
 import { expandRecord, readSchema } from './layout';
 import { callOf, dottedId, elementKind } from './scene';
-import { parseShare } from './size';
 import { hasStretch } from './stretch';
 import { readSvg, readViews } from './svg';
 import { isSvgTag } from './svgShape';
@@ -28,7 +28,7 @@ interface RawElement {
 const SKIP_PARAM = new Set([
   'path', 'name', 'title', 'x', 'y', 'w', 'h', 'p', 's', 'r', 'c',
   'unit', 'angle', 'player', 'width', 'length', 'margin', 'padding', 'mirror', 'rotate', 'fit', 'fixed',
-  'min', 'min-size', 'real-w', 'real-h', 'stretch-x', 'stretch-y', 'upright', 'unique',
+  'min', 'real-w', 'real-h', 'display-w', 'display-h', 'stretch-x', 'stretch-y', 'upright', 'unique',
   'frame', 'fill', 'box', 'inherit-origin', 'around', 'wash', 'actor', 'insert', 'trace', 'trajectory', 'id', 'head', 'curve', 'motif',
   'style', 'mode', 'insert-length',
   'items', 'shape', 'formation', 'zone', 'boundary', 'pitch'
@@ -36,17 +36,23 @@ const SKIP_PARAM = new Set([
 const TEST_KEY = /^([\w-]+)=([\w.-]+)$/;
 
 /** Propriétés plates du YAML. Elles recouvrent celles de l’élément de base. */
-export function propsOf(doc: Partial<SchemaDoc>): ElementProps {
+function sizeOf(doc: Partial<SchemaDoc>): SizeSpec | undefined {
   const realW = numberOf(doc['real-w']);
   const realH = numberOf(doc['real-h']);
-  const min = doc['min-size'] !== undefined && String(doc['min-size']).trim() !== '' ? parseShare(doc['min-size']) : undefined;
+  const displayW = numberOf(doc['display-w']);
+  const displayH = numberOf(doc['display-h']);
+  if (realW === undefined && realH === undefined && displayW === undefined && displayH === undefined) return undefined;
+  return { realW, realH, displayW, displayH };
+}
+
+export function propsOf(doc: Partial<SchemaDoc>): ElementProps {
   const x = typeof doc['stretch-x'] === 'string' && doc['stretch-x'].trim() ? doc['stretch-x'] : undefined;
   const y = typeof doc['stretch-y'] === 'string' && doc['stretch-y'].trim() ? doc['stretch-y'] : undefined;
   const written = doc.fit !== undefined && String(doc.fit).trim() !== '';
   const fixed = doc.fixed === true ? true : undefined;
   return {
     stretch: x || y ? { x, y } : undefined,
-    size: realW !== undefined || realH !== undefined || min !== undefined ? { realW, realH, min } : undefined,
+    size: sizeOf(doc),
     fit: written ? fitMode(doc.fit) : undefined,
     fixed,
     upright: uprightOf(doc.upright)
@@ -58,10 +64,14 @@ function cascade(base: ElementProps, extra: ElementProps): ElementProps {
   const y = extra.stretch?.y || base.stretch?.y;
   const realW = extra.size?.realW ?? base.size?.realW;
   const realH = extra.size?.realH ?? base.size?.realH;
-  const min = extra.size?.min ?? base.size?.min;
+  const displayW = extra.size?.displayW ?? base.size?.displayW;
+  const displayH = extra.size?.displayH ?? base.size?.displayH;
+  const size = realW !== undefined || realH !== undefined || displayW !== undefined || displayH !== undefined
+    ? { realW, realH, displayW, displayH }
+    : undefined;
   return {
     stretch: x || y ? { x, y } : undefined,
-    size: realW !== undefined || realH !== undefined || min !== undefined ? { realW, realH, min } : undefined,
+    size,
     fit: extra.fit ?? base.fit,
     fixed: extra.fixed ?? base.fixed,
     upright: extra.upright ?? base.upright
@@ -134,12 +144,17 @@ function itemParams(args: CallArgs, declared: Set<string>): Record<string, strin
   return out;
 }
 
-/** Identifiant d’un fichier. Un nom court partagé, ou une balise SVG, n’est pas un id : c’est l’alias. */
-export function fileElementId(filename: string, alias: string | undefined, shared: boolean): string {
+const FAMILY_NAMES = new Set<string>(FAMILIES);
+
+/** Identifiant `famille.nom`. Une racine (`player`, `pitch`) ou `object` garde son nom. */
+export function fileElementId(filename: string, base: string | undefined): string {
   const short = dottedId(filename);
   if (!short) return '';
-  if (!shared && !isSvgTag(short)) return short;
-  return typeof alias === 'string' ? alias.trim() : '';
+  const written = typeof base === 'string' ? base.trim() : '';
+  if (!written || written === 'object') return short;
+  const family = written.split('.')[0];
+  if (!family || family === 'object' || family === short || !FAMILY_NAMES.has(family)) return short;
+  return `${family}.${short}`;
 }
 
 function inheritOf(doc: SchemaDoc): { type: string; args: CallArgs } | null {
@@ -160,16 +175,7 @@ function familyKind(id: string): string {
 }
 
 function resolveRaw(type: string, raws: Map<string, RawElement>): RawElement | undefined {
-  if (raws.has(type)) return raws.get(type);
-  for (const raw of raws.values()) {
-    if (raw.doc.alias === type) return raw;
-  }
-  if (!type.includes('.')) {
-    if (raws.has(`object.${type}`)) return raws.get(`object.${type}`);
-    if (raws.has(`pitch.${type}`)) return raws.get(`pitch.${type}`);
-  }
-  const matches = [...raws.values()].filter(raw => raw.id === type || raw.id.endsWith(`.${type}`));
-  return matches.length === 1 ? matches[0] : undefined;
+  return raws.get(type);
 }
 
 async function walk(dir: string, out: string[]) {
@@ -253,7 +259,6 @@ export async function loadLibrary(dataRoot: string, skip = ''): Promise<LibraryE
   try { await walk(home, files); } catch { return []; }
   const raws = new Map<string, RawElement>();
   const pending: { file: string; doc: SchemaDoc; short: string }[] = [];
-  const counts = new Map<string, number>();
   for (const file of files) {
     if (skip && path.resolve(file) === path.resolve(skip)) continue;
     const short = dottedId(path.basename(file));
@@ -262,21 +267,15 @@ export async function loadLibrary(dataRoot: string, skip = ''): Promise<LibraryE
       const parsed = readSchema(await readFile(file, 'utf8'));
       if (parsed.version !== SCHEMA_VERSION) continue;
       pending.push({ file, doc: parsed, short });
-      counts.set(short, (counts.get(short) || 0) + 1);
     } catch (err) {
       console.warn(`${path.basename(file)} : ${err instanceof Error ? err.message : 'yaml illisible'}`);
     }
   }
   for (const item of pending) {
-    const shared = (counts.get(item.short) || 0) > 1;
-    const id = fileElementId(path.basename(item.file), item.doc.alias, shared);
-    if (!id) {
-      const why = isSvgTag(item.short) ? 'réservé' : 'partagé';
-      console.warn(`${path.basename(item.file)} : nom court « ${item.short} » ${why}, $alias manquant`);
-      continue;
-    }
+    const id = fileElementId(path.basename(item.file), item.doc.base);
+    if (!id) continue;
     if (raws.has(id)) {
-      console.warn(`${path.basename(item.file)} : identifiant ${id} déjà pris`);
+      console.warn(`${path.basename(item.file)} : identifiant ${id} déjà pris dans cette famille`);
       continue;
     }
     item.doc.type = elementKind(id);
@@ -337,7 +336,6 @@ export async function loadLibrary(dataRoot: string, skip = ''): Promise<LibraryE
 export interface SvgFileMeta {
   realW?: number;
   realH?: number;
-  min?: number;
   stretchX?: string;
   stretchY?: string;
   fit?: string;
@@ -380,7 +378,6 @@ export async function svgOwnerProps(dataRoot: string, file: string): Promise<Svg
     return {
       realW: props.size?.realW,
       realH: props.size?.realH,
-      min: props.size?.min,
       stretchX: props.stretch?.x,
       stretchY: props.stretch?.y,
       fit: props.fit && props.fit !== 'none' ? props.fit : undefined,

@@ -1,6 +1,7 @@
 import type { JSONSchema } from 'monaco-yaml';
 import source from './fccn-schema-1.json' with { type: 'json' };
 import { behaviorOf } from './behavior';
+import { FAMILIES } from './blocks';
 import { declaredParams, paramChoices } from './parameters';
 import { svgGeom, svgPaint, svgTags } from './svgShape';
 import type { LibraryEntry, SchemaDoc } from './types';
@@ -25,17 +26,57 @@ function asLibrary(entries: KnownEntry[]): LibraryEntry[] {
   }));
 }
 
-export function schemaDocument(entries: KnownEntry[]): JSONSchema {
-  const library = asLibrary(entries);
-  const doc = structuredClone(source) as JSONSchema;
-  const definitions = doc.definitions;
+function familyNames(family: string, library: LibraryEntry[]): string[] {
+  return library
+    .filter(entry => entry.id.startsWith(`${family}.`))
+    .map(entry => entry.id.slice(family.length + 1))
+    .sort((a, b) => a.localeCompare(b, 'fr'));
+}
+
+function namedEntrySchema(family: string, library: LibraryEntry[]): JSONSchema {
   const properties: Record<string, JSONSchema> = {};
-  for (const entry of library) properties[entry.id] = callSchema(entry.id, library);
+  for (const name of familyNames(family, library)) properties[name] = callSchema(`${family}.${name}`, library);
+  return {
+    type: 'object',
+    minProperties: 1,
+    maxProperties: 1,
+    additionalProperties: false,
+    properties
+  };
+}
+
+function familyList(family: string, library: LibraryEntry[]): JSONSchema {
+  const names = familyNames(family, library);
+  const options: JSONSchema[] = [];
+  if (names.length) options.push({ type: 'string', enum: names, description: 'Appel sans paramètre.' });
+  if (names.length) options.push(namedEntrySchema(family, library));
+  if (family === 'player' || library.some(entry => entry.id === family)) options.push(callSchema(family, library));
+  return {
+    type: 'array',
+    description: `Bloc ${family}.`,
+    items: options.length === 1 ? options[0] : { oneOf: options }
+  };
+}
+
+function drawEntrySchema(): JSONSchema {
+  const properties: Record<string, JSONSchema> = {};
   for (const tag of svgTags()) properties[tag] = svgSchema(tag);
   properties.svg = svgFileSchema();
-  properties.group = {
+  return {
     type: 'object',
-    description: 'Groupe. x et y décalent le contenu. Le rectangle vient du terrain, sinon de l’emprise.',
+    minProperties: 1,
+    maxProperties: 1,
+    additionalProperties: false,
+    description: 'Dessin brut ou inclusion svg.',
+    properties
+  };
+}
+
+function groupEntrySchema(): JSONSchema {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    description: 'Groupe. x et y décalent le contenu. Les objets sont dans items, en blocs de famille.',
     properties: {
       x: { type: 'number', description: 'Décalage, dans l’unité de la liste parente.' },
       y: { type: 'number', description: 'Décalage, dans l’unité de la liste parente.' },
@@ -46,24 +87,31 @@ export function schemaDocument(entries: KnownEntry[]): JSONSchema {
       title: { description: 'Texte du groupe, au centre. Une chaîne, ou { text, dx, dy }.', oneOf: [{ type: 'string' }, { type: 'object', additionalProperties: false, properties: { text: { type: 'string' }, dx: { type: 'number' }, dy: { type: 'number' } } }] },
       'z-index': { type: 'number', description: 'Ordre de dessin. Absent, il vaut 0.' },
       params: { type: 'array', description: 'Paramètres de l’élément copié.', items: { type: 'object', additionalProperties: true } },
-      items: { type: 'array', items: { $ref: '#/definitions/item' } }
+      items: { type: 'array', description: 'Blocs de famille, $group et $draw.', items: { $ref: '#/definitions/item' } }
     }
   };
-  const ids = library.map(entry => entry.id).sort((a, b) => a.localeCompare(b, 'fr'));
+}
+
+export function schemaDocument(entries: KnownEntry[]): JSONSchema {
+  const library = asLibrary(entries);
+  const doc = structuredClone(source) as JSONSchema;
+  const definitions = doc.definitions;
+  const lists: Record<string, JSONSchema> = {};
+  for (const family of FAMILIES) lists[family] = familyList(family, library);
   if (definitions) {
+    definitions.groupEntry = groupEntrySchema();
     definitions.item = {
-      description: 'Un appel. La clé est l’identifiant de l’élément, le nom de son fichier.',
-      oneOf: [
-        { type: 'string', enum: ids, description: 'Appel sans paramètre.' },
-        {
-          type: 'object',
-          minProperties: 1,
-          maxProperties: 1,
-          properties,
-          patternProperties: { '^[\\w-]+=[\\w.-]+$': TEST_BODY },
-          additionalProperties: false
-        }
-      ]
+      description: 'Un bloc de famille, $group ou $draw. Une famille n’apparaît qu’une fois.',
+      type: 'object',
+      minProperties: 1,
+      maxProperties: 1,
+      additionalProperties: false,
+      properties: {
+        ...lists,
+        $group: { type: 'array', items: { $ref: '#/definitions/groupEntry' } },
+        $draw: { type: 'array', items: drawEntrySchema() }
+      },
+      patternProperties: { '^[\\w-]+=[\\w.-]+$': TEST_BODY }
     };
   }
   return doc;
@@ -185,10 +233,11 @@ function callSchema(id: string, library: LibraryEntry[]): JSONSchema {
           margin: { description: 'Marge extérieure au trait.', allOf: [{ $ref: '#/definitions/inset' }] },
           padding: { description: 'Marge intérieure au trait.', allOf: [{ $ref: '#/definitions/inset' }] },
           angle: { type: 'number', description: 'Angle, en degrés.' },
-          'min-size': { description: 'Minimum lisible de cet objet, en part du grand côté. 5% ou 0 pour la taille réelle.' },
           style: { type: 'string', description: 'Choisit le test style= de ce nom sur l’élément.' },
           'real-w': { type: 'number', description: 'Largeur réelle de cette pose, en mètres.' },
           'real-h': { type: 'number', description: 'Hauteur réelle de cette pose, en mètres.' },
+          'display-w': { type: 'number', description: 'Largeur de cette pose, en pixels du display.' },
+          'display-h': { type: 'number', description: 'Hauteur de cette pose, en pixels du display.' },
           'stretch-x': { type: 'string', description: 'Bandes horizontales de cette pose.' },
           'stretch-y': { type: 'string', description: 'Bandes verticales de cette pose.' },
           upright: { type: 'array', items: { type: 'string' }, description: 'Parties qui gardent l’horizontale.' },

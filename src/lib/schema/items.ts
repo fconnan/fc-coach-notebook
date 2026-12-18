@@ -1,6 +1,9 @@
+import { callAt, itemRef, listHome } from './blocks';
 import { baseChain, namedEntry } from './family';
 import { isSvgTag } from './svgShape';
 import type { CallArgs, ItemSpec, LibraryEntry } from './types';
+
+export { callAt, itemRef, listHome };
 
 export const GENRES = ['zone', 'formation', 'shape', 'object'] as const;
 export type Genre = typeof GENRES[number];
@@ -9,7 +12,7 @@ export interface GenreHit {
   genre: Genre;
   item: ItemSpec;
   index: number;
-  /** Chemin YAML de l’appel, par exemple `items/3/zone.rect`. */
+  /** Chemin YAML de l’appel, par exemple `items/2/equipement/1/silhouette`. */
   ref: string;
 }
 
@@ -31,6 +34,50 @@ export function callOf(item: unknown): { type: string; args: CallArgs } | null {
 }
 
 const PLACEMENT = new Set(['x', 'y', 'z-index', 'name', 'id']);
+const SVG_TEST = /^([\w-]+)=([\w.-]+)$/;
+
+/** Fichiers `.svg` cités par `items`, résolus à côté du YAML. Un `..` est ignoré. */
+export function svgFiles(items: readonly unknown[] | undefined, yamlFile: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  walk(items);
+  return out;
+
+  function walk(list: readonly unknown[] | undefined) {
+    for (const item of list || []) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const keys = Object.keys(item);
+      if (keys.length !== 1) continue;
+      const key = keys[0];
+      const value = (item as Record<string, unknown>)[key];
+      if (SVG_TEST.test(key) && Array.isArray(value)) {
+        walk(value);
+        continue;
+      }
+      const call = callOf(item);
+      if (call?.type !== 'svg' || typeof call.args.path !== 'string') continue;
+      const resolved = svgBeside(yamlFile, call.args.path);
+      if (!resolved || seen.has(resolved)) continue;
+      seen.add(resolved);
+      out.push(resolved);
+    }
+  }
+}
+
+function svgBeside(yamlFile: string, rel: string): string | null {
+  const raw = rel.trim().replaceAll('\\', '/');
+  if (!raw || raw.startsWith('/') || /^[a-zA-Z]:/.test(raw)) return null;
+  if (!raw.toLowerCase().endsWith('.svg')) return null;
+  const parts = yamlFile.replaceAll('\\', '/').split('/').slice(0, -1);
+  for (const part of raw.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') return null;
+    parts.push(part);
+  }
+  const file = parts.join('/');
+  if (!file.startsWith('components/')) return null;
+  return file;
+}
 
 /** Scalaires de style à recopier : paramètres déclarés et taille, pas la place ni le nom. */
 export function styleArgs(
@@ -47,27 +94,45 @@ export function styleArgs(
   return out;
 }
 
-/** Arguments normalisés de l’appel désigné par `items/0/player`. */
-export function argsAt(root: { items?: unknown[] } | null | undefined, ref: string): Record<string, unknown> | null {
-  if (!root || !ref) return null;
-  const parts = ref.split('/');
-  let node: unknown = root;
-  for (let index = 0; index < parts.length; index += 1) {
-    const part = parts[index];
-    if (part === 'items') {
-      const at = Number(parts[index + 1]);
-      const list = node && typeof node === 'object' ? (node as { items?: unknown[] }).items : undefined;
-      if (!Array.isArray(list) || !list[at]) return null;
-      node = list[at];
-      index += 1;
-      continue;
+function actionArgs(args: CallArgs, ref: string, mine: string): Record<string, unknown> | null {
+  if (!mine || !ref.startsWith(`${mine}/actions/`)) return null;
+  const rest = ref.slice(mine.length + 1).split('/');
+  const index = Number(rest[1]);
+  const kind = rest[2];
+  const actions = args.actions;
+  if (!Array.isArray(actions) || !kind) return null;
+  const action = actions[index];
+  if (!action || typeof action !== 'object' || Array.isArray(action)) return null;
+  const body = (action as Record<string, unknown>)[kind];
+  return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null;
+}
+
+function findArgs(items: unknown[] | undefined, ref: string): Record<string, unknown> | null {
+  for (const item of items || []) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const keys = Object.keys(item);
+    if (keys.length === 1 && Array.isArray((item as Record<string, unknown>)[keys[0]])) {
+      const nested = findArgs((item as Record<string, unknown>)[keys[0]] as unknown[], ref);
+      if (nested) return nested;
     }
-    const call = callOf(node);
-    if (!call || call.type !== part) return null;
-    if (index === parts.length - 1) return call.args as Record<string, unknown>;
-    node = call.args;
+    const call = callOf(item);
+    if (!call) continue;
+    const mine = itemRef(item);
+    if (mine === ref) return call.args as Record<string, unknown>;
+    const action = actionArgs(call.args, ref, mine);
+    if (action) return action;
+    if (Array.isArray(call.args.items)) {
+      const nested = findArgs(call.args.items as unknown[], ref);
+      if (nested) return nested;
+    }
   }
   return null;
+}
+
+/** Arguments normalisés de l’appel désigné par sa référence YAML. */
+export function argsAt(root: { items?: unknown[] } | null | undefined, ref: string): Record<string, unknown> | null {
+  if (!root || !ref) return null;
+  return findArgs(root.items, ref);
 }
 
 type ElementGenre = Genre | 'pitch' | 'player' | 'arrow' | 'sample' | 'group' | 'svg' | '';
@@ -87,7 +152,7 @@ function prefixGenre(type: string): ElementGenre {
   return '';
 }
 
-/** Genre porté par le préfixe. Sans préfixe connu, il vient de `$base`. */
+/** Genre porté par la famille. Sans famille connue, il vient de `$base`. */
 export function genreOf(type: string, library?: Map<string, LibraryEntry> | LibraryEntry[]): ElementGenre {
   const own = prefixGenre(type);
   if (own || !library) return own;
@@ -110,7 +175,7 @@ function listOf(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-/** Appels de `items`. Le genre se lit sur le préfixe de l’identifiant. */
+/** Appels de `items`. Le genre vient de la famille. La référence est le chemin YAML. */
 export function genreHits(
   node: { items?: unknown[] } | null | undefined,
   base = ''
@@ -126,7 +191,7 @@ export function genreHits(
       genre,
       item: asItem(item, call),
       index,
-      ref: `${prefix}items/${index}/${call.type}`
+      ref: itemRef(item) || `${prefix}items/${index}/${call.type}`
     });
   });
   return out;

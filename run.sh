@@ -48,6 +48,14 @@ function deploy {
     echo "http://pi5:3200"
 }
 
+function pull {
+    local host=${DEPLOY_HOST:-francois@pi5}
+    ssh "$host" "set -e
+        data=~/fc/data/apps/fc-coach-notebook/data
+        GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=accept-new' git -C \$data pull --rebase -q"
+    echo "data à jour sur pi5"
+}
+
 ### Usage
 
 function __fc_help {

@@ -13,9 +13,21 @@ async function yamlFiles(dir: string, out: string[]) {
   }
 }
 
+async function schemas(dir: string, out: string[]) {
+  let entries;
+  try { entries = await readdir(dir, { withFileTypes: true }); }
+  catch { return; }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name.startsWith('_tmp') || entry.name.startsWith('data.bak')) continue;
+    const next = path.join(dir, entry.name);
+    if (entry.isDirectory()) await schemas(next, out);
+    else if (entry.name === 'schema.yaml') out.push(next);
+  }
+}
+
 const files: string[] = [];
 await yamlFiles(path.resolve('data/components'), files);
-await yamlFiles(path.resolve('data/library'), files);
+await schemas(path.resolve('data/users'), files);
 for (const file of files) readSchema(await readFile(file, 'utf8'));
 
 const library = await loadLibrary(path.resolve('data'));

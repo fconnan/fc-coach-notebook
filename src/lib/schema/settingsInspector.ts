@@ -1,7 +1,8 @@
 import type { InspectorField, InspectorGroup, InspectorOption } from '$lib/components/layout/inspector';
 import type { ActionSpeed } from './play';
 import type { ParamSession } from './parameters';
-import type { PitchStyle, VisibilityFloor, VisibilitySettings } from './viewStyles';
+import type { DisplaySize } from './size';
+import type { PitchStyle } from './viewStyles';
 
 /** Un paramètre d'élément proposé dans les propriétés. */
 export interface DefaultSlot {
@@ -19,15 +20,12 @@ export interface DefaultSlot {
 export interface SettingsValues {
   defaults: DefaultSlot[];
   speed: Partial<ActionSpeed>;
-  visibility: {
-    schema?: VisibilityFloor;
-    thumb?: VisibilityFloor;
-    print?: VisibilityFloor;
-  };
+  /** Rectangle du display, en pixels. */
+  display: DisplaySize;
   /** `null` : l'application. Sinon, les valeurs qu'un schéma hérite. */
   inherited: {
     speed: ActionSpeed;
-    visibility: VisibilitySettings;
+    display: DisplaySize;
     params: ParamSession;
   } | null;
   /** Styles de terrain. Absent : le groupe n'est pas montré. */
@@ -50,19 +48,6 @@ const PACE = [
   { key: 'dribble', label: 'Conduite' },
   { key: 'pass', label: 'Passe' },
   { key: 'shoot', label: 'Tir' }
-] as const;
-
-const SURFACES = [
-  { key: 'schema', label: 'Schéma' },
-  { key: 'thumb', label: 'Vignette' },
-  { key: 'print', label: 'Impression' }
-] as const;
-
-const FLOORS = [
-  { key: 'line', label: 'Trait' },
-  { key: 'text', label: 'Texte' },
-  { key: 'token', label: 'Jeton' },
-  { key: 'label', label: 'Numéro' }
 ] as const;
 
 function numberField(id: string, label: string, own: number | undefined, base: number | undefined, inherit: boolean): InspectorField {
@@ -149,7 +134,7 @@ function pitchGroup(board: NonNullable<SettingsValues['pitch']>): InspectorGroup
 }
 
 /** Groupes partagés par la page Réglages et le fond d'un schéma. */
-export function settingsGroups(values: SettingsValues): { params: InspectorGroup[]; speed: InspectorGroup[]; visibility: InspectorGroup[] } {
+export function settingsGroups(values: SettingsValues): { params: InspectorGroup[]; speed: InspectorGroup[]; display: InspectorGroup[] } {
   const byElement = new Map<string, InspectorGroup>();
   for (const slot of values.defaults) {
     const group = byElement.get(slot.element) || { id: `defaults-${slot.element}`, title: slot.element, fields: [] };
@@ -166,16 +151,13 @@ export function settingsGroups(values: SettingsValues): { params: InspectorGroup
       title: 'En m/s',
       fields: PACE.map(item => numberField(`speed:${item.key}`, item.label, values.speed[item.key], values.inherited?.speed[item.key], inherit))
     }],
-    visibility: SURFACES.map(surface => ({
-      id: `visibility-${surface.key}`,
-      title: surface.label,
-      fields: FLOORS.map(floor => numberField(
-        `visibility:${surface.key}:${floor.key}`,
-        floor.label,
-        values.visibility[surface.key]?.[floor.key],
-        values.inherited?.visibility[surface.key]?.[floor.key],
-        inherit
-      ))
-    }))
+    display: [{
+      id: 'app-display',
+      title: 'En pixels',
+      fields: [
+        numberField('display:width', 'Largeur', values.display.width, values.inherited?.display.width, inherit),
+        numberField('display:height', 'Hauteur', values.display.height, values.inherited?.display.height, inherit)
+      ].map(field => ({ ...field, min: 1, step: 1 }))
+    }]
   };
 }

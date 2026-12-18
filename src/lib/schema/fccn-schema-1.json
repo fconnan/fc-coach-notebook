@@ -34,16 +34,21 @@
             "properties": {
               "width": { "type": "number", "description": "Largeur, en mètres." },
               "length": { "type": "number", "description": "Longueur, en mètres." },
-              "min": { "description": "Minimum lisible, en part du grand côté. 1.6% ou 0." },
               "fit": { "enum": ["none", "ratio", "free"], "description": "Étirement." }
+            }
+          },
+          "$real": {
+            "type": "object",
+            "description": "Taille réelle de l'objet, en mètres.",
+            "properties": {
+              "width": { "type": "number", "description": "Largeur réelle, en mètres." },
+              "height": { "type": "number", "description": "Hauteur réelle, en mètres." }
             }
           },
           "$drawing": {
             "type": "object",
             "description": "Le dessin SVG.",
             "properties": {
-              "width": { "type": "number", "description": "Largeur réelle du viewBox, en mètres." },
-              "height": { "type": "number", "description": "Hauteur réelle du viewBox, en mètres." },
               "stretch-x": { "type": "string", "description": "Bandes horizontales." },
               "stretch-y": { "type": "string", "description": "Bandes verticales." },
               "upright": { "type": "array", "items": { "type": "string" }, "description": "Parties qui gardent l'horizontale." },
@@ -110,15 +115,16 @@
             "type": "object",
             "description": "La page.",
             "properties": {
-              "perspective": { "type": "number", "description": "Inclinaison, de 0 à 60." }
+              "perspective": { "type": "number", "description": "Inclinaison, de 0 à 60." },
+              "pivot": { "type": "number", "enum": [0, 270], "description": "Quart de tour de la page." }
             }
           },
           "$display": {
             "type": "object",
-            "description": "Affichage des objets du schéma.",
+            "description": "Pixels du display. Sur un objet, sa taille. Sur un schéma ou un terrain, le rectangle dans lequel le terrain tient.",
             "properties": {
-              "scale": { "type": "number", "description": "Multiplie les minimums. 0 laisse la taille réelle." },
-              "min": { "type": "object", "description": "Minimum par élément. player: 7%.", "additionalProperties": { "description": "Part du grand côté." } },
+              "width": { "type": "number", "exclusiveMinimum": 0, "description": "Largeur, en pixels." },
+              "height": { "type": "number", "exclusiveMinimum": 0, "description": "Hauteur, en pixels." },
               "numbers": { "type": "boolean", "description": "false cache le numéro sur le jeton. Absent, il s'affiche. Le numéro reste l'adresse d'une passe." }
             }
           }
@@ -146,7 +152,8 @@
         "fit": { "type": "string", "enum": ["none", "ratio", "free"], "description": "Étirement." },
         "real-w": { "type": "number", "description": "Largeur réelle du viewBox, en mètres." },
         "real-h": { "type": "number", "description": "Hauteur réelle du viewBox, en mètres." },
-        "min-size": { "description": "Minimum lisible, en part du grand côté. 1.6% ou 0." },
+        "display-w": { "type": "number", "exclusiveMinimum": 0, "description": "Largeur en pixels du display." },
+        "display-h": { "type": "number", "exclusiveMinimum": 0, "description": "Hauteur en pixels du display." },
         "stretch-x": { "type": "string", "description": "Bandes horizontales." },
         "stretch-y": { "type": "string", "description": "Bandes verticales." },
         "upright": { "type": "array", "items": { "type": "string" }, "description": "Parties qui gardent l'horizontale." },
@@ -325,9 +332,10 @@
             "margin": { "description": "Marge extérieure au trait.", "allOf": [{ "$ref": "#/definitions/inset" }] },
             "padding": { "description": "Marge intérieure au trait.", "allOf": [{ "$ref": "#/definitions/inset" }] },
             "angle": { "type": "number", "description": "Angle, en degrés." },
-            "min-size": { "description": "Minimum lisible de cet objet, en part du grand côté. 5% ou 0 pour la taille réelle." },
             "real-w": { "type": "number", "description": "Largeur réelle de cette pose, en mètres." },
             "real-h": { "type": "number", "description": "Hauteur réelle de cette pose, en mètres." },
+            "display-w": { "type": "number", "exclusiveMinimum": 0, "description": "Largeur de cette pose, en pixels du display." },
+            "display-h": { "type": "number", "exclusiveMinimum": 0, "description": "Hauteur de cette pose, en pixels du display." },
             "fit": { "type": "string", "enum": ["none", "ratio", "free"] },
             "fixed": { "type": "boolean" },
             "upright": { "type": "array", "items": { "type": "string" } },

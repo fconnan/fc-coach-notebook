@@ -102,7 +102,7 @@
 
   function tilesOf(category: ToolbarCategory) {
     if (!category.items.length) return [];
-    return toolbarTiles(category, library, $uiDark ? 'dark' : 'light', { ppm: 0, pixels: 36, rules: $settings.visibility.thumb });
+    return toolbarTiles(category, library, $uiDark ? 'dark' : 'light', $settings.display);
   }
 
   function writeItems(index: number, items: ToolbarCall[]) {
@@ -181,7 +181,7 @@
   }
 
   function glyphOf(entry: LibraryEntry): string {
-    return callPreview(entry.id, { x: 0, y: 0 }, libraryFor('', library), $uiDark ? 'dark' : 'light', { ppm: 0, pixels: 36, rules: $settings.visibility.thumb });
+    return callPreview(entry.id, { x: 0, y: 0 }, libraryFor('', library), $uiDark ? 'dark' : 'light', $settings.display);
   }
 
   function entryLabel(entry: LibraryEntry) {

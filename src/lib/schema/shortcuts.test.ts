@@ -3,7 +3,7 @@ import { ACTION_SPEED } from './play';
 import { buildInspector, pickShortcuts, toolbarPicks, type InspectorInput } from './inspectorBuild';
 import { toolbarOf } from './family';
 import type { LibraryEntry } from './types';
-import { DEFAULT_SHORTCUTS, DEFAULT_VISIBILITY } from './viewStyles';
+import { DEFAULT_SHORTCUTS } from './viewStyles';
 import type { ShapeStyle } from './shapeStyle';
 
 const stroke: ShapeStyle = { fill: '#ffffff', fillOpacity: 1, stroke: '#111111', strokeWidth: 0.16, dash: 'plein' };
@@ -26,7 +26,6 @@ function input(patch: Partial<InspectorInput>): InspectorInput {
     author: [],
     defaults: [],
     appSpeed: { ...ACTION_SPEED },
-    appVisibility: DEFAULT_VISIBILITY,
     appParams: {},
     params: [],
     name: '',

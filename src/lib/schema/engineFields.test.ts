@@ -12,5 +12,5 @@ for (const row of ENGINE_PATHS) {
   assert.ok(field?.categoryLabel);
 }
 const names = engineCategories().map(group => group.id);
-assert.deepEqual(names, ['insert', 'size', 'drawing', 'field', 'layout', 'layer', 'render', 'action', 'view', 'display', 'visibility']);
+assert.deepEqual(names, ['insert', 'size', 'real', 'drawing', 'field', 'layout', 'layer', 'render', 'action', 'view', 'display']);
 console.log('engine fields ok');

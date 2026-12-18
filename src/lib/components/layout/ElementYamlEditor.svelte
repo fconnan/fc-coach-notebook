@@ -12,7 +12,11 @@
   import SchemaEditor from './SchemaEditor.svelte';
 
   let { file }: { file: string } = $props();
-  const elementId = $derived(dottedId(file.split('/').pop() || ''));
+  const elementId = $derived.by(() => {
+    const rel = elementRel(file);
+    const found = library.find(item => item.file === rel);
+    return found?.id || dottedId(file.split('/').pop() || '');
+  });
 
   let yaml = $state('');
   let yamlDisk = $state('');

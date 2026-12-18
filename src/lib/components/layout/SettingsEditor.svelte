@@ -12,7 +12,6 @@
     formatSettings,
     paramCatalog,
     pitchArgs,
-    PREVIEW_PIXELS,
     palette,
     readSettings,
     replaceSettings,
@@ -235,8 +234,9 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     if (!model) return [];
     const map = libraryFor('', $elementCatalog);
     const mode = $uiDark ? 'dark' : 'light';
+    const display = model.display;
     return $paramCatalog.filter(choice => choice.key !== 'team').map(choice => {
-      const entry = $elementCatalog.find(item => item.id === choice.element || item.doc.alias === choice.element);
+      const entry = $elementCatalog.find(item => item.id === choice.element);
       const declared = entry ? (declaredParams(entry, $elementCatalog).find(item => item.key === choice.key)?.value || '') : '';
       return {
         element: choice.element,
@@ -247,7 +247,7 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
         options: choice.names.map(name => ({
           value: name,
           label: name,
-          preview: callPreview(choice.element, { x: 0, y: 0, [choice.key]: name }, map, mode, { ppm: 0, pixels: PREVIEW_PIXELS, rules: model.visibility.thumb })
+          preview: callPreview(choice.element, { x: 0, y: 0, [choice.key]: name }, map, mode, display)
         }))
       };
     });
@@ -257,7 +257,7 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     if (!model) return undefined;
     const map = libraryFor('', $elementCatalog);
     const mode = $uiDark ? 'dark' : 'light';
-    const view = { ppm: 0, pixels: PREVIEW_PIXELS, rules: model.visibility.thumb };
+    const view = model.display;
     return {
       styles: model.pitches,
       current: model.pitch,
@@ -276,7 +276,7 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     const shared = settingsGroups({
       defaults: slots,
       speed: model.speed,
-      visibility: model.visibility,
+      display: model.display,
       inherited: null,
       pitch: pitchBoard
     });
@@ -288,7 +288,7 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
       }] },
       { id: 'params' as const, label: 'Paramètres', groups: shared.params },
       { id: 'speed' as const, label: 'Vitesses', groups: shared.speed },
-      { id: 'visibility' as const, label: 'Lisibilité', groups: shared.visibility },
+      { id: 'display' as const, label: 'Affichage', groups: shared.display },
       { id: 'styles' as const, label: 'Styles', groups: [{ id: 'styles', title: 'Styles', fields: [], pane: 'styles' as const, styles: model.styles }] },
       { id: 'toolbar' as const, label: 'Barre d’éléments', groups: [{ id: 'toolbar', title: 'Barre', fields: [], pane: undefined }] }
     ];
@@ -373,15 +373,11 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
       patch({ ...model, speed: { ...model.speed, [key]: number } });
       return;
     }
-    if (id.startsWith('visibility:')) {
-      const parts = id.split(':');
-      const surface = parts[1];
-      const key = parts[2];
-      if ((surface !== 'schema' && surface !== 'thumb' && surface !== 'print') || (key !== 'line' && key !== 'text' && key !== 'token' && key !== 'label')) return;
+    if (id === 'display:width' || id === 'display:height') {
       const number = Number(value);
-      if (!Number.isFinite(number) || number <= 0) return;
-      const floor = { ...model.visibility[surface], [key]: number };
-      patch({ ...model, visibility: { ...model.visibility, [surface]: floor } });
+      if (!Number.isFinite(number) || number < 1) return;
+      const key = id === 'display:width' ? 'width' : 'height';
+      patch({ ...model, display: { ...model.display, [key]: number } });
     }
   }
 

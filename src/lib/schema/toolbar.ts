@@ -1,10 +1,10 @@
-import { namedEntry, publishedCall } from './family';
+import { namedEntry } from './family';
 import { genreOf } from './items';
 import { paramChoices, paramValues } from './parameters';
 import { callPreview, libraryFor, type PaintMode } from './scene';
-import type { View } from './size';
+import type { DisplaySize } from './size';
 import type { LibraryEntry } from './types';
-import { seenFloor, type ToolbarCall, type ToolbarCategory } from './viewStyles';
+import type { ToolbarCall, ToolbarCategory } from './viewStyles';
 
 export interface ToolbarTile {
   element: string;
@@ -32,8 +32,8 @@ function baseCalls(category: ToolbarCategory, library: LibraryEntry[]): ToolbarC
     .filter(entry => entry.doc.hidden !== true && (
       entry.id === prefix || entry.id.startsWith(`${prefix}.`) || genreOf(entry.id, byId) === prefix
     ))
-    .sort((a, b) => publishedCall(a).localeCompare(publishedCall(b), 'fr'))
-    .map(entry => ({ [publishedCall(entry)]: {} }));
+    .sort((a, b) => a.id.localeCompare(b.id, 'fr'))
+    .map(entry => ({ [entry.id]: {} }));
 }
 
 /** Décline un appel pour chaque combinaison des paramètres de `vary` qu'il ne fixe pas. */
@@ -68,7 +68,7 @@ export function toolbarCalls(category: ToolbarCategory, library: LibraryEntry[])
 }
 
 /** Vignettes d'une catégorie. Un item sans entrée reste, pour pouvoir le retirer. */
-export function toolbarTiles(category: ToolbarCategory, library: LibraryEntry[], mode: PaintMode = 'dark', view?: View): ToolbarTile[] {
+export function toolbarTiles(category: ToolbarCategory, library: LibraryEntry[], mode: PaintMode = 'dark', display?: DisplaySize): ToolbarTile[] {
   const map = libraryFor('', library);
   const byId = new Map(library.map(entry => [entry.id, entry]));
   const tiles: ToolbarTile[] = [];
@@ -91,8 +91,7 @@ export function toolbarTiles(category: ToolbarCategory, library: LibraryEntry[],
     }
     const fromDefaults = paramValues(entry, params, map).name || '';
     const fallback = fromDefaults || elementName(entry);
-    const rules = view?.rules ? seenFloor(view.rules, entry.doc.visibility?.thumb) : undefined;
-    const preview = callPreview(entry.id, { x: 0, y: 0, ...args }, map, mode, view ? { ...view, ...(rules ? { rules } : {}) } : undefined);
+    const preview = callPreview(entry.id, { x: 0, y: 0, ...args }, map, mode, display);
     tiles.push({ element, entry, args, label: name || fallback, name, fallback, preview });
   }
   return tiles;

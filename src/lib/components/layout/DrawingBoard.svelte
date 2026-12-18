@@ -34,7 +34,7 @@
     resetKey = '',
     frameOf,
     preset = undefined as ((root: SVGSVGElement, lensW: number, lensH: number) => Camera | null) | undefined,
-    onlook = undefined as ((point: { x: number; y: number; span?: number; ppm?: number }) => void) | undefined,
+    onlook = undefined as ((point: { x: number; y: number; ppm?: number }) => void) | undefined,
     onview = undefined as (() => void) | undefined,
     onpointerdown = undefined as ((event: PointerEvent) => void) | undefined,
     onpointermove = undefined as ((event: PointerEvent) => void) | undefined,
@@ -49,6 +49,7 @@
     lens = $bindable<HTMLDivElement | null>(null),
     home = $bindable(true),
     fitZoom = $bindable<(() => void) | undefined>(undefined),
+    scaleTo = $bindable<((ppm: number) => void) | undefined>(undefined),
     objectCenter = $bindable<(() => { x: number; y: number } | null) | undefined>(undefined),
     tilt = $bindable(0),
     children,
@@ -61,7 +62,7 @@
     resetKey?: string;
     frameOf: (root: SVGSVGElement) => Frame | null;
     preset?: (root: SVGSVGElement, lensW: number, lensH: number) => Camera | null;
-    onlook?: (point: { x: number; y: number; span?: number; ppm?: number }) => void;
+    onlook?: (point: { x: number; y: number; ppm?: number }) => void;
     onview?: () => void;
     onpointerdown?: (event: PointerEvent) => void;
     onpointermove?: (event: PointerEvent) => void;
@@ -80,6 +81,8 @@
     home?: boolean;
     /** Zoom pour voir tous les objets. La barre d’outils l’appelle. */
     fitZoom?: () => void;
+    /** Pose le zoom optique sur ce nombre de pixels par mètre, centré sur le terrain. */
+    scaleTo?: (ppm: number) => void;
     /** Centre du rectangle dessiné, en mètres. */
     objectCenter?: () => { x: number; y: number } | null;
     /** Inclinaison de la page, de 0 à 60 degrés. */
@@ -98,7 +101,6 @@
   let seenKey = '';
   let seenSpan = 0;
   let told = '';
-  let toldPpm = 0;
   let cursor: { x: number; y: number } | null = null;
 
   function rootOf(): SVGSVGElement | null {
@@ -131,18 +133,15 @@
   function publishLook() {
     const cam = camera;
     const tell = untrack(() => onlook);
-    const host = lens;
     if (!cam || !tell || !(cam.ppm > 0)) return;
-    if (!(toldPpm > 0) || Math.abs(cam.ppm - toldPpm) / toldPpm >= 0.05) toldPpm = cam.ppm;
-    const ppm = toldPpm;
+    const ppm = cam.ppm;
     const near = (value: number) => (Math.abs(value) * ppm < 1.5 ? 0 : Math.round(value * 100) / 100);
     const x = near(cam.worldX);
     const y = near(cam.worldY);
-    const span = host ? Math.round(Math.min(host.clientWidth, host.clientHeight) / ppm * 100) / 100 : 0;
-    const key = `${x},${y},${span},${Math.round(ppm * 1000)}`;
+    const key = `${x},${y},${Math.round(ppm * 1000)}`;
     if (key === told) return;
     told = key;
-    tell({ x, y, span, ppm });
+    tell({ x, y, ppm });
   }
 
   function applyCamera(root: SVGSVGElement, host: HTMLElement, frame: Frame) {
@@ -495,8 +494,29 @@
     untrack(() => onview?.());
   }
 
+  /** Zoom optique : 1 pixel du display devient `ppm` pixels d'écran, le terrain au centre. */
+  function scaleToPpm(ppm: number) {
+    const host = lens;
+    const root = rootOf();
+    const frame = root ? frameOf(root) : null;
+    if (!host || !root || !frame || !(ppm > 0)) return;
+    const width = Number(root.dataset.width || 0);
+    const length = Number(root.dataset.length || 0);
+    camera = {
+      worldX: width > 0 ? width / 2 : (camera?.worldX ?? 0),
+      worldY: length > 0 ? length / 2 : (camera?.worldY ?? 0),
+      ppm
+    };
+    paintPose(root);
+    applyCamera(root, host, frame);
+    paintRulers();
+    rememberHome();
+    untrack(() => onview?.());
+  }
+
   $effect(() => {
     fitZoom = fitObjects;
+    scaleTo = scaleToPpm;
     objectCenter = drawnCenter;
   });
 

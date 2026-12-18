@@ -387,8 +387,9 @@ export function drawSvg(
     ? `<line data-curve-hit="1" data-for="${esc(pick)}" x1="${esc(attrs.x1 || '0')}" y1="${esc(attrs.y1 || '0')}" x2="${esc(attrs.x2 || '0')}" y2="${esc(attrs.y2 || '0')}" ${halo}/>`
     : '';
   const listed = Object.entries(attrs).map(([name, value]) => `${name}="${esc(value)}"`).join(' ');
+  const named = tag === 'text' && typeof source.id === 'string' && /^[\w.-]+$/.test(source.id) ? ` id="${esc(source.id)}"` : '';
   const glyph = tag === 'text' && content
-    ? `<g transform="translate(${attrs.x} ${attrs.y}) scale(1 -1) translate(${fmt(-Number(attrs.x))} ${fmt(-Number(attrs.y))})"><text${picked} ${listed}>${esc(content)}</text></g>`
+    ? `<g transform="translate(${attrs.x} ${attrs.y}) scale(1 -1) translate(${fmt(-Number(attrs.x))} ${fmt(-Number(attrs.y))})"><text${picked}${named} ${listed}>${esc(content)}</text></g>`
     : `${near}<${tag}${picked} ${listed}/>`;
   const body = glyph;
   const origin = map(0, 0);

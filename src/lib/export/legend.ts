@@ -286,7 +286,7 @@ export function sheetLegend(source: LegendSource): SheetLegend {
     }),
     ...(source.balls || []).map(ball => ({ element: 'ball', svg: ball.svg, viewBox: ball.viewBox }))
   ];
-  const materials = grouped(gear, mark => (mark.element === 'object.ball' ? 'ball' : mark.element) || 'objet')
+  const materials = grouped(gear, mark => (mark.element === 'equipement.ball' ? 'ball' : mark.element) || 'objet')
     .slice(0, SLOTS)
     .map(entry => iconSvg(entry.item.svg, entry.count, entry.item.viewBox));
   const buckets: ArrowLook[][] = [[], [], []];
