@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { DISPLAY_FACTORS } from '$lib/schema/parameters';
   import { groundColor, previewBox } from '$lib/schema/scene';
+  import { previewGround } from '$lib/schema/svg';
   import type { InspectorField } from './inspector';
 
   let {
@@ -11,7 +13,26 @@
     onfield: (id: string, value: string, live: boolean) => void;
   } = $props();
 
-  const wide = $derived(field.wide || field.kind === 'tiles' || (field.kind === 'number' && field.live));
+  const wide = $derived(field.wide || field.kind === 'tiles' || field.kind === 'factor' || (field.kind === 'number' && field.live));
+  const chosenFactor = $derived.by(() => {
+    const n = Number(field.value);
+    return DISPLAY_FACTORS.find(step => Math.abs(step - (field.value ? n : 1)) < 0.001) ?? 1;
+  });
+
+  /** Couleur en cours de choix. Le parent reste un instant sur l’ancienne valeur : ne pas la réécrire dans l’input, sinon le sélecteur revient en arrière. */
+  let colorDraft = $state<string | null>(null);
+  let colorDraftId = '';
+
+  const colorValue = $derived.by(() => {
+    const incoming = field.value || '#000000';
+    if (colorDraft !== null && colorDraftId === field.id && colorDraft !== incoming) return colorDraft;
+    return incoming;
+  });
+
+  $effect(() => {
+    const incoming = field.value || '#000000';
+    if (colorDraft !== null && colorDraftId === field.id && colorDraft === incoming) colorDraft = null;
+  });
 
   let card = $state<{ label: string; html: string; left: number; top: number; width: number; height: number } | null>(null);
 
@@ -60,6 +81,22 @@
     onfield(field.id, node.value, true);
   }
 
+  function pickColor(event: Event) {
+    const node = event.currentTarget;
+    if (!(node instanceof HTMLInputElement)) return;
+    colorDraftId = field.id;
+    colorDraft = node.value;
+    onfield(field.id, node.value, true);
+  }
+
+  function clearColor(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    colorDraftId = field.id;
+    colorDraft = null;
+    onfield(field.id, '', false);
+  }
+
   function toggle(event: Event) {
     const node = event.currentTarget;
     if (!(node instanceof HTMLInputElement)) return;
@@ -67,6 +104,34 @@
   }
 </script>
 
+<!-- La couleur n’est pas dans un label : un label referme le sélecteur natif dans le même clic. -->
+{#if field.kind === 'factor'}
+  <div class="field factor">
+    <span class="name">{field.label}</span>
+    <span class="factors" role="radiogroup" aria-label={field.label}>
+      {#each DISPLAY_FACTORS as step, index (step)}
+        <button
+          type="button"
+          class:on={step === chosenFactor}
+          style:width="{7 + index * 1.5}px"
+          style:height="{7 + index * 1.5}px"
+          aria-label={String(step)}
+          aria-pressed={step === chosenFactor}
+          title={String(step)}
+          onclick={() => onfield(field.id, step === 1 ? '' : String(step), false)}
+        ></button>
+      {/each}
+    </span>
+  </div>
+{:else if field.kind === 'color'}
+  <div class="field">
+    <span class="name">{field.label}</span>
+    <span class="color">
+      <input type="color" value={colorValue} aria-label={field.label} oninput={pickColor} />
+      <button type="button" class:on={!field.value} onclick={clearColor}>Aucun</button>
+    </span>
+  </div>
+{:else}
 <label class="field" class:wide class:bool={field.kind === 'bool'} class:tiles={field.kind === 'tiles'}>
   {#if field.kind === 'bool'}
     <input type="checkbox" checked={field.value === 'true'} onchange={toggle} aria-label={field.label} />
@@ -97,11 +162,6 @@
           </button>
         {/each}
       </span>
-    {:else if field.kind === 'color'}
-      <span class="color">
-        <input type="color" value={field.value || '#000000'} aria-label={field.label} oninput={live} />
-        <button type="button" class:on={!field.value} onclick={() => onfield(field.id, '', false)}>Aucun</button>
-      </span>
     {:else if field.kind === 'number' && field.live}
       <input
         type="range"
@@ -127,9 +187,10 @@
     {/if}
   {/if}
 </label>
+{/if}
 {#if card}
   <div class="card" style:left="{card.left}px" style:top="{card.top}px" style:width="{card.width}px">
-    <div class="card-preview" style:height="{card.height}px" style:background={groundColor(card.html) || undefined}>{@html card.html}</div>
+    <div class="card-preview" style:height="{card.height}px" style:background={previewGround(card.html, groundColor(card.html)) || undefined}>{@html card.html}</div>
     <div class="card-label">{card.label}</div>
   </div>
 {/if}
@@ -141,6 +202,34 @@
     gap: 0.35rem;
     min-width: 0;
     margin: 0;
+  }
+  .factor {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.45rem;
+  }
+  .factor .name {
+    flex: none;
+    width: 100%;
+  }
+  .factors {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.15rem;
+    width: 100%;
+    min-height: 1.6rem;
+  }
+  .factors button {
+    flex: 0 0 auto;
+    padding: 0;
+    border: 1.5px solid var(--color-heading);
+    border-radius: 999px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .factors button.on {
+    background: var(--color-heading);
   }
   .name {
     flex: 0 0 5.6rem;

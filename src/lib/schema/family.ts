@@ -67,12 +67,12 @@ export function inheritedValue<K extends keyof SchemaDoc>(
 
 export interface ToolbarSlot {
   id: string;
-  place: 'right' | 'bottom';
+  place: 'right' | 'bottom' | 'left';
   /** Vide : le bouton est seul. Sinon, les boutons du même nom se groupent. */
   group: string;
 }
 
-const SLOT = /^(right|bottom)(?:\.([\w-]+))?$/;
+const SLOT = /^(right|bottom|left)(?:\.([\w-]+))?$/;
 
 /** Boutons de l'élément, puis ceux de la base qu'il n'a pas réécrits. L'enfant choisit la place et passe devant. */
 export function toolbarOf(entry: LibraryEntry | undefined, library: Map<string, LibraryEntry>): ToolbarSlot[] {
@@ -84,7 +84,7 @@ export function toolbarOf(entry: LibraryEntry | undefined, library: Map<string, 
       const match = SLOT.exec(raw);
       if (!match) continue;
       seen.add(id);
-      out.push({ id, place: match[1] as 'right' | 'bottom', group: match[2] || '' });
+      out.push({ id, place: match[1] as 'right' | 'bottom' | 'left', group: match[2] || '' });
     }
   }
   return out;

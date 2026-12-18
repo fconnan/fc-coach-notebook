@@ -1,7 +1,7 @@
 import { engineCategories, engineField, type EngineField } from './engineFields';
 import type { InspectorField, InspectorGroup, InspectorOption, InspectorTab } from '$lib/components/layout/inspector';
 import type { ActionSpeed } from './play';
-import type { ParamSession } from './parameters';
+import type { DisplayCategory, ParamSession } from './parameters';
 import { settingsGroups, type DefaultSlot, type SettingsValues } from './settingsInspector';
 import type { ArrowStyle, ShapeStyle } from './shapeStyle';
 import type { SchemaDoc } from './types';
@@ -41,6 +41,8 @@ export interface InspectorInput {
   author: Array<{ key: string; value: string; names: string[] }>;
   /** Défauts `type.champ` du schéma. */
   defaults: DefaultSlot[];
+  /** Facteurs d’affichage des catégories posées. Absent : 1. */
+  sizes?: Array<DisplayCategory & { factor?: number }>;
   /** Réglages de l'application, hérités par le fond d'un schéma. */
   appSpeed: ActionSpeed;
   appParams: ParamSession;
@@ -263,6 +265,21 @@ function arrangeProperties(layout: PropertyTab[] | undefined, bag: Map<string, I
     const id = entry.name && !tabs.some(tab => tab.id === entry.name) ? entry.name : `onglet-${index}`;
     tabs.push({ id, label: entry.name, groups });
   });
+  if (!used.has('factors')) {
+    const sizes = bag.get('factors');
+    if (sizes?.length) {
+      used.add('factors');
+      const host = tabs.find(tab => tab.label === 'Défauts')
+        || tabs.find(tab => tab.groups.some(group => group.id.startsWith('defaults-')));
+      if (host) host.groups.push(...sizes);
+      else {
+        const tab = { id: 'Défauts', label: 'Défauts', groups: sizes };
+        const after = tabs.findIndex(item => item.label === 'Paramètres');
+        if (after >= 0) tabs.splice(after + 1, 0, tab);
+        else tabs.unshift(tab);
+      }
+    }
+  }
   return tabs;
 }
 
@@ -310,7 +327,26 @@ function pageGroups(input: InspectorInput): InspectorGroup[] {
     pitch: input.pitch
   });
   groups.push(...shared.params, ...shared.speed, ...engineGroups(input.doc, input.args, true, null), layoutGroup(input));
+  const factors = factorGroup(input.sizes || []);
+  if (factors) groups.push(factors);
   return groups;
+}
+
+/** Rangée de cercles d’une catégorie. Vide : le milieu, 1. */
+export function factorControl(category: string, current: number | undefined): InspectorField {
+  return {
+    id: `factor:${category}`,
+    label: category,
+    kind: 'factor',
+    value: current === undefined ? '' : String(current),
+    inherited: current === undefined,
+    wide: true
+  };
+}
+
+function factorGroup(sizes: Array<DisplayCategory & { factor?: number }>): InspectorGroup | null {
+  const fields = sizes.map(category => factorControl(category.id, category.factor));
+  return fields.length ? { id: 'factors', title: 'Facteurs', fields } : null;
 }
 
 /** Onglets du panneau, selon la sélection. Un onglet vide n'est pas retourné. */
@@ -396,8 +432,14 @@ export function pickShortcuts(tabs: InspectorTab[], shortcuts: PropertyShortcut[
   return picks;
 }
 
-/** Boutons `right` de `$toolbar`. Un champ absent de la sélection n'apparaît pas. */
-export function toolbarPicks(tabs: InspectorTab[], slots: ToolbarSlot[], angle = '0'): ShortcutPick[] {
+/** Boutons `right` ou `left` de `$toolbar`. Un champ absent de la sélection n'apparaît pas. */
+export function toolbarPicks(
+  tabs: InspectorTab[],
+  slots: ToolbarSlot[],
+  angle = '0',
+  place: 'right' | 'left' = 'right',
+  factor?: InspectorField | null
+): ShortcutPick[] {
   const fields: InspectorField[] = [];
   const groups: InspectorGroup[] = [];
   for (const tab of tabs) {
@@ -408,8 +450,12 @@ export function toolbarPicks(tabs: InspectorTab[], slots: ToolbarSlot[], angle =
   }
   const picks: ShortcutPick[] = [];
   for (const slot of slots) {
-    if (slot.place !== 'right') continue;
+    if (slot.place !== place) continue;
     const bundle = slot.group || undefined;
+    if (slot.id === '$display.factor') {
+      if (factor) picks.push({ id: factor.id, title: 'Facteur', field: factor, bundle });
+      continue;
+    }
     if (slot.id === '$orientation-0-90') {
       const turned = Number(angle) === 90;
       picks.push({

@@ -18,7 +18,7 @@ export interface BarContext {
 export interface BarButton {
   id: string;
   group: string;
-  place: 'right' | 'bottom';
+  place: 'right' | 'bottom' | 'left';
   label: string;
   /** Champ de l'inspecteur, ou une vue `$…`. Absent : une commande. */
   field?: string;

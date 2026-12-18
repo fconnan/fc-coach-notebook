@@ -12,7 +12,7 @@ export interface InspectorOption {
 export interface InspectorField {
   id: string;
   label: string;
-  kind: 'text' | 'number' | 'bool' | 'choice' | 'color' | 'tiles';
+  kind: 'text' | 'number' | 'bool' | 'choice' | 'color' | 'tiles' | 'factor';
   value: string;
   options?: InspectorOption[];
   min?: number;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { DRAW_SHAPES, TEXT_SHAPE } from '$lib/editor/drawShapes';
   import { callPreview, groundColor, libraryFor, previewBox } from '$lib/schema/scene';
+  import { previewGround } from '$lib/schema/svg';
   import { toolbarTiles, type ToolbarTile } from '$lib/schema/toolbar';
   import { uiDark } from '$lib/schema/chrome';
   import { palette, settings } from '$lib/schema/viewStyles';
@@ -88,7 +89,7 @@
                 <button
                   type="button"
                   class="tile"
-                  style:background={groundColor(tile.preview) || undefined}
+                  style:background={previewGround(tile.preview, groundColor(tile.preview)) || undefined}
                   aria-label={tile.label}
                   onmouseenter={(event) => showCard(event, tile.label, tile.preview, tile)}
                   onmouseleave={hideCard}
@@ -128,7 +129,7 @@
   </div>
   {#if card}
     <div class="card" style:left="{card.left}px" style:top="{card.top}px" style:width="{card.width}px">
-      <div class="card-preview" style:height="{card.height}px" style:background={groundColor(card.html) || undefined}>{@html card.html}</div>
+      <div class="card-preview" style:height="{card.height}px" style:background={previewGround(card.html, groundColor(card.html)) || undefined}>{@html card.html}</div>
       <div class="card-label">{card.label}</div>
     </div>
   {/if}

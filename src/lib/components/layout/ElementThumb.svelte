@@ -7,7 +7,7 @@
   import type { DisplaySize } from '$lib/schema/size';
   import { settings, styledSession } from '$lib/schema/viewStyles';
   import { groundColor, thumbSvg } from '$lib/schema/scene';
-  import { readSvg } from '$lib/schema/svg';
+  import { previewGround, readSvg } from '$lib/schema/svg';
   import { generateTrajectory } from '$lib/trajectory';
 
   let { file, kind }: { file: string; kind: 'yaml' | 'svg' } = $props();
@@ -25,7 +25,7 @@
     void paint(target, shape, mode, display, session).then(svg => {
       if (!alive) return;
       markup = svg;
-      ground = groundColor(svg);
+      ground = previewGround(svg, groundColor(svg));
     });
     return () => { alive = false; };
   });

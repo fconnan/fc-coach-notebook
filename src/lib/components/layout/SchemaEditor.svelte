@@ -11,7 +11,7 @@
   import { rememberLibraryFile } from '$lib/workspace/state';
   import type ElementEditDialogComponent from './ElementEditDialog.svelte';
   import { DRAW_SHAPES } from '$lib/editor/drawShapes';
-  import { callDefaults, declaredParams, documentChoices, paramChoices, writeDefaults, writeParam } from '$lib/schema/parameters';
+  import { callDefaults, declaredParams, displayCategories, displayFactor, documentChoices, instanceDisplayCategory, paramChoices, resolveParams, writeDefaults, writeDisplayFactor, writeParam } from '$lib/schema/parameters';
   import type { LibraryEntry } from '$lib/schema/types';
   import { toolbarTiles, type ToolbarTile } from '$lib/schema/toolbar';
   import { arrowWrites, styleKind, styleWrites, type ArrowStyle, type ShapeStyle } from '$lib/schema/shapeStyle';
@@ -19,7 +19,7 @@
   import { behaviorOf } from '$lib/schema/behavior';
   import { argsAt, callAt, genreOf, listHome, styleArgs } from '$lib/schema/items';
   import { engineField } from '$lib/schema/engineFields';
-  import { buildInspector, pickShortcuts, toolbarPicks } from '$lib/schema/inspectorBuild';
+  import { buildInspector, factorControl, pickShortcuts, toolbarPicks } from '$lib/schema/inspectorBuild';
   import { namedEntry, toolbarOf } from '$lib/schema/family';
   import { callPreview, frameSize, libraryFor, paramChoicePreview, recenterFrame, seatedPitchBoxes } from '$lib/schema/scene';
   import ChoiceDialog, { type ChoiceTile } from './ChoiceDialog.svelte';
@@ -69,7 +69,11 @@
     onsave,
     onclose,
     onpane,
-    onchange
+    onchange,
+    hosted = false,
+    canAct = true,
+    onfork,
+    onembed
   }: {
     source: string;
     library: LibraryEntry[];
@@ -100,6 +104,14 @@
     onclose?: () => void;
     onpane?: (pane: 'raw' | 'schema' | 'both') => void;
     onchange: (text: string) => void;
+    /** Dans une boîte : le cadre de la page et les réglages restent à l’éditeur du dessous. */
+    hosted?: boolean;
+    /** Faux : variante et intégration sont indisponibles. */
+    canAct?: boolean;
+    /** Enregistrer le fichier sous un autre nom. */
+    onfork?: () => void;
+    /** Copier l’élément dans le schéma qui a ouvert la boîte. */
+    onembed?: () => void;
   } = $props();
 
   const saveEnabled = $derived(canSave === undefined ? unsaved : canSave);
@@ -312,13 +324,13 @@
     return choices;
   }));
   $effect(() => {
-    if (bare) return;
+    if (bare || hosted) return;
     publishSettings(defaultChoices, shownLibrary);
   });
 
   let chromeReady = false;
   $effect(() => {
-    if (bare || !chrome) return;
+    if (bare || hosted || !chrome) return;
     const view = chrome;
     const saved = attachViewChrome(view);
     chromeReady = false;
@@ -339,7 +351,7 @@
 
   onDestroy(() => {
     window.clearTimeout(undoTimer);
-    if (!bare) clearSettings();
+    if (!bare && !hosted) clearSettings();
   });
 
   function choicesOf(element: string) {
@@ -403,7 +415,7 @@
 
   async function toggleFill() {
     const next = !filled;
-    if (next) setPageWide(false);
+    if (next && !hosted) setPageWide(false);
     filled = next;
     await tick();
     requestAnimationFrame(() => requestAnimationFrame(() => fitZoom?.()));
@@ -626,6 +638,10 @@
             };
           })
         : [],
+      sizes: page && parsedDoc ? displayCategories(parsedDoc, names).map(item => ({
+        ...item,
+        factor: displayFactor(parsedDoc, item.id)
+      })) : [],
       appSpeed: $settings.speed,
       appParams: $settings.params,
       pitch: page ? {
@@ -665,6 +681,32 @@
     const entry = namedEntry(catalog, kind) || catalog.get('object');
     const angle = readArg(source, picked, 'angle') || '0';
     return toolbarPicks(inspector.tabs, toolbarOf(entry, catalog), angle);
+  });
+  const factorPick = $derived.by(() => {
+    if (!picked || !parsedDoc) return null;
+    const place = callAt(picked);
+    if (!place || place.action) return null;
+    const map = libraryFor('', shownLibrary);
+    const entry = namedEntry(map, place.id);
+    const args = argsAt(parsedDoc, picked) || {};
+    const params = resolveParams({
+      entry,
+      library: map,
+      callType: place.id,
+      args,
+      docs: [callDefaults(parsedDoc)]
+    });
+    const category = instanceDisplayCategory(entry, map, params);
+    return category ? factorControl(category.id, displayFactor(parsedDoc, category.id)) : null;
+  });
+  const leftPicks = $derived.by(() => {
+    if (!factorPick || !picked) return [];
+    const place = callAt(picked);
+    const leaf = picked.split('/').pop() || '';
+    const kind = leaf === 'run' || leaf === 'dribble' || leaf === 'pass' || leaf === 'shoot' ? `arrow.${leaf}` : place?.family === '$group' ? 'object' : place?.id || '';
+    const catalog = new Map(shownLibrary.map(entry => [entry.id, entry]));
+    const entry = namedEntry(catalog, kind) || catalog.get('object');
+    return toolbarPicks(inspector.tabs, toolbarOf(entry, catalog), '0', 'left', factorPick);
   });
 
   function titleItem(ref: string, role: 'start' | 'via' | 'end' | null, index: number, text: string, dx: number, dy: number) {
@@ -712,7 +754,8 @@
     if (frame && entry.id === currentPitch) return;
     const current = yamlEditor?.getValue() || source;
     let next = insertElement(current, entry, shownLibrary, dropView(look), tile.args);
-    const ref = lastRootRef(next);
+    const family = entry.id.split('.')[0] || '';
+    const ref = lastInFamily(next, family);
     if (ref) next = raiseFront(next, ref, shownLibrary);
     fault = '';
     writeYaml(next);
@@ -955,7 +998,7 @@
   async function reloadLibrary() {
     refreshLibrary();
     void loadPalette();
-    const response = await fetch('/api/schema?part=library');
+    const response = await fetch('/api/schema?part=library', { cache: 'no-store' });
     if (!response.ok) return;
     const body = await response.json() as { library?: LibraryEntry[] };
     if (!Array.isArray(body.library)) return;
@@ -1283,6 +1326,10 @@
       const cut = rest.lastIndexOf(':');
       if (cut <= 0) return;
       commitYaml(writeDefaults(current, rest.slice(0, cut), rest.slice(cut + 1), value), field);
+      return;
+    }
+    if (id.startsWith('factor:')) {
+      commitYaml(writeDisplayFactor(current, id.slice(7), value), field);
       return;
     }
     if (id.startsWith('param:')) {
@@ -1770,6 +1817,24 @@
       </svg>
     </button>
   {/snippet}
+  {#snippet print()}
+    {#if onfork}
+      <button type="button" class="pane" aria-label="Enregistrer une variante" title="Enregistrer une variante" disabled={!loaded || saving || !canAct} onclick={() => onfork?.()}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <rect x="8" y="8" width="11" height="12" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M6 15.5V5.4A1.4 1.4 0 0 1 7.4 4H16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+    {/if}
+    {#if onembed}
+      <button type="button" class="pane" aria-label="Intégrer au schéma" title="Intégrer au schéma" disabled={!loaded || saving || !canAct} onclick={() => onembed?.()}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <rect x="4" y="9" width="16" height="10.5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M12 3.2v8M9 8.2 12 11.2 15 8.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    {/if}
+  {/snippet}
   {#snippet properties()}
     <button type="button" class="pane" aria-pressed={!rightFold} aria-label={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} title={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} onclick={() => togglePanel('right')}>
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
@@ -1814,7 +1879,7 @@
             </button>
           </div>
         {:else}
-          {@render zoomButton()}
+          <span class="zoom-mid">{@render zoomButton()}</span>
         {/if}
       {/snippet}
       {#snippet bottom()}
@@ -1823,11 +1888,22 @@
       {@render board()}
     </DrawingStage>
     {#if !bar}
-      {#if yamlShortcut && picked}
+      {#if (yamlShortcut && picked) || leftPicks.length}
         <div class="edge-yaml" data-act="1" onpointerdown={(event) => event.stopPropagation()}>
-          <button type="button" class="pane" data-act="1" aria-label="Modifier le YAML" title="Modifier le YAML" onclick={() => openEdit(picked)}>
-            <CodeOutline />
-          </button>
+          {#if yamlShortcut && picked}
+            <button type="button" class="pane" data-act="1" aria-label="Modifier le YAML" title="Modifier le YAML" onclick={() => openEdit(picked)}>
+              <CodeOutline />
+            </button>
+          {/if}
+          <PropertyShortcuts
+            picks={leftPicks}
+            kind={selection.id}
+            edge="left"
+            onfield={onInspector}
+            onaction={onInspectorAction}
+            onswatch={(style) => { if (picked) applyStyle(picked, style); }}
+            onstyles={(styles) => { void writeStyles(styles); }}
+          />
         </div>
       {/if}
       <div class="edge-shortcuts">
@@ -1898,6 +1974,10 @@
     cursor: pointer;
     pointer-events: auto;
   }
+  .pane:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
   .pane[aria-pressed="true"] {
     border-color: var(--color-brand);
     background: var(--color-brand);
@@ -1918,7 +1998,13 @@
     transform: translateY(-50%);
     pointer-events: none;
   }
-  .edge-yaml { left: calc(1.75rem + 0.45rem); }
+  .edge-yaml {
+    left: calc(1.75rem + 0.45rem);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.35rem;
+  }
   .edge-yaml .pane { pointer-events: auto; }
   .edge-shortcuts { right: 0.55rem; }
   .columns {

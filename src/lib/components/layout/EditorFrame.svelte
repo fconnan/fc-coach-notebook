@@ -163,7 +163,7 @@
         </svg>
       </button>
       <span class="sep"></span>
-      {#if schema && print}{@render print()}{/if}
+      {#if print}{@render print()}{/if}
       {#if onsave}
         <button type="button" class="pane save" aria-label="Sauver" title="Sauver" disabled={!canSave || saving} onclick={() => onsave?.()}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">

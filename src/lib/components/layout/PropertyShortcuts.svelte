@@ -12,6 +12,7 @@
   let {
     picks,
     kind,
+    edge = 'right',
     onfield,
     onaction,
     onswatch,
@@ -19,6 +20,8 @@
   }: {
     picks: ShortcutPick[];
     kind: string;
+    /** `left` ouvre la bulle vers le schéma. */
+    edge?: 'left' | 'right';
     onfield: (id: string, value: string, live: boolean) => void;
     onaction: (id: string) => void;
     onswatch: (style: ShapeStyle) => void;
@@ -39,6 +42,8 @@
     const down = (event: PointerEvent) => {
       const node = event.target;
       if (node instanceof Node && root?.contains(node)) return;
+      const color = root?.querySelector('input[type="color"]');
+      if (color instanceof HTMLElement && document.activeElement === color) return;
       open = '';
     };
     const key = (event: KeyboardEvent) => {
@@ -80,6 +85,7 @@
     }
     if (field.id === 'engine:display.numbers') return { text: '8', color: '', preview: '', off: field.value !== 'true' };
     if (field.kind === 'color') return { text: '', color: field.value || '', preview: '', off: false };
+    if (field.kind === 'factor') return { text: field.value || '1', color: '', preview: '', off: false };
     if (field.kind === 'tiles' || field.kind === 'choice') {
       const option = (field.options || []).find(item => item.value === field.value);
       if (field.kind === 'tiles' && option?.preview) return { text: '', color: '', preview: option.preview, off: false };
@@ -160,7 +166,7 @@
           {/if}
         </button>
         {#if open === pick.id}
-          <div class="bubble" class:fit={pick.field?.kind === 'bool'} role="dialog" aria-label={pick.title}>
+          <div class="bubble" class:fit={pick.field?.kind === 'bool'} class:out={edge === 'left'} role="dialog" aria-label={pick.title}>
             {#if pick.field}
               <InspectorField field={pick.field} {onfield} />
             {:else if pick.group?.pane === 'style' && pick.group.style}
@@ -296,6 +302,10 @@
   .bubble.fit {
     width: max-content;
     max-width: 18rem;
+  }
+  .bubble.out {
+    right: auto;
+    left: calc(100% + 0.45rem);
   }
   .bubble.fit :global(.bool .name) {
     flex: 0 1 auto;

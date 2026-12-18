@@ -63,6 +63,56 @@ export function readViews(markup: string): SvgView[] {
   return views;
 }
 
+const LIGHT_INK = 0.72;
+
+function paintRgb(raw: string): [number, number, number] | null {
+  const value = raw.trim().toLowerCase();
+  if (!value || value === 'none' || value === 'transparent' || value === 'currentcolor' || value.startsWith('url(')) return null;
+  if (value === 'white') return [255, 255, 255];
+  if (value === 'black') return [0, 0, 0];
+  if (value === 'yellow') return [255, 255, 0];
+  const hex = /^#([0-9a-f]{3,8})$/.exec(value);
+  if (hex) {
+    let body = hex[1];
+    if (body.length === 3 || body.length === 4) body = [...body.slice(0, 3)].map(channel => channel + channel).join('');
+    if (body.length < 6) return null;
+    return [parseInt(body.slice(0, 2), 16), parseInt(body.slice(2, 4), 16), parseInt(body.slice(4, 6), 16)];
+  }
+  const rgb = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(value);
+  if (!rgb) return null;
+  return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+}
+
+function inkLuminance(r: number, g: number, b: number): number {
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+}
+
+/** Vrai quand chaque encre explicite est claire : blanc, jaune pâle. Un trait sombre laisse le fond clair. */
+export function lightDrawing(markup: string): boolean {
+  const inks: number[] = [];
+  const patterns = [
+    /\b(fill|stroke)(?![-a-z])\s*=\s*["']([^"']+)["']/gi,
+    /(?:^|[;\s])(fill|stroke)(?![-a-z])\s*:\s*([^;"']+)/gi
+  ];
+  for (const pattern of patterns) {
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(markup))) {
+      const color = paintRgb(match[2]);
+      if (color) inks.push(inkLuminance(...color));
+    }
+  }
+  return inks.length > 0 && inks.every(value => value >= LIGHT_INK);
+}
+
+/** Fond d’une vignette claire, le même que le canevas d’édition. */
+export const PALE_GROUND = '#4b5563';
+
+/** Couleur de fond d’une vignette : le terrain s’il en a un, sinon le gris foncé quand le dessin est clair. */
+export function previewGround(markup: string, ground = ''): string {
+  if (ground) return ground;
+  return lightDrawing(markup) ? PALE_GROUND : '';
+}
+
 /** Largeur, longueur et marge déduites d’un viewBox de terrain. */
 export function pitchBox(viewBox: string): { width: number; length: number; margin: number } | null {
   const [x, y, w, h] = viewBox.trim().split(/[\s,]+/).map(Number);

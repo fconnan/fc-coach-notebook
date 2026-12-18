@@ -295,7 +295,7 @@ function addParams(list: Array<Record<string, string | number>>, seen: Set<strin
   for (const [path, item] of Object.entries(flattenScalars(value, key))) addParams(list, seen, path, item);
 }
 
-const SLOT = /^(right|bottom)(?:\.[\w-]+)?$/;
+const SLOT = /^(right|bottom|left)(?:\.[\w-]+)?$/;
 
 /** `$base`, `$hidden` et `$toolbar` ne sont pas des groupes `$catégorie.champ`. */
 function readFamily(out: Record<string, unknown>, key: string, item: unknown): void {
@@ -316,13 +316,26 @@ function readFamily(out: Record<string, unknown>, key: string, item: unknown): v
   }
   if (!isRecord(item)) throw new SchemaLayoutError('$toolbar doit être un groupe');
   const bar: Record<string, string> = {};
-  for (const [id, place] of Object.entries(item)) {
+  for (const [id, place] of toolbarPlaces(item)) {
     if (!/^\$?[\w.-]+$/.test(id) || typeof place !== 'string' || !SLOT.test(place)) {
-      throw new SchemaLayoutError(`$toolbar.${id} vaut right, right.groupe, bottom ou bottom.groupe`);
+      throw new SchemaLayoutError(`$toolbar.${id} vaut right, right.groupe, bottom, bottom.groupe ou left`);
     }
     bar[id] = place;
   }
   out.toolbar = bar;
+}
+
+/** `$display.factor` est déplié en `$display: { factor }` à la lecture des points. */
+function toolbarPlaces(item: Record<string, unknown>): Array<[string, unknown]> {
+  const out: Array<[string, unknown]> = [];
+  for (const [id, place] of Object.entries(item)) {
+    if (place && typeof place === 'object' && !Array.isArray(place)) {
+      for (const [field, value] of Object.entries(place as Record<string, unknown>)) out.push([`${id}.${field}`, value]);
+      continue;
+    }
+    out.push([id, place]);
+  }
+  return out;
 }
 
 function readParams(value: unknown): Partial<SchemaDoc> {

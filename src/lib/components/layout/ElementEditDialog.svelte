@@ -1,11 +1,12 @@
 <script lang="ts">
   import { Button, Modal } from 'flowbite-svelte';
+  import { CloseOutline, CodeOutline, ExpandOutline, FileCopyOutline, FloppyDiskOutline, MinimizeOutline } from 'flowbite-svelte-icons';
   import { readSchema } from '$lib/schema/layout';
   import { svgFiles } from '$lib/schema/items';
   import type { LibraryEntry } from '$lib/schema/types';
   import { accountAdmin } from '$lib/workspace/profiles';
-  import LoadingIcon from './LoadingIcon.svelte';
-  import SchemaEditor from './SchemaEditor.svelte';
+  import ActionMenu from './ActionMenu.svelte';
+  import SchemaEditor, { type SchemaViewControl } from './SchemaEditor.svelte';
   import SvgEditor from './SvgEditor.svelte';
 
   let {
@@ -24,7 +25,7 @@
     open?: boolean;
     id: string;
     file: string;
-    /** `group` : le schéma est déjà en mémoire, le pied ne propose qu’Annuler et OK. */
+    /** `group` : le schéma est déjà en mémoire. Sauver l’applique au schéma ouvert. */
     kind?: 'file' | 'group';
     draft?: string;
     library: LibraryEntry[];
@@ -36,6 +37,7 @@
   } = $props();
 
   let clone = $state('');
+  let disk = $state('');
   let fault = $state('');
   let ready = $state(false);
   let busy = $state(false);
@@ -43,8 +45,22 @@
   let variantAsk = $state(false);
   let variantName = $state('');
   let tab = $state('yaml');
+  type SchemaView = 'raw' | 'schema' | 'both';
+  let view = $state<SchemaView>('schema');
+
+  function showPane(next: SchemaView) {
+    view = next;
+  }
+
+  function canon(text: string): string {
+    return text.replace(/\r\n/g, '\n').replace(/\n+$/, '');
+  }
+
+  const dirty = $derived(ready && canon(clone) !== canon(disk));
   let svgEditor = $state<{ leave(): Promise<boolean> } | null>(null);
+  let schemaView = $state<SchemaViewControl | null>(null);
   let closing = false;
+  const caption = $derived(kind === 'group' ? 'Groupe' : (file.split('/').pop() || id));
 
   $effect(() => {
     if (!open) return;
@@ -56,12 +72,14 @@
     fault = '';
     note = '';
     busy = false;
+    view = 'schema';
     variantAsk = false;
     variantName = '';
     clone = '';
+    disk = '';
     tab = 'yaml';
     if (mode === 'group') {
-      clone = seed;
+      clone = disk = seed;
       ready = Boolean(seed);
       fault = seed ? '' : 'Lecture impossible';
       return () => { cancel = true; };
@@ -75,7 +93,7 @@
           fault = body.error || 'Lecture impossible';
           return;
         }
-        clone = body.source;
+        clone = disk = body.source;
         ready = true;
       } catch (err) {
         if (!cancel) fault = err instanceof Error ? err.message : 'Lecture impossible';
@@ -95,14 +113,13 @@
   });
 
   const blocked = $derived(!ready || busy || Boolean(yamlFault));
+  const canWrite = $derived(kind === 'group' ? !blocked : dirty && !blocked && $accountAdmin);
 
   const drawings = $derived.by(() => {
     if (!ready || kind === 'group' || !file || !clone) return [];
     try { return svgFiles(readSchema(clone).items, file); }
     catch { return []; }
   });
-
-  const heading = $derived(tab === 'yaml' ? `Modifier · ${id}` : `Modifier · ${tab.split('/').pop() || 'SVG'}`);
 
   $effect(() => {
     if (tab !== 'yaml' && !drawings.includes(tab)) tab = 'yaml';
@@ -143,11 +160,15 @@
     if (blocked) return;
     busy = true;
     note = '';
-    try { note = await onoriginal(stored(clone)) || ''; }
+    try {
+      note = await onoriginal(stored(clone)) || '';
+      if (!note) disk = clone;
+    }
     finally { busy = false; }
   }
 
   function askVariant() {
+    if (blocked) return;
     variantName = `${id}-variante`;
     note = '';
     variantAsk = true;
@@ -172,18 +193,69 @@
   }
 </script>
 
-<Modal title={heading} bind:open size="xl" classes={{ footer: tab === 'yaml' ? '' : 'hidden' }} oncancel={(event: Event) => {
+<Modal bind:open size="xl" class="edit-dialog" classes={{ body: 'edit-dialog-body', close: 'hidden' }} oncancel={(event: Event) => {
   if (tab === 'yaml' || closing) return;
   event.preventDefault();
   void setOpen(false);
 }}>
   <div class="edit-element">
-    {#if kind !== 'group' && drawings.length}
-      <div class="edit-tabs" role="tablist" aria-label="Fichiers">
-        <button type="button" role="tab" aria-selected={tab === 'yaml'} onclick={() => { void pickTab('yaml'); }}>YAML</button>
+    {#if tab === 'yaml'}
+      <div class="edit-bar">
+        <div class="file-tabs" role="tablist" aria-label="Fichiers">
+          <button type="button" role="tab" aria-selected="true">{caption}</button>
+          {#each drawings as path (path)}
+            <button type="button" role="tab" aria-selected="false" title={path} onclick={() => { void pickTab(path); }}>{path.split('/').pop()}</button>
+          {/each}
+        </div>
+        <p class="edit-status">{yamlFault || note}</p>
+        <div class="edit-actions">
+          <Button class="bar-icon" color="brand" disabled={!canWrite} aria-label="Sauver" title={kind === 'group' ? 'Appliquer au schéma' : `Sauver. Écrire le fichier d’origine change tous les schémas qui utilisent ${id}.`} onclick={() => { if (kind === 'group') apply(); else void original(); }}>
+            <FloppyDiskOutline class="h-4 w-4" />
+          </Button>
+          <ActionMenu>
+            {#if schemaView}
+              <button type="button" role="menuitem" onclick={() => schemaView?.toggleYaml()}>
+                <CodeOutline class="h-4 w-4 shrink-0" />
+                {schemaView.yaml ? 'Masquer le YAML' : 'Afficher le YAML'}
+              </button>
+              <button type="button" role="menuitem" onclick={() => schemaView?.toggleFill()}>
+                {#if schemaView.filled}
+                  <MinimizeOutline class="h-4 w-4 shrink-0" />
+                  Réduire
+                {:else}
+                  <ExpandOutline class="h-4 w-4 shrink-0" />
+                  Agrandi
+                {/if}
+              </button>
+            {/if}
+            {#if kind !== 'group' && $accountAdmin}
+              <button type="button" role="menuitem" disabled={blocked} onclick={askVariant}>
+                <FileCopyOutline class="h-4 w-4 shrink-0" />
+                Enregistrer une variante…
+              </button>
+            {/if}
+            {#if kind !== 'group'}
+              <button type="button" role="menuitem" disabled={blocked} onclick={embed}>Intégrer au schéma</button>
+            {/if}
+          </ActionMenu>
+          <Button class="bar-icon" color="alternative" disabled={busy} aria-label="Fermer" title="Fermer" onclick={() => { void setOpen(false); }}>
+            <CloseOutline class="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+    {:else}
+      <div class="file-tabs" role="tablist" aria-label="Fichiers">
+        <button type="button" role="tab" aria-selected="false" onclick={() => { void pickTab('yaml'); }}>{caption}</button>
         {#each drawings as path (path)}
           <button type="button" role="tab" aria-selected={tab === path} title={path} onclick={() => { void pickTab(path); }}>{path.split('/').pop()}</button>
         {/each}
+      </div>
+    {/if}
+    {#if variantAsk}
+      <div class="variant-row">
+        <input class="variant-name" bind:value={variantName} aria-label="Nom du fichier" onkeydown={(event) => { if (event.key === 'Enter') void confirmVariant(); }} />
+        <Button class="bar-icon" color="alternative" aria-label="Annuler" title="Annuler" onclick={() => variantAsk = false}><CloseOutline class="h-4 w-4" /></Button>
+        <Button class="bar-icon" color="brand" disabled={blocked || !variantName.trim()} aria-label="Créer" title="Créer" onclick={() => void confirmVariant()}><FloppyDiskOutline class="h-4 w-4" /></Button>
       </div>
     {/if}
     <div class="edit-body">
@@ -191,51 +263,73 @@
         {#key tab}
           <SvgEditor file={tab} bind:this={svgEditor} onclose={() => { tab = 'yaml'; }} onsaved={onlibrary} />
         {/key}
-      {:else if ready}
-        <SchemaEditor source={clone} {library} loaded element elementId={kind === 'group' ? '' : id} bare onchange={(text) => clone = text} />
+      {:else if fault && !ready}
+        <p class="edit-fault">{fault}</p>
       {:else}
-        <div class="edit-wait" role="status">
-          {#if fault}<p class="text-sm">{fault}</p>{:else}<LoadingIcon />{/if}
-        </div>
+        <SchemaEditor
+          source={clone}
+          {library}
+          loaded={ready}
+          element
+          elementId={kind === 'group' ? '' : id}
+          hosted
+          bar={false}
+          bind:control={schemaView}
+          pane={view}
+          onpane={showPane}
+          onchange={(text) => clone = text}
+        />
       {/if}
     </div>
   </div>
-  {#if tab === 'yaml' && ready && kind !== 'group'}
-    <p class="mt-3 text-sm">Écrire le fichier d’origine change tous les schémas qui utilisent {id}.</p>
-  {/if}
-  {#if tab === 'yaml' && yamlFault}
-    <p class="mt-3 text-sm text-red-700">{yamlFault}</p>
-  {/if}
-  {#if note}
-    <p class="mt-3 text-sm text-red-700">{note}</p>
-  {/if}
-  {#snippet footer()}
-    {#if tab !== 'yaml'}
-    {:else if kind === 'group'}
-      <Button color="alternative" onclick={() => { void setOpen(false); }}>Annuler</Button>
-      <Button color="brand" disabled={blocked} onclick={apply}>OK</Button>
-    {:else if variantAsk}
-      <input class="variant-name" bind:value={variantName} aria-label="Nom du fichier" onkeydown={(event) => { if (event.key === 'Enter') void confirmVariant(); }} />
-      <Button color="alternative" onclick={() => variantAsk = false}>Annuler</Button>
-      <Button color="brand" disabled={blocked || !variantName.trim()} onclick={() => void confirmVariant()}>Créer</Button>
-    {:else}
-      <Button color="alternative" onclick={() => { void setOpen(false); }}>Annuler</Button>
-      {#if $accountAdmin}
-        <Button color="brand" disabled={blocked} onclick={() => void original()}>Modifier l'original</Button>
-        <Button color="alternative" disabled={blocked} onclick={askVariant}>Enregistrer une variante…</Button>
-      {/if}
-      <Button color="alternative" disabled={blocked} onclick={embed}>Intégrer au schéma</Button>
-    {/if}
-  {/snippet}
 </Modal>
 
 <style>
   .edit-element {
     display: flex;
     flex-direction: column;
-    height: 70vh;
+    height: 78vh;
     min-height: 0;
   }
+  .edit-bar,
+  .variant-row,
+  .edit-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .edit-bar { gap: 0.75rem; margin-bottom: 0.75rem; }
+  .edit-actions { margin-left: auto; }
+  .file-tabs {
+    display: flex;
+    align-items: flex-end;
+    gap: 1.25rem;
+    margin-bottom: 0.75rem;
+  }
+  .edit-bar .file-tabs { margin-bottom: 0; }
+  .file-tabs button {
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    padding: 0.45rem 0.1rem 0.35rem;
+    color: var(--color-body);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    cursor: pointer;
+  }
+  .file-tabs button[aria-selected="true"] {
+    border-bottom-color: var(--color-brand);
+    color: var(--color-brand);
+  }
+  .edit-status {
+    min-width: 0;
+    overflow: hidden;
+    color: #b91c1c;
+    font-size: 0.875rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .variant-row { margin-bottom: 0.75rem; }
   .edit-body {
     display: flex;
     flex: 1 1 auto;
@@ -246,34 +340,17 @@
     flex: 1 1 auto;
     min-height: 0;
   }
-  .edit-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-    margin-bottom: 0.6rem;
+  .edit-fault {
+    margin: 0.75rem;
+    color: var(--color-red-700, #b91c1c);
+    font-size: 0.875rem;
   }
-  .edit-tabs button {
-    border: 1px solid var(--color-default-medium);
-    border-radius: 999px;
-    background: var(--color-neutral-primary);
-    padding: 0.2rem 0.7rem;
-    color: var(--color-heading);
-    font-size: 0.8rem;
-    cursor: pointer;
+  :global(.edit-dialog) {
+    width: min(96vw, 90rem);
+    max-width: min(96vw, 90rem);
   }
-  .edit-tabs button[aria-selected="true"] {
-    border-color: var(--color-brand);
-    background: var(--color-brand);
-    color: white;
-  }
-  .edit-wait {
-    display: flex;
-    height: 100%;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--radius-base);
-    background: #166534;
-    color: #fff;
+  :global(.edit-dialog-body) {
+    padding: 0.35rem 1rem 1rem;
   }
   .variant-name {
     flex: 1 1 auto;

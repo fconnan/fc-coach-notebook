@@ -28,7 +28,8 @@ const CATEGORIES: Record<string, string> = {
   render: 'Rendu',
   action: 'Action',
   view: 'Vue',
-  display: 'Affichage'
+  display: 'Affichage',
+  block: 'Blocs'
 };
 
 const META: Record<string, { label: string; kind: EngineKind; options?: string[] }> = {
@@ -67,7 +68,10 @@ const META: Record<string, { label: string; kind: EngineKind; options?: string[]
   'view.pivot': { label: 'Pivot', kind: 'number' },
   'display.width': { label: 'Largeur (px)', kind: 'number' },
   'display.height': { label: 'Hauteur (px)', kind: 'number' },
-  'display.numbers': { label: 'Numéros', kind: 'bool' }
+  'display.numbers': { label: 'Numéros', kind: 'bool' },
+  'block.order': { label: 'Ordre', kind: 'number' },
+  'block.group': { label: 'Groupe', kind: 'number' },
+  'block.draw': { label: 'Dessin', kind: 'number' }
 };
 
 function fieldOf(row: EnginePath): EngineField {

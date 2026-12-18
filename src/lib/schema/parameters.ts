@@ -1,5 +1,6 @@
 import { isMap, isScalar, isSeq, parseDocument, YAMLMap, YAMLSeq } from 'yaml';
 import { behaviorOf } from './behavior';
+import { isDrawTag } from './blocks';
 import { baseChain, namedEntry } from './family';
 import { formatSchema } from './format';
 import { callOf, plainItems } from './items';
@@ -443,6 +444,142 @@ export function writeParam(source: string, key: string, value: string): string {
   } else {
     const entry = new YAMLMap();
     entry.set(key, doc.createNode(value));
+    params.items.push(entry);
+  }
+  let next = doc.toString({ collectionStyle: 'any', lineWidth: 0 });
+  if (!next.endsWith('\n')) next += '\n';
+  return formatSchema(next);
+}
+
+/** Taille d’affichage d’une catégorie posée. `player` et `player.arms` sont distinctes. */
+export interface DisplayCategory {
+  id: string;
+  width?: number;
+  height?: number;
+}
+
+function pixelOf(value: unknown): number | undefined {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+function pixelSize(doc: Partial<SchemaDoc> | undefined): { width?: number; height?: number } {
+  return { width: pixelOf(doc?.['display-w']), height: pixelOf(doc?.['display-h']) };
+}
+
+/** Catégorie de cet appel. Un test qui fixe `$display` ajoute sa valeur, par exemple `player.arms`. */
+export function instanceDisplayCategory(
+  entry: LibraryEntry | undefined,
+  library: LibraryEntry[] | Map<string, LibraryEntry>,
+  params: Record<string, string>
+): DisplayCategory | null {
+  if (!entry) return null;
+  const head = entry.id.split('.')[0] || '';
+  if (head === 'pitch') return null;
+  const names = asLibrary(library);
+  let width: number | undefined;
+  let height: number | undefined;
+  const rules: Array<{ value: string }> = [];
+  for (const step of lineage(entry, names).reverse()) {
+    const size = pixelSize(step.doc);
+    if (size.width !== undefined) width = size.width;
+    if (size.height !== undefined) height = size.height;
+    for (const rule of step.doc.whenSettings || []) {
+      if (params[rule.param] !== rule.value) continue;
+      const extra = pixelSize(rule.doc);
+      if (extra.width === undefined && extra.height === undefined) continue;
+      if (extra.width !== undefined) width = extra.width;
+      if (extra.height !== undefined) height = extra.height;
+      rules.push(rule);
+    }
+  }
+  if (width === undefined && height === undefined) return null;
+  const last = rules[rules.length - 1];
+  return { id: last ? `${entry.id}.${last.value}` : entry.id, width, height };
+}
+
+/** Catégories d’affichage des objets posés, y compris dans un groupe ou une composition. */
+export function displayCategories(doc: SchemaDoc, library: LibraryEntry[] | Map<string, LibraryEntry>): DisplayCategory[] {
+  const names = asLibrary(library);
+  const defaults = callDefaults(doc);
+  const found = new Map<string, DisplayCategory>();
+  const visit = (items: ItemSpec[] | undefined, stack: string[]) => {
+    for (const item of items || []) {
+      const test = testOf(item);
+      if (test) {
+        const body = item[test.raw];
+        if (Array.isArray(body)) visit(body as ItemSpec[], stack);
+        continue;
+      }
+      const call = callOf(item);
+      if (!call || call.type === 'svg' || call.type === '$draw' || isDrawTag(call.type)) continue;
+      if (call.type === 'group') {
+        if (Array.isArray(call.args.items)) visit(call.args.items as ItemSpec[], stack);
+        continue;
+      }
+      const entry = namedEntry(names, call.type);
+      if (!entry) continue;
+      const params = resolveParams({
+        entry,
+        library: names,
+        callType: call.type,
+        args: call.args,
+        docs: [defaults]
+      });
+      const category = instanceDisplayCategory(entry, names, params);
+      if (category && !found.has(category.id)) found.set(category.id, category);
+      if (entry.doc.items && !stack.includes(entry.id)) visit(entry.doc.items, [...stack, entry.id]);
+    }
+  };
+  visit(doc.items, []);
+  return [...found.values()];
+}
+
+/** Onze pas. Le milieu, 1, est la taille du composant. */
+export const DISPLAY_FACTORS = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5] as const;
+
+/** Un pas de la rangée. Une autre valeur n’est pas un facteur. */
+export function factorStep(value: unknown): number | undefined {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+  if (!Number.isFinite(n)) return undefined;
+  return DISPLAY_FACTORS.find(step => Math.abs(step - n) < 0.001);
+}
+
+/** Facteur écrit `type.$display.factor`. Absent ou 1 : la taille du composant. */
+export function displayFactor(doc: SchemaDoc | null | undefined, category: string): number | undefined {
+  const key = `${category}.$display.factor`;
+  for (const item of doc?.parameters || []) {
+    if (!item || typeof item !== 'object') continue;
+    const step = factorStep((item as Record<string, unknown>)[key]);
+    if (step !== undefined && step !== 1) return step;
+  }
+  return undefined;
+}
+
+/** Écrit ou retire `category.$display.factor`. 1 et une valeur vide retirent la clé. */
+export function writeDisplayFactor(source: string, category: string, value: string): string {
+  if (!/^[\w.-]+$/.test(category)) return source;
+  const trimmed = value.trim();
+  const step = trimmed ? factorStep(trimmed) : 1;
+  if (trimmed && step === undefined) return source;
+  const dotted = `${category}.$display.factor`;
+  const doc = parseDocument(source);
+  if (doc.errors.length || !isMap(doc.contents)) return source;
+  let params = doc.contents.get('params', true);
+  if (!isSeq(params)) {
+    if (!trimmed || step === 1) return source;
+    params = new YAMLSeq();
+    doc.contents.set('params', params);
+  }
+  const index = params.items.findIndex(item => entryKey(item) === dotted);
+  if (!trimmed || step === 1) {
+    if (index >= 0) params.items.splice(index, 1);
+    if (!params.items.length) doc.contents.delete('params');
+  } else if (index >= 0 && isMap(params.items[index])) {
+    params.items[index].set(dotted, doc.createNode(step));
+  } else {
+    const entry = new YAMLMap();
+    entry.set(dotted, doc.createNode(step));
     params.items.push(entry);
   }
   let next = doc.toString({ collectionStyle: 'any', lineWidth: 0 });

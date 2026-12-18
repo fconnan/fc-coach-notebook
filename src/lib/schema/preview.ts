@@ -38,7 +38,7 @@ export function refreshLibrary() {
 
 function loadLibrary(): Promise<LibraryEntry[]> {
   if (!libraryTask) {
-    libraryTask = fetch('/api/schema?part=library')
+    libraryTask = fetch('/api/schema?part=library', { cache: 'no-store' })
       .then(async response => {
         const body = await response.json() as { library?: LibraryEntry[]; error?: string };
         if (!response.ok) throw new Error(body.error || 'Bibliothèque illisible');
@@ -75,8 +75,13 @@ function pictureOf(scene: ReturnType<typeof buildScene>, picks = false): { svg: 
   return { svg: svgOf(scene, picks), titles: scene.titles || [] };
 }
 
-export async function liveElementPreview(source: string, elementId = '', mode: PaintMode = 'dark', thumb = false): Promise<ExercisePreview> {
-  const library = await loadLibrary();
+async function catalog(given?: LibraryEntry[]): Promise<LibraryEntry[]> {
+  if (given?.length) return given;
+  return loadLibrary();
+}
+
+export async function liveElementPreview(source: string, elementId = '', mode: PaintMode = 'dark', thumb = false, library?: LibraryEntry[]): Promise<ExercisePreview> {
+  library = await catalog(library);
   const doc = readSchema(source);
   if (!doc || typeof doc !== 'object') throw new Error('YAML illisible');
   const resolved = resolvePreviewId(library, elementId);
@@ -95,8 +100,8 @@ export async function liveElementPreview(source: string, elementId = '', mode: P
   };
 }
 
-export async function liveExercisePreview(source: string, at = '', id = ''): Promise<ExercisePreview> {
-  const library = await loadLibrary();
+export async function liveExercisePreview(source: string, at = '', id = '', library?: LibraryEntry[]): Promise<ExercisePreview> {
+  library = await catalog(library);
   const doc = readSchema(source || await readPracticeSchema());
   if (!doc || typeof doc !== 'object') throw new Error('YAML illisible');
   const names = libraryFor(at || id, library, at ? `${at}/schema.yaml` : '');
@@ -110,14 +115,15 @@ export async function liveExercisePreview(source: string, at = '', id = ''): Pro
   };
 }
 
-export async function loadExercisePreview(at: string, id = ''): Promise<ExercisePreview> {
+export async function loadExercisePreview(at: string, id = '', library?: LibraryEntry[]): Promise<ExercisePreview> {
   const query = new URLSearchParams({ part: 'source' });
   if (at) query.set('at', at);
   if (id) query.set('id', id);
-  const [library, response] = await Promise.all([
-    loadLibrary(),
-    fetch(`/api/schema?${query}`)
+  const [loaded, response] = await Promise.all([
+    catalog(library),
+    fetch(`/api/schema?${query}`, { cache: 'no-store' })
   ]);
+  library = loaded;
   const body = await response.json() as { source?: string; error?: string };
   if (!response.ok) throw new Error(body.error || 'Schéma illisible');
   const doc = readSchema(body.source || await readPracticeSchema());

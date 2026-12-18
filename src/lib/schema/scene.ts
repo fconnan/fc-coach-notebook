@@ -13,7 +13,7 @@ import { applyStyle, partValues, type PaintMode } from './partStyle';
 export type { PaintMode };
 import { dashArray, type LineDash } from './shapeStyle';
 import { displayScale, hasDeclaredSize, realExtent, resolveDisplay, type DisplaySize, type SceneDisplay } from './size';
-import { callDefaults, declaredParams, leafOf, paramValues, pickAsset, resolveParams, snapAngle, testOf, type ParamSession } from './parameters';
+import { callDefaults, declaredParams, displayFactor, instanceDisplayCategory, leafOf, paramValues, pickAsset, resolveParams, snapAngle, testOf, type ParamSession } from './parameters';
 import { pathAnchors, setPathKind } from '$lib/editor/pathEdit';
 import { drawSvg, isSvgTag, type InkBox } from './svgShape';
 import { generateTrajectory, TrajectoryError, type MotifKind } from '$lib/trajectory';
@@ -1085,8 +1085,18 @@ function posedAsset(asset: SvgAsset | undefined, args: CallArgs, bag: PlaceBag, 
       realH: typeof h === 'number' && Number.isFinite(h) ? h : size?.realH
     };
   }
-  const displayW = read('display-w');
-  const displayH = read('display-h');
+  const ownW = read('display-w');
+  const ownH = read('display-h');
+  const entry = resolveElement(bag.library, id);
+  const category = instanceDisplayCategory(entry, bag.library, paramsOf(bag, entry, callType, args));
+  const factor = category ? (displayFactor(bag.host, category.id) ?? 1) : 1;
+  const scaled = (own: unknown, component: number | undefined) => {
+    if (own !== undefined) return own;
+    if (factor === 1 || component === undefined) return undefined;
+    return component * factor;
+  };
+  const displayW = scaled(ownW, size?.displayW);
+  const displayH = scaled(ownH, size?.displayH);
   if (displayW !== undefined || displayH !== undefined) {
     const w = displayW !== undefined ? Number(displayW) : size?.displayW;
     const h = displayH !== undefined ? Number(displayH) : size?.displayH;
@@ -3426,7 +3436,10 @@ export function elementPicture(doc: SchemaDoc, library: Map<string, LibraryEntry
     if (value !== undefined) values[key] = String(value);
   }
   const markup = applyParts(drawn?.markup || asset?.markup || '', self, asset, values, library);
-  return { svg: `<svg viewBox="${viewBox}" xmlns="http://www.w3.org/2000/svg" data-ppm="${scale.ppm}">${bg}${markup}</svg>`, titles: [] };
+  const sized = asset?.size?.realW !== undefined || asset?.size?.realH !== undefined
+    ? ` data-frame="${viewBox}" data-real-w="${extent.w}" data-real-h="${extent.h}"`
+    : '';
+  return { svg: `<svg viewBox="${viewBox}" xmlns="http://www.w3.org/2000/svg" data-ppm="${scale.ppm}"${sized}>${bg}${markup}</svg>`, titles: [] };
 }
 
 /** Cadre collé au dessin, trait compris, sans marge. */

@@ -2,7 +2,7 @@
   import { mount, unmount, untrack, type Snippet } from 'svelte';
   import ItemContextMenu from './ItemContextMenu.svelte';
   import SelectionActions from './SelectionActions.svelte';
-  import { coverScale, perspectiveDepth, schemaFrame, spanCamera, unprojectView, worldOnPlane, type Camera } from '$lib/editor/board';
+  import { coverScale, fileFrame, perspectiveDepth, schemaFrame, spanCamera, unprojectView, worldOnPlane, type Camera, type Frame } from '$lib/editor/board';
   import { insertAnchor, nearestSegment, pathAnchors, pathHint, pathKind, removeAnchor, setPathKind, stampPath } from '$lib/editor/pathEdit';
   import { SNAP_PX, boxPoints, snapShift, type SnapGuide, type SnapPoint } from '$lib/editor/snap';
   import { bindShapeControls, holdRotateCursor, openStroke, pointerAngle, shapeAngle } from '$lib/editor/shapeHandles';
@@ -336,10 +336,11 @@
     const path = at;
     const id = exerciseId;
     const live = source;
+    const names = library;
     const key = live === undefined ? (id || path) : `live:${id || path}`;
     if (!key) return;
     let cancelled = false;
-    const task = element ? liveElementPreview(live || '', elementId) : live === undefined ? loadExercisePreview(path, id) : liveExercisePreview(live, path, id);
+    const task = element ? liveElementPreview(live || '', elementId, 'dark', false, names) : live === undefined ? loadExercisePreview(path, id, names) : liveExercisePreview(live, path, id, names);
     void task.then(next => {
       if (cancelled) return;
       preview = next;
@@ -417,7 +418,7 @@
     const svgNode = sheetEl?.querySelector('svg');
     const host = lensEl;
     if (!(svgNode instanceof SVGSVGElement) || !host) return null;
-    const frame = schemaFrame(svgNode);
+    const frame = viewFrame(svgNode);
     if (!frame) return null;
     const rect = host.getBoundingClientRect();
     const box = svgNode.viewBox.baseVal;
@@ -425,6 +426,10 @@
     const pose = { tilt: pageTilt, depth: perspectiveDepth(rect.width, rect.height) };
     const pre = unprojectView(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height, pose);
     return worldOnPlane(frame, { x: box.x, y: box.y, width: box.width, height: box.height }, rect.width, rect.height, pre.x, pre.y, coverScale(rect.width, rect.height, pose));
+  }
+
+  function viewFrame(root: SVGSVGElement): Frame | null {
+    return schemaFrame(root) ?? fileFrame(root);
   }
 
   function samplePreset(root: SVGSVGElement, lensW: number, lensH: number): Camera | null {
@@ -4250,7 +4255,7 @@
         editing={editable}
         {grabbing}
         resetKey={token}
-        frameOf={schemaFrame}
+        frameOf={viewFrame}
         preset={samplePreset}
         onlook={(point) => { if (point.ppm && point.ppm > 0) cameraPpm = point.ppm; onlook?.(point); }}
         onview={() => { viewEpoch += 1; refreshInk(); }}

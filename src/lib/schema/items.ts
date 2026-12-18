@@ -1,9 +1,9 @@
-import { callAt, itemRef, listHome } from './blocks';
+import { callAt, itemRef, listHome, parentGroupRef } from './blocks';
 import { baseChain, namedEntry } from './family';
 import { isSvgTag } from './svgShape';
 import type { CallArgs, ItemSpec, LibraryEntry } from './types';
 
-export { callAt, itemRef, listHome };
+export { callAt, itemRef, listHome, parentGroupRef };
 
 export const GENRES = ['zone', 'formation', 'shape', 'object'] as const;
 export type Genre = typeof GENRES[number];

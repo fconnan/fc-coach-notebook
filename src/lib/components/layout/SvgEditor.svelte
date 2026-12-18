@@ -7,7 +7,7 @@
   import { confirmLeaveEditors, registerEditorGate, type EditorGate } from '$lib/workspace/editorLeave';
   import { attachViewChrome, detachViewChrome, pageWide, setPageWide, setViewFill, sideLock } from '$lib/schema/chrome';
   import { applyParams, hexForInput, isColorValue, paramsOf } from '$lib/schema/params';
-  import { readSvg } from '$lib/schema/svg';
+  import { lightDrawing, readSvg } from '$lib/schema/svg';
   import { layoutAxis, parseStretch, stretchSvg, viewBoxOf as stretchBox } from '$lib/schema/stretch';
   import { insertAnchor, nearestSegment, pathHint, pathKind, removeAnchor, setPathKind, stampPath, type PathKind } from '$lib/editor/pathEdit';
   import { bindShapeControls } from '$lib/editor/shapeHandles';
@@ -42,16 +42,16 @@
   type SvgView = 'raw' | 'draw' | 'both';
 
   function storedView(): SvgView {
-    if (!browser) return 'both';
+    if (!browser) return 'draw';
     try {
       const value = sessionStorage.getItem(VIEW_KEY);
-      return value === 'raw' || value === 'draw' ? value : 'both';
+      return value === 'raw' || value === 'both' || value === 'draw' ? value : 'draw';
     } catch {
-      return 'both';
+      return 'draw';
     }
   }
 
-  let view = $state<SvgView>(storedView());
+  let view = $state<SvgView>(hosted ? 'draw' : storedView());
 
   function showPane(next: SvgView) {
     view = next;
@@ -165,6 +165,7 @@
     return withFileMeta(withFrameMargin(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${out.viewBox}">${out.markup}</svg>`));
   });
   const frameKey = $derived(`${file}\n${readSvg(preview).viewBox}\n${drawnAsset.size?.realW ?? ''}\n${drawnAsset.size?.realH ?? ''}`);
+  const pale = $derived(lightDrawing(preview));
 
   function withFileMeta(markup: string): string {
     const bits: string[] = [];
@@ -1324,7 +1325,7 @@
       </div>
     {/if}
     <div class="stage-wrap">
-    <DrawingStage class="schema-stage">
+    <DrawingStage class={pale ? 'schema-stage pale' : 'schema-stage'}>
       {#snippet zoom()}
         <button type="button" class="pane" aria-pressed={!leftFold} aria-label={leftFold ? 'Afficher la palette' : 'Masquer la palette'} title={leftFold ? 'Afficher la palette' : 'Masquer la palette'} onclick={() => togglePanel('left')}>
           <PaletteOutline />
@@ -1536,6 +1537,10 @@
     min-width: 0;
     border: 0;
     border-radius: 0;
+  }
+  .desk :global(.schema-stage.pale),
+  :global(html.dark) .desk :global(.schema-stage.pale) {
+    background: #4b5563;
   }
   .pane {
     display: inline-flex;
