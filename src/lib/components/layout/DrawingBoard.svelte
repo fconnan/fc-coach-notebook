@@ -81,7 +81,7 @@
     home?: boolean;
     /** Zoom pour voir tous les objets. La barre d’outils l’appelle. */
     fitZoom?: () => void;
-    /** Pose le zoom optique sur ce nombre de pixels par mètre, centré sur le terrain. */
+    /** Pose le zoom optique sur ce nombre de pixels par mètre, en gardant le centre de la vue. */
     scaleTo?: (ppm: number) => void;
     /** Centre du rectangle dessiné, en mètres. */
     objectCenter?: () => { x: number; y: number } | null;
@@ -494,7 +494,7 @@
     untrack(() => onview?.());
   }
 
-  /** Zoom optique : 1 pixel du display devient `ppm` pixels d'écran, le terrain au centre. */
+  /** Zoom optique : 1 pixel du display devient `ppm` pixels d'écran, la zone visible reste au centre. */
   function scaleToPpm(ppm: number) {
     const host = lens;
     const root = rootOf();
@@ -503,8 +503,8 @@
     const width = Number(root.dataset.width || 0);
     const length = Number(root.dataset.length || 0);
     camera = {
-      worldX: width > 0 ? width / 2 : (camera?.worldX ?? 0),
-      worldY: length > 0 ? length / 2 : (camera?.worldY ?? 0),
+      worldX: camera?.worldX ?? (width > 0 ? width / 2 : 0),
+      worldY: camera?.worldY ?? (length > 0 ? length / 2 : 0),
       ppm
     };
     paintPose(root);
@@ -721,6 +721,7 @@
   function touchGrabs(root: ParentNode, event: PointerEvent): boolean {
     const target = event.target instanceof Element ? event.target : null;
     if (!target || !root.contains(target)) return false;
+    if (target.closest('[data-locked]')) return false;
     if (target.closest('[data-knot="1"], [data-shape-ui], [data-box-handle], [data-rotate], [data-resize], #svg-selection')) return true;
     const kind = target.closest('[data-kind]')?.getAttribute('data-kind') || '';
     if (kind === 'player' || kind === 'arrow' || kind === 'zone' || kind === 'mark' || kind === 'svg') return true;
@@ -825,7 +826,7 @@
       armHold(event.pointerId, event.clientX, event.clientY);
       if (touchGrabs(host, event)) return;
       slide = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
-      event.stopPropagation();
+      if (!target?.closest('[data-locked]')) event.stopPropagation();
       untrack(() => onfinger)?.();
     };
     const move = (event: PointerEvent) => {

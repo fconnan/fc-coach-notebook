@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { browser } from '$app/environment';
   import { Button } from 'flowbite-svelte';
-  import { CloseOutline, CodeOutline, ExpandOutline, FloppyDiskOutline, MinimizeOutline, PaletteOutline, WindowOutline } from 'flowbite-svelte-icons';
+  import { CloseOutline, CodeOutline, ExpandOutline, FloppyDiskOutline, MinimizeOutline, PaletteOutline, RedoOutline, UndoOutline, WindowOutline } from 'flowbite-svelte-icons';
   import ActionMenu from './ActionMenu.svelte';
   import { confirmLeaveEditors, registerEditorGate, type EditorGate } from '$lib/workspace/editorLeave';
   import { attachViewChrome, detachViewChrome, pageWide, setPageWide, setViewFill, sideLock } from '$lib/schema/chrome';
@@ -109,6 +109,8 @@
     getFullModelRange(): XmlRange;
     getLineCount(): number;
     getLineMaxColumn(line: number): number;
+    canUndo(): boolean;
+    canRedo(): boolean;
   };
   type XmlEditor = {
     setValue(value: string): void;
@@ -126,7 +128,23 @@
     revealPositionInCenter(position: { lineNumber: number; column: number }): void;
   };
   let editor: XmlEditor | null = null;
+  let history = $state({ undo: false, redo: false });
   let releaseShape: (() => void) | null = null;
+
+  function refreshHistory() {
+    const model = editor?.getModel();
+    history = { undo: Boolean(model?.canUndo()), redo: Boolean(model?.canRedo()) };
+  }
+
+  function undoXml() {
+    editor?.trigger('menu', 'undo', null);
+    refreshHistory();
+  }
+
+  function redoXml() {
+    editor?.trigger('menu', 'redo', null);
+    refreshHistory();
+  }
 
   function canon(text: string): string {
     return text.replace(/\r\n/g, '\n').replace(/\n+$/, '');
@@ -207,6 +225,7 @@
 
   function onText(text: string) {
     source = text;
+    refreshHistory();
   }
 
   let svgField = '';
@@ -495,6 +514,7 @@
         editors.push(next);
         stops.push(next.onDidChangeCursorPosition(followCursor));
         followCursor();
+        refreshHistory();
       } catch (err) {
         error = err instanceof Error ? err.message : 'Éditeur indisponible';
       }
@@ -509,6 +529,7 @@
         item.dispose();
       }
       editor = null;
+      history = { undo: false, redo: false };
     };
   });
 
@@ -1277,6 +1298,14 @@
         <FloppyDiskOutline class="h-4 w-4" />
       </Button>
       <ActionMenu>
+        <button type="button" role="menuitem" disabled={!history.undo} onclick={undoXml}>
+          <UndoOutline class="h-4 w-4 shrink-0" />
+          Annuler
+        </button>
+        <button type="button" role="menuitem" disabled={!history.redo} onclick={redoXml}>
+          <RedoOutline class="h-4 w-4 shrink-0" />
+          Rétablir
+        </button>
         <button type="button" role="menuitem" onclick={() => showPane(view === 'both' ? 'draw' : 'both')}>
           <CodeOutline class="h-4 w-4 shrink-0" />
           {view === 'draw' ? 'Afficher le XML' : view === 'raw' ? 'Afficher le dessin' : 'Masquer le XML'}
@@ -1447,6 +1476,7 @@
     if (!undo && !redo) return;
     event.preventDefault();
     editor.trigger('keyboard', undo ? 'undo' : 'redo', null);
+    refreshHistory();
   }}
   onpointerdown={(event) => {
     const target = event.target;

@@ -1463,7 +1463,7 @@ async function moveSession(id: string, dir: -1 | 1) {
 <style>
   .off { display: none; }
   .element-editor {
-    height: calc(100dvh - 10.5rem);
+    height: calc(var(--vvh, 100dvh) - 10.5rem - var(--safe-top) - var(--safe-bottom));
     min-height: 24rem;
   }
   :global(.schema-fill) .element-editor {
@@ -1475,7 +1475,7 @@ async function moveSession(id: string, dir: -1 | 1) {
   .eval-page.is-editing {
     display: flex;
     flex-direction: column;
-    height: calc(100dvh - 12.5rem);
+    height: calc(var(--vvh, 100dvh) - 12.5rem - var(--safe-top) - var(--safe-bottom));
     min-height: 22rem;
   }
   :global(.is-wide) .eval-page.is-editing { --split-left: 28rem; }

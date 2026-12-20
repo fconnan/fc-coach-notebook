@@ -29,7 +29,7 @@
   import SchemaInspector from './SchemaInspector.svelte';
   import SchemaPalette from './SchemaPalette.svelte';
   import { accountAdmin } from '$lib/workspace/profiles';
-  import { CodeOutline, PaletteOutline, WindowOutline } from 'flowbite-svelte-icons';
+  import { CodeOutline, FileCopyOutline, PaletteOutline, WindowOutline } from 'flowbite-svelte-icons';
   import DrawingStage from './DrawingStage.svelte';
   import LoadingIcon from './LoadingIcon.svelte';
   import RawWait from './RawWait.svelte';
@@ -45,6 +45,10 @@
     togglePalette: () => void;
     toggleProperties: () => void;
     toggleFill: () => void;
+    undo: () => void;
+    redo: () => void;
+    canUndo: boolean;
+    canRedo: boolean;
   };
   import SplitPane from './SplitPane.svelte';
   import { attachViewChrome, detachViewChrome, pageWide, setPageWide, setViewFill, sideLock, uiDark } from '$lib/schema/chrome';
@@ -236,6 +240,8 @@
       getOffsetAt(position: { lineNumber: number; column: number }): number;
       getPositionAt(offset: number): { lineNumber: number; column: number };
       getFullModelRange(): { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number };
+      canUndo(): boolean;
+      canRedo(): boolean;
     } | null;
     getPosition(): { lineNumber: number; column: number } | null;
     onDidChangeCursorPosition(listener: () => void): { dispose(): void };
@@ -247,7 +253,23 @@
     executeEdits(source: string, edits: { range: { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number }; text: string }[]): void;
   };
   let yamlEditor: YamlEditor | null = null;
+  let history = $state({ undo: false, redo: false });
   let emit: (text: string) => void = (text) => onchange(text);
+
+  function refreshHistory() {
+    const model = yamlEditor?.getModel();
+    history = { undo: Boolean(model?.canUndo()), redo: Boolean(model?.canRedo()) };
+  }
+
+  function undoYaml() {
+    yamlEditor?.trigger('menu', 'undo', null);
+    refreshHistory();
+  }
+
+  function redoYaml() {
+    yamlEditor?.trigger('menu', 'redo', null);
+    refreshHistory();
+  }
 
   $effect(() => {
     emit = onchange;
@@ -432,7 +454,11 @@
       toggleYaml: () => show(yamlOn ? 'schema' : 'both'),
       togglePalette: () => togglePanel('left'),
       toggleProperties: () => togglePanel('right'),
-      toggleFill: () => { void toggleFill(); }
+      toggleFill: () => { void toggleFill(); },
+      undo: undoYaml,
+      redo: redoYaml,
+      canUndo: history.undo,
+      canRedo: history.redo
     };
   });
 
@@ -1712,6 +1738,7 @@
     if (!undo && !redo) return;
     event.preventDefault();
     yamlEditor.trigger('keyboard', undo ? 'undo' : 'redo', null);
+    refreshHistory();
   }
 
   $effect(() => {
@@ -1728,10 +1755,11 @@
       try {
         const monaco = await import('$lib/schema/monaco');
         if (cancel) return;
-        editor = monaco.mountYaml(node, initial, entries, (text) => emit(text), address);
+        editor = monaco.mountYaml(node, initial, entries, (text) => { refreshHistory(); emit(text); }, address);
         yamlEditor = editor;
         cursor = editor.onDidChangeCursorPosition(followYaml);
         followYaml();
+        refreshHistory();
       } catch (err) {
         fault = err instanceof Error ? err.message : 'Éditeur indisponible';
       }
@@ -1743,6 +1771,7 @@
       editor?.getModel()?.dispose();
       editor?.dispose();
       if (yamlEditor === editor) yamlEditor = null;
+      history = { undo: false, redo: false };
       editorReady = false;
     };
   });
@@ -1806,42 +1835,33 @@
   {saving}
   {filled}
   onfill={toggleFill}
+  onundo={undoYaml}
+  onredo={redoYaml}
+  canUndo={history.undo}
+  canRedo={history.redo}
   split={element ? 'element-yaml' : 'exercise-schema'}
 >
   {#snippet palette()}
-    <button type="button" class="pane" aria-pressed={!leftFold} aria-label={leftFold ? 'Afficher la palette' : 'Masquer la palette'} title={leftFold ? 'Afficher la palette' : 'Masquer la palette'} onclick={() => togglePanel('left')}>
-      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-        <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
-        <path d="M9 4.5v15" stroke="currentColor" stroke-width="1.6"/>
-        {#if !leftFold}<rect x="4.3" y="5.3" width="4" height="13.4" fill="currentColor" opacity="0.28"/>{/if}
-      </svg>
+    <button type="button" role="menuitem" onclick={() => togglePanel('left')}>
+      <PaletteOutline class="h-4 w-4 shrink-0" />
+      {leftFold ? 'Afficher la palette' : 'Masquer la palette'}
     </button>
   {/snippet}
   {#snippet print()}
     {#if onfork}
-      <button type="button" class="pane" aria-label="Enregistrer une variante" title="Enregistrer une variante" disabled={!loaded || saving || !canAct} onclick={() => onfork?.()}>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <rect x="8" y="8" width="11" height="12" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
-          <path d="M6 15.5V5.4A1.4 1.4 0 0 1 7.4 4H16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-        </svg>
+      <button type="button" role="menuitem" disabled={!loaded || saving || !canAct} onclick={() => onfork?.()}>
+        <FileCopyOutline class="h-4 w-4 shrink-0" />
+        Enregistrer une variante…
       </button>
     {/if}
     {#if onembed}
-      <button type="button" class="pane" aria-label="Intégrer au schéma" title="Intégrer au schéma" disabled={!loaded || saving || !canAct} onclick={() => onembed?.()}>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <rect x="4" y="9" width="16" height="10.5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
-          <path d="M12 3.2v8M9 8.2 12 11.2 15 8.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </button>
+      <button type="button" role="menuitem" disabled={!loaded || saving || !canAct} onclick={() => onembed?.()}>Intégrer au schéma</button>
     {/if}
   {/snippet}
   {#snippet properties()}
-    <button type="button" class="pane" aria-pressed={!rightFold} aria-label={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} title={rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'} onclick={() => togglePanel('right')}>
-      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-        <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
-        <path d="M15 4.5v15" stroke="currentColor" stroke-width="1.6"/>
-        {#if !rightFold}<rect x="15.7" y="5.3" width="4" height="13.4" fill="currentColor" opacity="0.28"/>{/if}
-      </svg>
+    <button type="button" role="menuitem" onclick={() => togglePanel('right')}>
+      <WindowOutline class="h-4 w-4 shrink-0" />
+      {rightFold ? 'Afficher les propriétés' : 'Masquer les propriétés'}
     </button>
   {/snippet}
   {#snippet left()}

@@ -185,7 +185,7 @@ function apply(dialog: HTMLDialogElement, frame: DialogFrame) {
     dialog.style.left = '0px';
     dialog.style.top = '0px';
     dialog.style.width = '100vw';
-    dialog.style.height = '100vh';
+    dialog.style.height = 'var(--vvh, 100dvh)';
     dialog.style.borderRadius = '0';
   } else {
     dialog.classList.remove('fc-dialog-max');

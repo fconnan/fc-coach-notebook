@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Button, Modal } from 'flowbite-svelte';
-  import { CloseOutline, CodeOutline, ExpandOutline, FileCopyOutline, FloppyDiskOutline, MinimizeOutline } from 'flowbite-svelte-icons';
+  import { CloseOutline, CodeOutline, ExpandOutline, FileCopyOutline, FloppyDiskOutline, MinimizeOutline, RedoOutline, UndoOutline } from 'flowbite-svelte-icons';
   import { readSchema } from '$lib/schema/layout';
   import { svgFiles } from '$lib/schema/items';
   import type { LibraryEntry } from '$lib/schema/types';
@@ -214,6 +214,14 @@
           </Button>
           <ActionMenu>
             {#if schemaView}
+              <button type="button" role="menuitem" disabled={!schemaView.canUndo} onclick={() => schemaView?.undo()}>
+                <UndoOutline class="h-4 w-4 shrink-0" />
+                Annuler
+              </button>
+              <button type="button" role="menuitem" disabled={!schemaView.canRedo} onclick={() => schemaView?.redo()}>
+                <RedoOutline class="h-4 w-4 shrink-0" />
+                Rétablir
+              </button>
               <button type="button" role="menuitem" onclick={() => schemaView?.toggleYaml()}>
                 <CodeOutline class="h-4 w-4 shrink-0" />
                 {schemaView.yaml ? 'Masquer le YAML' : 'Afficher le YAML'}

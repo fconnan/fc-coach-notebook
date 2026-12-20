@@ -56,7 +56,39 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
   let family = $state('');
   let filled = $state(false);
   let host = $state<HTMLDivElement | null>(null);
-  let yamlEditor: { getValue(): string; setValue(value: string): void; layout(): void; dispose(): void; getModel(): { dispose(): void } | null } | null = null;
+  type SettingsModel = {
+    dispose(): void;
+    getFullModelRange(): { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number };
+    canUndo(): boolean;
+    canRedo(): boolean;
+  };
+  type SettingsEditorHandle = {
+    getValue(): string;
+    setValue(value: string): void;
+    layout(): void;
+    dispose(): void;
+    pushUndoStop(): void;
+    trigger(source: string, handlerId: string, payload: null): void;
+    executeEdits(source: string, edits: { range: { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number }; text: string }[]): void;
+    getModel(): SettingsModel | null;
+  };
+  let yamlEditor: SettingsEditorHandle | null = null;
+  let history = $state({ undo: false, redo: false });
+
+  function refreshHistory() {
+    const model = yamlEditor?.getModel();
+    history = { undo: Boolean(model?.canUndo()), redo: Boolean(model?.canRedo()) };
+  }
+
+  function undoYaml() {
+    yamlEditor?.trigger('menu', 'undo', null);
+    refreshHistory();
+  }
+
+  function redoYaml() {
+    yamlEditor?.trigger('menu', 'redo', null);
+    refreshHistory();
+  }
   let coachOpen = $state(false);
   let coachSlug = $state('');
   let coachName = $state('');
@@ -214,6 +246,7 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
   function adopt(text: string) {
     const parsed = read(text);
     yaml = text;
+    refreshHistory();
     if (!parsed) {
       fault = 'Réglages illisibles.';
       return;
@@ -466,18 +499,20 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     if (!node) return;
     const initial = untrack(() => yaml);
     let cancel = false;
-    let editor: typeof yamlEditor = null;
+    let editor: SettingsEditorHandle | null = null;
     void (async () => {
       const monaco = await import('$lib/schema/monaco');
       if (cancel) return;
-      editor = monaco.mountYaml(node, initial, [], (text) => adopt(text), 'file:///settings/settings.yaml');
+      editor = monaco.mountYaml(node, initial, [], (text) => adopt(text), 'file:///settings/settings.yaml') as SettingsEditorHandle;
       yamlEditor = editor;
+      refreshHistory();
     })();
     return () => {
       cancel = true;
       editor?.getModel()?.dispose();
       editor?.dispose();
       if (yamlEditor === editor) yamlEditor = null;
+      history = { undo: false, redo: false };
     };
   });
 
@@ -485,7 +520,16 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     const text = yaml;
     const editor = yamlEditor;
     if (!editor || editor.getValue() === text) return;
-    editor.setValue(text);
+    const model = editor.getModel();
+    if (!model) {
+      editor.setValue(text);
+      refreshHistory();
+      return;
+    }
+    editor.pushUndoStop();
+    editor.executeEdits('settings', [{ range: model.getFullModelRange(), text }]);
+    editor.pushUndoStop();
+    refreshHistory();
   });
 
   $effect(() => {
@@ -517,6 +561,10 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     {saving}
     {filled}
     onfill={toggleFill}
+    onundo={undoYaml}
+    onredo={redoYaml}
+    canUndo={history.undo}
+    canRedo={history.redo}
     split="settings"
   >
     {#snippet left()}

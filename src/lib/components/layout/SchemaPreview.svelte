@@ -3755,6 +3755,7 @@
     if (!label && !sections.length && !shape && !style && !arrow && !arrowStyle) return null;
     const pathLike = drawn?.tag === 'path' && kind != null;
     return {
+      ref,
       kind: label,
       sections,
       shape,
@@ -3918,7 +3919,6 @@
       ? { owns: playerNode.getAttribute('data-owns') === '1', ball: playerNode.getAttribute('data-ball') === '1' }
       : null;
     const tools = objectTools;
-    const toolLeaf = ref.split('/').pop() || '';
     const ctx: BarContext = {
       ref,
       locked: ref ? selectionLocked(ref) : false,
@@ -3930,8 +3930,8 @@
         : null,
       bound: Boolean(source && ref && (bondOf(source, ref, 'end') || bondOf(source, ref, 'start'))),
       player,
-      canAdd: Boolean(tools && tools.kind === toolLeaf && (tools.shape?.canAdd || tools.arrow?.canAdd)),
-      canRemove: Boolean(tools && tools.kind === toolLeaf && (tools.shape?.canRemove || tools.arrow?.canRemove)),
+      canAdd: Boolean(tools && tools.ref === ref && (tools.shape?.canAdd || tools.arrow?.canAdd)),
+      canRemove: Boolean(tools && tools.ref === ref && (tools.shape?.canRemove || tools.arrow?.canRemove)),
       canGroup: sameList(marks),
       canUngroup: marks.length === 1 && callAt(marks[0])?.family === '$group' && !callAt(marks[0])?.name && !groupHasBox(source || '', marks[0]) && !groupBlocksUngroup(source || '', marks[0])
     };
@@ -4266,7 +4266,7 @@
         ondblclick={editable ? twice : undefined}
         oncontextmenu={editable ? pickAt : undefined}
         onpinch={editable ? releasePinch : undefined}
-        onfinger={editable ? () => { itemMenu = null; } : undefined}
+        onfinger={editable ? () => { itemMenu = null; if (drag?.mode === 'band') { drag = null; band = null; } } : undefined}
       >
         {@html svg}
         {#snippet overlay()}

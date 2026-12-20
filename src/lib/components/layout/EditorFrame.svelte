@@ -1,7 +1,10 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { tick } from 'svelte';
+  import { Button } from 'flowbite-svelte';
+  import { CloseOutline, CodeOutline, ExpandOutline, FloppyDiskOutline, MinimizeOutline, RedoOutline, UndoOutline } from 'flowbite-svelte-icons';
   import { sideLock } from '$lib/schema/chrome';
+  import ActionMenu from './ActionMenu.svelte';
   import SplitPane from './SplitPane.svelte';
 
   let {
@@ -21,6 +24,10 @@
     saving = false,
     filled = false,
     onfill,
+    onundo,
+    onredo,
+    canUndo = false,
+    canRedo = false,
     bar = true,
     split,
     class: className = '',
@@ -46,6 +53,10 @@
     saving?: boolean;
     filled?: boolean;
     onfill?: () => void;
+    onundo?: () => void;
+    onredo?: () => void;
+    canUndo?: boolean;
+    canRedo?: boolean;
     /** Faux : pas de barre de titre, les actions sont ailleurs. */
     bar?: boolean;
     /** Clé de position du partage YAML / volet droit. */
@@ -61,6 +72,10 @@
   let frameEl = $state<HTMLDivElement | null>(null);
   let portion = $state<number | null>(null);
   let share = $state(0);
+
+  const yamlCaption = $derived(yaml && schema ? `Masquer le ${sourceLabel}` : `Afficher le ${sourceLabel}`);
+  const schemaNoun = $derived(schemaLabel === 'Propriétés' ? 'les propriétés' : `le ${schemaLabel.toLowerCase()}`);
+  const schemaCaption = $derived(schema && yaml ? `Masquer ${schemaNoun}` : schema ? schemaLabel : `Afficher ${schemaNoun}`);
 
   function pressYaml() {
     if (yaml && !schema) return;
@@ -118,66 +133,57 @@
 <div class="frame {className}" bind:this={frameEl}>
   {#if bar}
   <div class="toolbar">
-    <button
-      type="button"
-      class="pane view"
-      aria-pressed={yaml}
-      aria-label={yaml ? (schema ? `Masquer le ${sourceLabel}` : sourceLabel) : `Afficher le ${sourceLabel}`}
-      title={yaml ? (schema ? `Masquer le ${sourceLabel}` : sourceLabel) : `Afficher le ${sourceLabel}`}
-      onclick={pressYaml}
-    >
-      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-        <path d="M8.5 8 5 12l3.5 4M15.5 8 19 12l-3.5 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-    </button>
-    <button
-      type="button"
-      class="pane view"
-      aria-pressed={schema}
-      aria-label={schema ? (yaml ? `Masquer ${schemaLabel}` : schemaLabel) : `Afficher ${schemaLabel}`}
-      title={schema ? (yaml ? `Masquer ${schemaLabel}` : schemaLabel) : `Afficher ${schemaLabel}`}
-      onclick={pressSchema}
-    >
-      {#if schemaLabel === 'Propriétés'}
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
-          <path d="M15 4.5v15" stroke="currentColor" stroke-width="1.6"/>
-          {#if schema}<rect x="15.7" y="5.3" width="4" height="13.4" fill="currentColor" opacity="0.28"/>{/if}
-        </svg>
-      {:else}
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <path d="M15.4 4.8 19.2 8.6 9.6 18.2 4 20 5.8 14.4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-          <path d="M13.3 6.9 17.1 10.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-        </svg>
-      {/if}
-    </button>
-    <span class="caption">{caption}{#if unsaved && caption}*{/if}</span>
-    {#if status}<span class="status" class:alarm>{status}</span>{/if}
+    <p class="caption">{caption}{#if unsaved && caption}*{/if}</p>
+    {#if status}<p class="status" class:alarm>{status}</p>{/if}
     <div class="tools">
-      {#if schema && palette}{@render palette()}{/if}
-      {#if schema && properties}{@render properties()}{/if}
-      <span class="sep"></span>
-      <button type="button" class="pane" aria-pressed={filled} aria-label="Agrandi" title="Agrandi" onclick={pressFill}>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </button>
-      <span class="sep"></span>
-      {#if print}{@render print()}{/if}
       {#if onsave}
-        <button type="button" class="pane save" aria-label="Sauver" title="Sauver" disabled={!canSave || saving} onclick={() => onsave?.()}>
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M5 4.5h11.2L19.5 8v11.5H5v-15Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-            <path d="M8 4.5V9h7V4.5M8 19.5v-5h8v5" fill="none" stroke="currentColor" stroke-width="1.6"/>
-          </svg>
-        </button>
+        <Button class="bar-icon" color="brand" disabled={!canSave || saving} aria-label="Sauver" title="Sauver" onclick={() => onsave?.()}>
+          <FloppyDiskOutline class="h-4 w-4" />
+        </Button>
       {/if}
+      <ActionMenu>
+        {#if onundo}
+          <button type="button" role="menuitem" disabled={!canUndo} onclick={() => onundo?.()}>
+            <UndoOutline class="h-4 w-4 shrink-0" />
+            Annuler
+          </button>
+        {/if}
+        {#if onredo}
+          <button type="button" role="menuitem" disabled={!canRedo} onclick={() => onredo?.()}>
+            <RedoOutline class="h-4 w-4 shrink-0" />
+            Rétablir
+          </button>
+        {/if}
+        {#if onyaml}
+          <button type="button" role="menuitem" disabled={yaml && !schema} onclick={pressYaml}>
+            <CodeOutline class="h-4 w-4 shrink-0" />
+            {yamlCaption}
+          </button>
+        {/if}
+        {#if onschema}
+          <button type="button" role="menuitem" disabled={schema && !yaml} onclick={pressSchema}>
+            {schemaCaption}
+          </button>
+        {/if}
+        {#if schema && palette}{@render palette()}{/if}
+        {#if schema && properties}{@render properties()}{/if}
+        {#if print}{@render print()}{/if}
+        {#if onfill}
+          <button type="button" role="menuitem" onclick={pressFill}>
+            {#if filled}
+              <MinimizeOutline class="h-4 w-4 shrink-0" />
+              Réduire
+            {:else}
+              <ExpandOutline class="h-4 w-4 shrink-0" />
+              Agrandi
+            {/if}
+          </button>
+        {/if}
+      </ActionMenu>
       {#if onclose}
-        <button type="button" class="pane" aria-label="Fermer" title="Fermer" onclick={() => onclose?.()}>
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-          </svg>
-        </button>
+        <Button class="bar-icon" color="alternative" aria-label="Fermer" title="Fermer" onclick={() => onclose?.()}>
+          <CloseOutline class="h-4 w-4" />
+        </Button>
       {/if}
     </div>
   </div>
@@ -205,7 +211,7 @@
     display: flex;
     flex-shrink: 0;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.75rem;
     min-height: 2.25rem;
     border-bottom: 1px solid var(--color-default-medium);
     background: var(--color-neutral-primary);
@@ -214,16 +220,18 @@
   .caption {
     flex: 1 1 auto;
     min-width: 0;
+    margin: 0;
     overflow: hidden;
-    padding: 0 0.45rem;
     color: var(--color-heading);
-    font-size: 0.8rem;
+    font-size: 0.875rem;
+    font-weight: 500;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .status {
     flex: 0 1 auto;
     min-width: 0;
+    margin: 0;
     overflow: hidden;
     color: var(--color-body);
     font-size: 0.75rem;
@@ -237,40 +245,5 @@
     align-items: center;
     gap: 0.5rem;
     margin-left: auto;
-  }
-  .pane {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    box-sizing: border-box;
-    width: 2.25rem;
-    height: 2.25rem;
-    border: 1px solid var(--color-default-medium);
-    border-radius: 9999px;
-    background: var(--color-neutral-primary);
-    padding: 0;
-    color: var(--color-heading);
-    cursor: pointer;
-  }
-  .pane:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
-  .pane.save:not(:disabled),
-  .pane[aria-pressed="true"] {
-    border-color: var(--color-brand);
-    background: var(--color-brand);
-    color: white;
-  }
-  .pane.save:not(:disabled):hover,
-  .pane[aria-pressed="true"]:hover {
-    background: var(--color-brand-strong);
-  }
-  .pane svg { width: 1rem; height: 1rem; flex: 0 0 auto; }
-  .sep {
-    width: 1px;
-    height: 1.1rem;
-    margin: 0 0.2rem;
-    background: var(--color-default-medium);
   }
 </style>

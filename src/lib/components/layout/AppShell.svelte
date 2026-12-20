@@ -117,7 +117,7 @@
   if (accountMenu && !accountRoot?.contains(target)) accountMenu = false;
 }} />
 
-<div class={['app-shell flex h-screen flex-col overflow-hidden bg-gray-100 text-gray-900 dark:bg-gray-950 dark:text-white', $schemaFill && 'schema-fill']}>
+<div class={['app-shell flex h-full flex-col overflow-hidden bg-gray-100 text-gray-900 dark:bg-gray-950 dark:text-white', $schemaFill && 'schema-fill']}>
   {#if !$schemaFill}
   <Navbar fluid class="shrink-0">
     <NavBrand class="min-w-0" href="#marque" onclick={(e) => { e.preventDefault(); if ($workspaceOpen) void showHome(); }}>

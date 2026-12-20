@@ -5,6 +5,7 @@
   import { pages } from '$lib/stores/workspace';
   import { deleteExercise, editSeasonOnOpen, exercisePaths, navArea, navLeaf, openLibraryPractice, plannedUses, practiceAnchor, seanceHeader, seasonSelection, showExercise, reorderExercises, saveSeasonExercises } from '$lib/workspace/state';
   import { canCopy, canEdit } from '$lib/workspace/profiles';
+  import { preferExerciseSchema } from '$lib/workspace/exerciseDraft';
   import { exerciseHtml } from '$lib/workspace/markdownHtml';
   import { RowDrag } from '$lib/utils/rowDrag.svelte';
   import { matches } from '$lib/utils/search';
@@ -180,6 +181,11 @@ function rememberSession(actions: SessionActions) {
 function openPractice(id: string) {
   if (planning) void openLibraryPractice(id);
   else void showExercise(id);
+}
+
+function editPracticeSchema(id: string) {
+  preferExerciseSchema();
+  openPractice(id);
 }
 
   let movingId = $state('');
@@ -431,6 +437,9 @@ function openPractice(id: string) {
             </div>
           </div>
           <div class="sheet-schema min-w-0">
+            <Button class="bar-icon schema-edit" color="alternative" aria-label="Modifier" title="Modifier" onclick={() => editPracticeSchema(page.id)}>
+              <PenOutline class="h-4 w-4" />
+            </Button>
             <SchemaPreview at={schemaAt(page.id)} exerciseId={page.id} />
           </div>
         </div>
@@ -521,10 +530,19 @@ function openPractice(id: string) {
     transition: width 0.2s ease;
   }
   .hide-title :global(h1) { display: none; }
+  .sheet-schema { position: relative; }
   .sheet-schema :global(.schema) { border: none; }
+  .sheet-schema :global(.schema-edit) {
+    position: absolute;
+    z-index: 21;
+    top: 0.5rem;
+    right: 0.5rem;
+    box-shadow: 0 1px 4px rgb(15 23 42 / 0.28);
+  }
   .sheet-menu { position: absolute; z-index: 20; top: 0.75rem; right: 0.75rem; }
   @media (min-width: 1024px) {
     .sheet-menu { top: 2rem; right: 2.25rem; }
+    .sheet-schema :global(.schema-edit) { top: 0.35rem; right: 3.5rem; }
   }
   .export-sheet {
     display: flex;

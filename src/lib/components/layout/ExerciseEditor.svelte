@@ -17,7 +17,7 @@
 import ActionMenu from './ActionMenu.svelte';
 import DuplicatePracticeDialog from './DuplicatePracticeDialog.svelte';
 import MovePracticeDialog from './MovePracticeDialog.svelte';
-import { ArrowRightOutline, CloseOutline, CodeOutline, ExpandOutline, FileCopyOutline, FileExportOutline, FloppyDiskOutline, MinimizeOutline } from 'flowbite-svelte-icons';
+import { ArrowRightOutline, CloseOutline, CodeOutline, ExpandOutline, FileCopyOutline, FileExportOutline, FloppyDiskOutline, MinimizeOutline, RedoOutline, UndoOutline } from 'flowbite-svelte-icons';
 import { schemaFill } from '$lib/schema/chrome';
 
   let { at, exerciseId = '', onclose }: { at: string; exerciseId?: string; onclose?: () => void } = $props();
@@ -205,6 +205,14 @@ import { schemaFill } from '$lib/schema/chrome';
       {/if}
       <ActionMenu>
         {#if part === 'schema' && schemaView}
+          <button type="button" role="menuitem" disabled={!schemaView.canUndo} onclick={() => schemaView?.undo()}>
+            <UndoOutline class="h-4 w-4 shrink-0" />
+            Annuler
+          </button>
+          <button type="button" role="menuitem" disabled={!schemaView.canRedo} onclick={() => schemaView?.redo()}>
+            <RedoOutline class="h-4 w-4 shrink-0" />
+            Rétablir
+          </button>
           <button type="button" role="menuitem" onclick={() => schemaView?.toggleYaml()}>
             <CodeOutline class="h-4 w-4 shrink-0" />
             {schemaView.yaml ? 'Masquer le YAML' : 'Afficher le YAML'}
