@@ -23,7 +23,7 @@ import { onMount, tick } from 'svelte';
     reorderThemes, reorderThemeSessions,
     commitCoachName, refreshPortrait, savePortrait, portraitUrl, trainer,
     renamePlayer, loadEvaluation, saveEvaluation, saveSeasonMarkdown, saveCategoryMarkdown, saveThemeMarkdown, loadFolderMarkdown,
-    deleteSeason, deleteTheme, deleteThemeSession, deleteLibraryItem,
+    deleteSeason, deleteTheme, deleteThemeSession, deleteLibraryItem, saveSessionMarkdown,
     playerPortraitUrl, savePlayerPortrait
   } from '$lib/workspace/state';
   import EvaluationCharts from './EvaluationCharts.svelte';
@@ -38,9 +38,10 @@ import ActionMenu from './ActionMenu.svelte';
 import ExportMenu, { type ExportMenuControl } from './ExportMenu.svelte';
 import RowActions from './RowActions.svelte';
   import ConfirmDelete, { plural, type DeleteRequest } from './ConfirmDelete.svelte';
+  import MovePrincipleDialog from './MovePrincipleDialog.svelte';
   import { confirmLeaveEditors, registerEditorGate, type EditorGate } from '$lib/workspace/editorLeave';
   import { renderMarkdown } from '$lib/workspace/markdownHtml';
-  import { BarsOutline, CloseOutline, FileExportOutline, FloppyDiskOutline, PenOutline, PlusOutline, PrinterOutline } from 'flowbite-svelte-icons';
+  import { ArrowRightOutline, CloseOutline, FileExportOutline, FloppyDiskOutline, PenOutline, PlusOutline, PrinterOutline } from 'flowbite-svelte-icons';
   import {
     THEMES_DIR, WORKSPACE_DOORS, elementRel, findCategory,
     type LibraryItem, type SeasonInfo, type ThemeInfo, type ThemeSessionInfo, type WorkspaceArea, type WorkspaceDoor
@@ -284,6 +285,13 @@ async function moveSession(id: string, dir: -1 | 1) {
   });
 
   let deleteRequest = $state<DeleteRequest | null>(null);
+  let movingPrinciple = $state<{ themeId: string; sessionId: string } | null>(null);
+  let movePrincipleOpen = $state(false);
+
+  function startMovePrinciple(themeId: string, sessionId: string) {
+    movingPrinciple = { themeId, sessionId };
+    movePrincipleOpen = true;
+  }
 
   function plannedIn(sessions: ThemeSessionInfo[]) {
     const ids = new Set(sessions.map(session => session.id));
@@ -416,7 +424,7 @@ async function moveSession(id: string, dir: -1 | 1) {
     id: session.id,
     label: `${theme.name} — ${session.name || session.folder}`
   }))));
-  const showingBoard = $derived($screen === 'seance' && (
+  const showingBoard = $derived(($screen === 'seance' || $screen === 'practice') && (
     ($navArea === 'themes' && Boolean($navChild)) ||
     ($navArea === 'seasons' && Boolean($navLeaf) && !$navPlayer)
   ));
@@ -432,8 +440,8 @@ async function moveSession(id: string, dir: -1 | 1) {
   const calendarDays = $derived(monthGrid(calendarYear, calendarMonth));
   const calendarTitle = $derived(monthLabel(calendarYear, calendarMonth));
   const todayIso = $derived(todayParts().iso);
-  const visibleThemes = $derived($themes.filter(theme => phone || matches(query, theme.name)));
-  const visibleSessions = $derived(openedTheme?.sessions.filter(session => phone || matches(query, session.name)) ?? []);
+  const visibleThemes = $derived($themes);
+  const visibleSessions = $derived(openedTheme?.sessions ?? []);
   const themeIds = $derived($themes.map(theme => theme.id));
   const sessionIds = $derived(openedTheme?.sessions.map(session => session.id) ?? []);
   const editingExercise = $derived($screen === 'exercise' && Boolean($currentPage));
@@ -847,13 +855,17 @@ async function moveSession(id: string, dir: -1 | 1) {
     return (await saveCategoryMarkdown(markdown)) ? null : 'Enregistrement impossible.';
   }
 
-  async function editPhase() {
-    if (!openedTheme) return;
-    const id = openedTheme.id;
-    const name = openedTheme.name;
-    const markdown = await loadFolderMarkdown(`${THEMES_DIR}/${id}`);
-    openMarkdown('Modifier la phase', markdown || `# ${name}\n`, async (text) => (
-      (await saveThemeMarkdown(id, text)) ? null : 'Enregistrement impossible.'
+  async function editPhase(theme: ThemeInfo) {
+    const markdown = await loadFolderMarkdown(`${THEMES_DIR}/${theme.id}`);
+    openMarkdown('Modifier la phase', markdown || `# ${theme.name}\n`, async (text) => (
+      (await saveThemeMarkdown(theme.id, text)) ? null : 'Enregistrement impossible.'
+    ));
+  }
+
+  async function editPrinciple(theme: ThemeInfo, session: ThemeSessionInfo) {
+    const markdown = await loadFolderMarkdown(`${THEMES_DIR}/${theme.id}/${session.folder || session.id}`);
+    openMarkdown('Modifier le principe', markdown || `# ${session.name}\n`, async (text) => (
+      (await saveSessionMarkdown(text, session.id)) ? null : 'Enregistrement impossible.'
     ));
   }
 
@@ -1295,12 +1307,18 @@ async function moveSession(id: string, dir: -1 | 1) {
       </Card>
     {/if}
   {:else if $navArea === 'themes' && !openedTheme}
-    {@render panelTitle('Phases', $canEdit ? () => openMarkdown('Ajouter une phase', '# \n', createTheme) : undefined, 'Ajouter une phase')}
+    <div class="mb-3 flex items-center justify-between gap-2">
+      <Heading tag="h2" class="text-xl">Phases</Heading>
+      {#if $canEdit}
+        <QuietIconButton label="Ajouter une phase" onclick={() => openMarkdown('Ajouter une phase', '# \n', createTheme)}>
+          <PlusOutline class="h-4 w-4" />
+        </QuietIconButton>
+      {/if}
+    </div>
     <Card size="xl" class="p-6">
     {@render orderAlert()}
-    <SearchTable bind:query placeholder="Rechercher une phase">
+    <SearchTable search={false}>
       <TableHead>
-        {#if !phone && $canEdit}<TableHeadCell class="w-24">Ordre</TableHeadCell>{/if}
         <TableHeadCell>Nom</TableHeadCell>
         {#if $canEdit}<TableHeadCell class="w-14"><span class="sr-only">Actions</span></TableHeadCell>{/if}
       </TableHead>
@@ -1315,15 +1333,11 @@ async function moveSession(id: string, dir: -1 | 1) {
             ondragend={drag.end}
             onclick={() => openNavItem(theme.id)}
           >
-            {#if !phone && $canEdit}
-              <TableBodyCell>
-                <span class="inline-flex cursor-grab items-center gap-2"><BarsOutline class="h-4 w-4 text-gray-400" />{themeIds.indexOf(theme.id) + 1}</span>
-              </TableBodyCell>
-            {/if}
             <TableBodyCell>{theme.name}</TableBodyCell>
             {#if $canEdit}
             <TableBodyCell class="py-0">
               <RowActions
+                onedit={() => { void editPhase(theme); }}
                 onup={phone && themeIds[0] !== theme.id ? () => { void moveTheme(theme.id, -1); } : undefined}
                 ondown={phone && themeIds.at(-1) !== theme.id ? () => { void moveTheme(theme.id, 1); } : undefined}
                 ondelete={() => askDeleteTheme(theme)}
@@ -1332,32 +1346,24 @@ async function moveSession(id: string, dir: -1 | 1) {
             {/if}
           </TableBodyRow>
         {:else}
-          <TableBodyRow><TableBodyCell colspan={phone || !$canEdit ? 1 : 3}>{emptyText('Aucune phase')}</TableBodyCell></TableBodyRow>
+          <TableBodyRow><TableBodyCell colspan={($canEdit ? 1 : 0) + 1}>Aucune phase</TableBodyCell></TableBodyRow>
         {/each}
       </TableBody>
     </SearchTable>
     </Card>
   {:else if openedTheme}
     <div class="mb-3 flex items-center justify-between gap-2">
-      <Heading tag="h2" class="text-xl">{openedTheme.name}</Heading>
+      <Heading tag="h2" class="text-xl">Principes</Heading>
       {#if $canEdit}
-      <ActionMenu>
-        <button type="button" role="menuitem" onclick={() => { void editPhase(); }}>
-          <PenOutline class="h-4 w-4 shrink-0" />
-          Modifier
-        </button>
-        <button type="button" role="menuitem" onclick={() => openMarkdown('Ajouter un principe', '# \n', createThemeSession)}>
-          <PlusOutline class="h-4 w-4 shrink-0" />
-          Ajouter un principe
-        </button>
-      </ActionMenu>
+        <QuietIconButton label="Ajouter un principe" onclick={() => openMarkdown('Ajouter un principe', '# \n', createThemeSession)}>
+          <PlusOutline class="h-4 w-4" />
+        </QuietIconButton>
       {/if}
     </div>
     <Card size="xl" class="p-6">
       {@render orderAlert()}
-      <SearchTable bind:query placeholder="Rechercher un principe">
+      <SearchTable search={false}>
         <TableHead>
-          {#if !phone && $canEdit}<TableHeadCell class="w-24">Ordre</TableHeadCell>{/if}
           <TableHeadCell>Nom</TableHeadCell>
           {#if $canEdit}<TableHeadCell class="w-14"><span class="sr-only">Actions</span></TableHeadCell>{/if}
         </TableHead>
@@ -1372,24 +1378,27 @@ async function moveSession(id: string, dir: -1 | 1) {
               ondragend={drag.end}
               onclick={() => openNavChild(session.id)}
             >
-              {#if !phone && $canEdit}
-                <TableBodyCell>
-                  <span class="inline-flex cursor-grab items-center gap-2"><BarsOutline class="h-4 w-4 text-gray-400" />{sessionIds.indexOf(session.id) + 1}</span>
-                </TableBodyCell>
-              {/if}
               <TableBodyCell>{session.name}</TableBodyCell>
               {#if $canEdit}
               <TableBodyCell class="py-0">
                 <RowActions
+                  onedit={() => { void editPrinciple(openedTheme, session); }}
                   onup={phone && sessionIds[0] !== session.id ? () => { void moveSession(session.id, -1); } : undefined}
                   ondown={phone && sessionIds.at(-1) !== session.id ? () => { void moveSession(session.id, 1); } : undefined}
                   ondelete={() => askDeleteSession(openedTheme, session)}
-                />
+                >
+                  {#if $themes.length > 1}
+                    <button type="button" role="menuitem" onclick={() => startMovePrinciple(openedTheme.id, session.id)}>
+                      <ArrowRightOutline class="h-4 w-4 shrink-0" />
+                      Déplacer vers…
+                    </button>
+                  {/if}
+                </RowActions>
               </TableBodyCell>
               {/if}
             </TableBodyRow>
           {:else}
-            <TableBodyRow><TableBodyCell colspan={phone || !$canEdit ? 1 : 3}>{emptyText('Aucun principe')}</TableBodyCell></TableBodyRow>
+            <TableBodyRow><TableBodyCell colspan={($canEdit ? 1 : 0) + 1}>Aucun principe</TableBodyCell></TableBodyRow>
           {/each}
         </TableBody>
       </SearchTable>
@@ -1459,6 +1468,7 @@ async function moveSession(id: string, dir: -1 | 1) {
 </Modal>
 
 <ConfirmDelete bind:request={deleteRequest} />
+<MovePrincipleDialog bind:open={movePrincipleOpen} themeId={movingPrinciple?.themeId || ''} sessionId={movingPrinciple?.sessionId || ''} />
 
 <style>
   .off { display: none; }

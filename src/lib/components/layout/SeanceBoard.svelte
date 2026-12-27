@@ -2,25 +2,27 @@
   import { browser } from '$app/environment';
   import { onMount } from 'svelte';
   import { confirmLeaveEditors, registerEditorGate, type EditorGate } from '$lib/workspace/editorLeave';
-  import { pages } from '$lib/stores/workspace';
-  import { deleteExercise, editSeasonOnOpen, exercisePaths, navArea, navLeaf, openLibraryPractice, plannedUses, practiceAnchor, seanceHeader, seasonSelection, showExercise, reorderExercises, saveSeasonExercises } from '$lib/workspace/state';
+  import { currentPage, currentPageId, pages, type Page } from '$lib/stores/workspace';
+  import { deleteExercise, editSeasonOnOpen, exercisePaths, loadPracticesByIds, navArea, navLeaf, openLibraryPractice, plannedUses, practiceAnchor, screen, seanceHeader, seasonSelection, showExercise, showPractice, showSeanceScreen, reorderExercises, saveSeasonExercises, themes } from '$lib/workspace/state';
+  import { THEMES_DIR } from '$lib/workspace/catalog';
   import { canCopy, canEdit } from '$lib/workspace/profiles';
   import { preferExerciseSchema } from '$lib/workspace/exerciseDraft';
   import { exerciseHtml } from '$lib/workspace/markdownHtml';
   import { RowDrag } from '$lib/utils/rowDrag.svelte';
-  import { matches } from '$lib/utils/search';
   import { Alert, Button, Card, Heading, TableBody, TableBodyCell, TableBodyRow, TableHead, TableHeadCell } from 'flowbite-svelte';
 import ExportMenu, { type ExportMenuControl } from './ExportMenu.svelte';
-import { ArrowRightOutline, BarsOutline, ChevronDownOutline, CloseOutline, FileCopyOutline, FileExportOutline, FloppyDiskOutline, PenOutline, PlusOutline, TableColumnOutline, TrashBinOutline } from 'flowbite-svelte-icons';
+import { ArrowRightOutline, ChevronDownOutline, CloseOutline, FileCopyOutline, FileExportOutline, FloppyDiskOutline, PenOutline, PlusOutline, TableColumnOutline, TrashBinOutline } from 'flowbite-svelte-icons';
 import ActionMenu from './ActionMenu.svelte';
 import AddExerciseButton from './AddExerciseButton.svelte';
+import QuietIconButton from './QuietIconButton.svelte';
 import ConfirmDelete, { plural, type DeleteRequest } from './ConfirmDelete.svelte';
 import DuplicatePracticeDialog from './DuplicatePracticeDialog.svelte';
 import RowActions from './RowActions.svelte';
 import SchemaPreview from './SchemaPreview.svelte';
 import SearchTable from './SearchTable.svelte';
-import SessionText, { type SessionActions } from './SessionText.svelte';
+import SessionText from './SessionText.svelte';
   import MovePracticeDialog from './MovePracticeDialog.svelte';
+  import BorrowPracticeDialog from './BorrowPracticeDialog.svelte';
 
   type View = 'table' | 'sheets';
   const VIEW_KEY = 'fctactics_session_view';
@@ -35,18 +37,22 @@ import SessionText, { type SessionActions } from './SessionText.svelte';
 
   let view = $state<View>(browser && sessionStorage.getItem(VIEW_KEY) === 'sheets' ? 'sheets' : 'table');
   let phone = $state(browser && window.matchMedia('(max-width: 639px)').matches);
-  const shown = $derived<View>(phone ? 'sheets' : view);
   let query = $state('');
   let level = $state('');
   let editingPick = $state(false);
   let draft = $state<string[]>([]);
+  let pickKeep = $state<string[]>([]);
   let pickError = $state('');
   const drag = new RowDrag();
   const planning = $derived($navArea === 'seasons');
+  const reading = $derived(!planning && $screen === 'practice' && Boolean($currentPage));
+  const shown = $derived<View>(phone || reading ? 'sheets' : view);
   const exerciseIds = $derived($pages.map(page => page.id));
   const seasonOrder = $derived($seasonSelection ?? []);
   const listed = $derived.by(() => {
-    if (!planning || editingPick) return $pages;
+    if (reading) return $pages.filter(page => page.id === $currentPageId);
+    if (!planning) return $pages;
+    if (editingPick) return $pages.filter(page => !isExternal(page) || pickKeep.includes(page.id) || draft.includes(page.id));
     const byId = new Map($pages.map(page => [page.id, page]));
     return seasonOrder.flatMap(id => {
       const page = byId.get(id);
@@ -58,13 +64,39 @@ import SessionText, { type SessionActions } from './SessionText.svelte';
     const rank = /^(\d+)\s*(?:\/\s*\d+)?$/.exec(text);
     return rank ? rank[1] : text;
   }
-  const visiblePages = $derived(listed.filter(page => {
-    if (editingPick && level && difficultyLabel(page.drill?.difficulty) !== level) return false;
-    return phone || matches(query, page.name, difficultyLabel(page.drill?.difficulty), ...COLUMNS.map(([, key]) => page.drill?.[key]));
-  }));
+  const visiblePages = $derived(listed.filter(page => !(editingPick && level && difficultyLabel(page.drill?.difficulty) !== level)));
   const editable = $derived(!planning && shown === 'table' && $canEdit);
   const orderIds = $derived(planning && !editingPick ? seasonOrder : exerciseIds);
   const canReorder = $derived(shown === 'table' && !editingPick && $canEdit);
+  const tableColspan = $derived(
+    (editingPick ? 1 : 0) + 4 + (editingPick ? 0 : 1)
+  );
+  function drillFacts(page: Page): Array<[string, string]> {
+    return COLUMNS.flatMap(([label, key]) => {
+      const value = (page.drill?.[key] || '').trim();
+      return value ? [[label, value] as [string, string]] : [];
+    });
+  }
+  function practiceOwner(page: Page): { theme: string; session: string; id: string } | null {
+    const parts = ($exercisePaths[page.id] || '').split('/').filter(Boolean);
+    if (parts[0] !== THEMES_DIR || parts.length < 3) return null;
+    const theme = $themes.find(item => item.id === parts[1] || item.uuid === parts[1]);
+    const session = theme?.sessions.find(item => item.id === parts[2] || item.folder === parts[2]);
+    if (!theme || !session) return null;
+    return { theme: theme.name, session: session.name, id: session.id };
+  }
+  function isExternal(page: Page): boolean {
+    const owner = practiceOwner(page);
+    return Boolean(owner && owner.id !== $seanceHeader.id);
+  }
+  function practiceLines(page: Page): string[] {
+    if (!planning || !isExternal(page)) return [page.name];
+    const owner = practiceOwner(page);
+    return owner ? [owner.theme, owner.session, page.name].filter(Boolean) : [page.name];
+  }
+  function practiceLabel(page: Page): string {
+    return practiceLines(page).join(' - ');
+  }
 
   $effect(() => {
     void $seanceHeader.id;
@@ -73,11 +105,13 @@ import SessionText, { type SessionActions } from './SessionText.svelte';
     level = '';
     editingPick = false;
     draft = [];
+    pickKeep = [];
     pickError = '';
   });
 
   function startPick() {
     draft = [...($seasonSelection ?? [])];
+    pickKeep = [...draft];
     pickError = '';
     editingPick = true;
   }
@@ -104,6 +138,7 @@ import SessionText, { type SessionActions } from './SessionText.svelte';
   function revertPick() {
     editingPick = false;
     draft = [];
+    pickKeep = [];
     pickError = '';
   }
 
@@ -134,12 +169,22 @@ import SessionText, { type SessionActions } from './SessionText.svelte';
   async function savePick(): Promise<boolean> {
     pickError = '';
     const known = new Set($pages.map(page => page.id));
-    const error = await saveSeasonExercises(draft.filter(id => known.has(id)));
+    const missing = draft.filter(id => !known.has(id));
+    if (missing.length) {
+      const loaded = await loadPracticesByIds(missing);
+      if (loaded.pages.length) {
+        pages.update(list => [...list, ...loaded.pages.filter(page => !list.some(item => item.id === page.id))]);
+        exercisePaths.update(paths => ({ ...paths, ...loaded.paths }));
+      }
+    }
+    const ready = new Set($pages.map(page => page.id).concat(missing));
+    const error = await saveSeasonExercises(draft.filter(id => ready.has(id) || known.has(id)));
     if (error) {
       pickError = error;
       return false;
     }
     editingPick = false;
+    pickKeep = [];
     return true;
   }
 
@@ -171,16 +216,17 @@ import SessionText, { type SessionActions } from './SessionText.svelte';
 
   let deleteRequest = $state<DeleteRequest | null>(null);
 let adding = $state(false);
-let sessionActions = $state<SessionActions | null>(null);
+let borrowing = $state(false);
 let exportControl = $state<ExportMenuControl | null>(null);
-
-function rememberSession(actions: SessionActions) {
-  sessionActions = actions;
-}
 
 function openPractice(id: string) {
   if (planning) void openLibraryPractice(id);
   else void showExercise(id);
+}
+
+function readPractice(id: string) {
+  if (planning) void openLibraryPractice(id);
+  else void showPractice(id);
 }
 
 function editPracticeSchema(id: string) {
@@ -201,6 +247,15 @@ function editPracticeSchema(id: string) {
   function startDuplicate(id: string) {
     duplicatingId = id;
     duplicateOpen = true;
+  }
+
+  function addBorrowed(ids: string[], borrowed: Page[], paths: Record<string, string>) {
+    if (borrowed.length) {
+      pages.update(list => [...list, ...borrowed.filter(page => !list.some(item => item.id === page.id))]);
+      exercisePaths.update(current => ({ ...current, ...paths }));
+    }
+    draft = [...draft, ...ids.filter(id => !draft.includes(id))];
+    pickKeep = [...pickKeep, ...ids.filter(id => !pickKeep.includes(id))];
   }
 
   $effect(() => {
@@ -232,63 +287,62 @@ function editPracticeSchema(id: string) {
   }
 </script>
 
+{#snippet boardToolbar()}
+  <div class="flex shrink-0 items-center gap-2">
+  {#if planning && shown === 'table' && editingPick}
+    <Button class="bar-icon" color="brand" aria-label="Sauver" title="Sauver" onclick={() => { void savePick(); }}>
+      <FloppyDiskOutline class="h-4 w-4" />
+    </Button>
+    <Button class="bar-icon" color="alternative" aria-label="Annuler" title="Annuler" onclick={() => { void cancelPick(); }}>
+      <CloseOutline class="h-4 w-4" />
+    </Button>
+    <QuietIconButton label="Ajouter un procédé" onclick={() => { borrowing = true; }}>
+      <PlusOutline class="h-4 w-4" />
+    </QuietIconButton>
+  {/if}
+  <div class="hidden items-center gap-2 sm:flex" aria-label="Affichage des exercices">
+    <Button class="bar-icon" color={view === 'table' ? 'brand' : 'alternative'} aria-label="Tableau" title="Tableau" aria-pressed={view === 'table'} onclick={() => { void showView(view === 'table' ? 'sheets' : 'table'); }}>
+      <TableColumnOutline class="h-4 w-4" />
+    </Button>
+  </div>
+  {#if !planning && $canEdit}
+    <QuietIconButton label="Ajouter un procédé" onclick={() => { adding = true; }}>
+      <PlusOutline class="h-4 w-4" />
+    </QuietIconButton>
+  {/if}
+  {#if planning && shown === 'table' && !editingPick && $canEdit}
+  <ActionMenu>
+    <button type="button" role="menuitem" onclick={startPick}>
+      <PenOutline class="h-4 w-4 shrink-0" />
+      Modifier
+    </button>
+  </ActionMenu>
+  {:else if !planning && (exportControl?.items?.length ?? 0) > 0}
+  <ActionMenu>
+    {#each exportControl?.items ?? [] as item (item.key)}
+      <button type="button" role="menuitem" onclick={() => exportControl?.run(item.name, item.format, item.orientation)}>
+        <FileExportOutline class="h-4 w-4 shrink-0" />
+        {item.label}
+      </button>
+    {/each}
+  </ActionMenu>
+  {/if}
+  </div>
+{/snippet}
+
 <div class="space-y-4">
-  <SessionText registerActions={rememberSession}>
-    {#snippet toolbar()}
-    <div class="flex shrink-0 items-center gap-2">
-    {#if planning && shown === 'table' && editingPick}
-      <Button class="bar-icon" color="brand" aria-label="Sauver" title="Sauver" onclick={() => { void savePick(); }}>
-        <FloppyDiskOutline class="h-4 w-4" />
-      </Button>
-      <Button class="bar-icon" color="alternative" aria-label="Annuler" title="Annuler" onclick={() => { void cancelPick(); }}>
+  {#if planning}
+    <SessionText {exportControl} />
+  {/if}
+
+  <div class="flex items-center justify-between gap-2">
+    <Heading tag="h2" class="text-xl">{reading ? ($currentPage?.name || 'Procédé') : 'Procédés'}</Heading>
+    {#if reading}
+      <Button class="bar-icon" color="alternative" aria-label="Fermer" title="Fermer" onclick={() => { void showSeanceScreen(); }}>
         <CloseOutline class="h-4 w-4" />
       </Button>
-    {/if}
-    {#if planning && $navLeaf && $canEdit}
-      <Button class="bar-icon" color="alternative" aria-label="Modifier" title="Modifier" onclick={() => { void sessionActions?.edit(); }}>
-        <PenOutline class="h-4 w-4" />
-      </Button>
-    {/if}
-    <div class="hidden items-center gap-2 sm:flex" aria-label="Affichage des exercices">
-      <Button class="bar-icon" color={view === 'table' ? 'brand' : 'alternative'} aria-label="Tableau" title="Tableau" aria-pressed={view === 'table'} onclick={() => { void showView(view === 'table' ? 'sheets' : 'table'); }}>
-        <TableColumnOutline class="h-4 w-4" />
-      </Button>
-    </div>
-    <ActionMenu>
-      {#if planning && $navLeaf && $canEdit}
-        <button type="button" role="menuitem" onclick={() => sessionActions?.changeSlot()}>
-          <PenOutline class="h-4 w-4 shrink-0" />
-          Changer la date ou le principe
-        </button>
-      {/if}
-      {#if !planning && $canEdit}
-        <button type="button" role="menuitem" onclick={() => sessionActions?.edit()}>
-          <PenOutline class="h-4 w-4 shrink-0" />
-          Modifier
-        </button>
-        <button type="button" role="menuitem" onclick={() => { adding = true; }}>
-          <PlusOutline class="h-4 w-4 shrink-0" />
-          Ajouter un procédé
-        </button>
-      {/if}
-      {#if planning && shown === 'table' && !editingPick && $canEdit}
-        <button type="button" role="menuitem" onclick={startPick}>
-          <PenOutline class="h-4 w-4 shrink-0" />
-          Modifier
-        </button>
-      {/if}
-      {#each exportControl?.items ?? [] as item (item.key)}
-        <button type="button" role="menuitem" onclick={() => exportControl?.run(item.name, item.format, item.orientation)}>
-          <FileExportOutline class="h-4 w-4 shrink-0" />
-          {item.label}
-        </button>
-      {/each}
-    </ActionMenu>
-    </div>
-    {/snippet}
-  </SessionText>
-
-  <Heading tag="h2" class="text-xl">Procédés</Heading>
+    {:else}{@render boardToolbar()}{/if}
+  </div>
 
   {#snippet pickBox(id: string, name: string)}
     <input
@@ -305,30 +359,27 @@ function editPracticeSchema(id: string) {
     <Card size="xl" class="p-6">
       {#if drag.error}<Alert color="red" class="mb-3">{drag.error}</Alert>{/if}
       {#if pickError}<Alert color="red" class="mb-3">{pickError}</Alert>{/if}
-      <SearchTable bind:query placeholder="Rechercher un procédé">
-        {#snippet actions()}
-          {#if planning && editingPick}
-            <label class="level-filter">Difficulté
-              <span class="level-select">
-                <select aria-label="Difficulté" bind:value={level}>
-                  <option value="">Toutes</option>
-                  {#each ['1', '2', '3', '4', '5'] as rank (rank)}
-                    <option value={rank}>{rank}</option>
-                  {/each}
-                </select>
-                <ChevronDownOutline />
-              </span>
-            </label>
-          {/if}
-        {/snippet}
+      {#if planning && editingPick}
+        <div class="mb-3 flex justify-end">
+          <label class="level-filter">Difficulté
+            <span class="level-select">
+              <select aria-label="Difficulté" bind:value={level}>
+                <option value="">Toutes</option>
+                {#each ['1', '2', '3', '4', '5'] as rank (rank)}
+                  <option value={rank}>{rank}</option>
+                {/each}
+              </select>
+              <ChevronDownOutline />
+            </span>
+          </label>
+        </div>
+      {/if}
+      <SearchTable bind:query placeholder="Rechercher un procédé" search={false}>
         <TableHead>
           {#if editingPick}<TableHeadCell class="w-12 px-3"></TableHeadCell>{/if}
-          <TableHeadCell class="w-20 px-3">Ordre</TableHeadCell>
           <TableHeadCell class="px-3">Nom</TableHeadCell>
           <TableHeadCell class="px-3">Difficulté</TableHeadCell>
-          {#each COLUMNS as [label] (label)}
-            <TableHeadCell class="px-3">{label}</TableHeadCell>
-          {/each}
+          <TableHeadCell class="px-3"><span class="sr-only">Infos</span></TableHeadCell>
           <TableHeadCell class="w-48 px-3">Schéma</TableHeadCell>
           {#if !editingPick}<TableHeadCell class="w-px px-3"><span class="sr-only">Actions</span></TableHeadCell>{/if}
         </TableHead>
@@ -344,23 +395,25 @@ function editPracticeSchema(id: string) {
               onclick={(event) => {
                 if (editingPick) return;
                 if (event.target instanceof Element && event.target.closest('button, a, input, textarea, select')) return;
-                if (planning) void openLibraryPractice(page.id);
-                else void showExercise(page.id);
+                readPractice(page.id);
               }}
             >
-              {#if editingPick}<TableBodyCell class={cell}>{@render pickBox(page.id, page.name)}</TableBodyCell>{/if}
+              {#if editingPick}<TableBodyCell class={cell}>{@render pickBox(page.id, practiceLabel(page))}</TableBodyCell>{/if}
               <TableBodyCell class={cell}>
-                {#if canReorder}
-                  <span class="inline-flex cursor-grab items-center gap-2"><BarsOutline class="h-4 w-4 text-gray-400" />{orderIds.indexOf(page.id) + 1}</span>
-                {:else}
-                  {orderIds.indexOf(page.id) + 1}
-                {/if}
+                <span data-practice={page.id}>
+                  {#each practiceLines(page) as line, index (index)}
+                    <span class="block">{line}</span>
+                  {/each}
+                </span>
               </TableBodyCell>
-              <TableBodyCell class={cell}><span data-practice={page.id}>{page.name}</span></TableBodyCell>
               <TableBodyCell class={cell}>{difficultyLabel(page.drill?.difficulty)}</TableBodyCell>
-              {#each COLUMNS as [label, key] (label)}
-                <TableBodyCell class="{cell} font-normal {key === 'duration' ? 'whitespace-nowrap' : ''}">{page.drill?.[key] || ''}</TableBodyCell>
-              {/each}
+              <TableBodyCell class="{cell} font-normal">
+                <ul class="m-0 list-none space-y-0.5 p-0">
+                  {#each drillFacts(page) as [label, value] (label)}
+                    <li><span class="text-body">{label} :</span> {value}</li>
+                  {/each}
+                </ul>
+              </TableBodyCell>
               <TableBodyCell class="w-48 px-3 py-2">
                 <div class="w-44"><SchemaPreview at={schemaAt(page.id)} exerciseId={page.id} compact /></div>
               </TableBodyCell>
@@ -390,7 +443,7 @@ function editPracticeSchema(id: string) {
               {/if}
             </TableBodyRow>
           {:else}
-            <TableBodyRow><TableBodyCell colspan={COLUMNS.length + 5}>{query.trim() ? 'Aucun résultat' : planning ? 'Aucun procédé retenu' : 'Aucun procédé'}</TableBodyCell></TableBodyRow>
+            <TableBodyRow><TableBodyCell colspan={tableColspan}>{planning ? 'Aucun procédé retenu' : 'Aucun procédé'}</TableBodyCell></TableBodyRow>
           {/each}
         </TableBody>
       </SearchTable>
@@ -398,7 +451,7 @@ function editPracticeSchema(id: string) {
   {:else}
     {#each listed as page (page.id)}
       <Card size="xl" class="relative p-6" data-practice={page.id}>
-        {#if editingPick}<div class="mb-3">{@render pickBox(page.id, page.name)}</div>{/if}
+        {#if editingPick}<div class="mb-3">{@render pickBox(page.id, practiceLabel(page))}</div>{/if}
         <div class="sheet-menu">
           <ActionMenu>
             <button type="button" role="menuitem" onclick={() => openPractice(page.id)}>
@@ -431,7 +484,11 @@ function editPracticeSchema(id: string) {
         </div>
         <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)]">
           <div class="exercise-frame">
-            <h3 class="mb-3 pe-14 text-[1.05rem] font-semibold lg:pe-0">{page.name}</h3>
+            <h3 class="mb-3 pe-14 text-[1.05rem] font-semibold lg:pe-0">
+              {#each practiceLines(page) as line, index (index)}
+                <span class="block">{line}</span>
+              {/each}
+            </h3>
             <div class="exercise-md hide-title">
               {@html exerciseHtml(page)}
             </div>
@@ -450,8 +507,9 @@ function editPracticeSchema(id: string) {
   {/if}
 </div>
 
-{#if !planning && $canEdit}<AddExerciseButton bind:open={adding} />{/if}
+{#if !planning && !reading && $canEdit}<AddExerciseButton bind:open={adding} />{/if}
 <MovePracticeDialog bind:open={moveOpen} exerciseId={movingId} fromId={$seanceHeader.id} />
+<BorrowPracticeDialog bind:open={borrowing} currentId={$seanceHeader.id} selected={draft} onadd={addBorrowed} />
 <DuplicatePracticeDialog bind:open={duplicateOpen} exerciseId={duplicatingId} fromId={$seanceHeader.id} />
 <ExportMenu bind:control={exportControl} />
 <ConfirmDelete bind:request={deleteRequest} />

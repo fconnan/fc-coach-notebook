@@ -161,10 +161,7 @@
     if (!stored) {
       const template = await readTemplate('principle');
       text = fillTemplate(template, {
-        name: session?.name || '',
-        phase: theme?.name || '',
-        principle: session?.name || '',
-        means: ''
+        name: session?.name || ''
       }).replace(/\n+$/, '');
     }
     if (token !== sessionToken || !sessionOpen || sessionPrinciple !== id) return;

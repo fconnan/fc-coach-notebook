@@ -4,7 +4,7 @@
   import { currentPage, pages } from '$lib/stores/workspace';
   import {
     breadcrumbEpoch, catalogReady, libraryItems, navArea, navChild, navCoach, navDoor, navItem, navLeaf, navPlayer, restoring, screen, seanceHeader, seasons, themes,
-    closeEvaluation, openArea, openCoach, openDoor, openEvaluation, openNavChild, openNavItem, openSeasonDate, showCoachHome, showExercise, showHome, showSeanceScreen
+    closeEvaluation, openArea, openCoach, openDoor, openEvaluation, openNavChild, openNavItem, openSeasonDate, showCoachHome, showExercise, showHome, showPractice, showSeanceScreen
   } from '$lib/workspace/state';
   import { WORKSPACE_DOORS, elementRel, findCategory, type WorkspaceArea, type WorkspaceDoor } from '$lib/workspace/catalog';
   import { currentAddress, parseAddress } from '$lib/workspace/address';
@@ -181,7 +181,7 @@ import { longFrenchDate } from '$lib/workspace/calendar';
         change: (value) => { void openNavChild(value); }
       }, () => openNavChild(''), `Revenir à ${openedTheme?.name || 'Phase'}`);
     }
-    if ($screen === 'exercise' && $currentPage) {
+    if (($screen === 'exercise' || $screen === 'practice') && $currentPage) {
       const choices = $pages
         .filter(page => page.id)
         .map(page => ({ value: page.id, label: page.name || 'Schéma' }));
@@ -190,7 +190,7 @@ import { longFrenchDate } from '$lib/workspace/calendar';
         label: 'Procédé',
         value: $currentPage.id,
         choices: choices.length ? choices : [{ value: $currentPage.id, label: $currentPage.name || 'Schéma' }],
-        change: (value) => { void showExercise(value); }
+        change: (value) => { void ($screen === 'exercise' ? showExercise(value) : showPractice(value)); }
       }, () => showSeanceScreen(), `Revenir à ${$seanceHeader.name || 'Séance'}`);
     }
     if ($navArea === 'elements' && $navItem) {

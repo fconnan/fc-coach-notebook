@@ -3,8 +3,8 @@ import { pages, type Page } from '$lib/stores/workspace';
 import type { SeasonInfo } from '$lib/workspace/catalog';
 import { consignesCell, splitMarkdown, trainerLabel } from '$lib/workspace/model';
 import { renderMarkdown } from '$lib/workspace/markdownHtml';
-import { markdownSections, sessionFields } from '$lib/workspace/sheetFields';
-import { exercisePaths, navArea, navChild, navItem, seanceHeader, seasonSelection, seasons, trainer } from '$lib/workspace/state';
+import { bilanMarkdown, markdownSections, sessionFields } from '$lib/workspace/sheetFields';
+import { exercisePaths, navArea, navChild, navItem, navLeaf, seanceHeader, seasonSelection, seasons, sessionTheme, trainer } from '$lib/workspace/state';
 import { schemaFigure } from './schemaFigure';
 import { selectPages } from './select';
 import { blankLegend, type SheetLegend } from './legend';
@@ -98,6 +98,10 @@ export async function buildExportContext(onSchema?: (index: number, name: string
   const header = get(seanceHeader);
   const fields = sessionFields(header.markdown || '');
   const category = categoryFor(get(seasons), get(navArea), get(navItem), get(navChild), header.id);
+  const seasonDate = get(navArea) === 'seasons' ? get(navLeaf) : '';
+  const slot = seasonDate ? category?.slots.find(item => item.date === seasonDate) : undefined;
+  const bilanSource = seasonDate ? bilanMarkdown(slot?.bilan || '') : (header.markdown || '');
+  const bilanFields = sessionFields(bilanSource);
   const dates = category
     ? category.slots.filter(slot => slot.session === header.id).map(slot => slot.date).filter(Boolean).join(', ')
     : '';
@@ -159,12 +163,12 @@ export async function buildExportContext(onSchema?: (index: number, name: string
   return {
     sheet: header.id,
     name: fields.name || header.name,
-    phase: fields.phase || header.phase || '',
-    principle: fields.principle || header.principle || '',
-    means: fields.means || header.means || '',
-    evaluation: fields.evaluation,
-    observations: fields.observations,
-    bilan: markdownSections(header.markdown || '').map(section => ({
+    phase: get(sessionTheme).name || fields.phase || header.phase || '',
+    principle: fields.name || header.name || fields.principle || header.principle || '',
+    means: '',
+    evaluation: bilanFields.evaluation,
+    observations: bilanFields.observations,
+    bilan: markdownSections(bilanSource).map(section => ({
       title: section.title,
       body: section.body,
       html: htmlOf(section.body)

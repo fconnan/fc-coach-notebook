@@ -7,6 +7,13 @@ export interface SessionFields {
   observations: string;
 }
 
+export const EMPTY_BILAN = '## Évaluation de l\'entraînement\n\n## Observations - remédiations\n';
+
+export function bilanMarkdown(text: string): string {
+  const trimmed = (text || '').replace(/\r\n/g, '\n').trim();
+  return trimmed ? `${trimmed}\n` : EMPTY_BILAN;
+}
+
 function plain(value: string): string {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 }

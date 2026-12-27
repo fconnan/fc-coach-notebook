@@ -79,7 +79,7 @@ export interface SeanceRef {
   date?: string;
 }
 
-export type WorkspaceScreen = 'gate' | 'home' | 'category' | 'seance' | 'exercise';
+export type WorkspaceScreen = 'gate' | 'home' | 'category' | 'seance' | 'practice' | 'exercise';
 
 export interface WorkspaceCursor {
   categoryId: string;
@@ -620,6 +620,7 @@ function applyQuickView(target: AddressTarget | null, view: QuickView) {
     applySeance(view.session.seance, slot.session, '', view.session.paths);
     rememberTheme(slot.session, view.session.theme ? { name: view.session.theme.name || '', markdown: view.session.theme.markdown || '' } : undefined);
     applySeasonView(slot.session, category, target.exercise);
+    void ensureSeasonPractices();
     screen.set('seance');
     return;
   }
@@ -639,7 +640,7 @@ function applyQuickView(target: AddressTarget | null, view: QuickView) {
     applySeance(view.session.seance, sessionId, target.exercise, view.session.paths);
     rememberTheme(sessionId, view.session.theme ? { name: view.session.theme.name || '', markdown: view.session.theme.markdown || '' } : undefined);
     seasonSelection.set(null);
-    screen.set(target.exercise && get(pages).some(page => page.id === target.exercise) ? 'exercise' : 'seance');
+    screen.set(target.exercise && get(pages).some(page => page.id === target.exercise) ? 'practice' : 'seance');
   }
   } finally {
     if (typeof view.trainer?.name === 'string') rememberCoach(view.trainer.name);
@@ -938,7 +939,66 @@ export async function saveSeasonExercises(ids: string[]): Promise<string | null>
   }
   rememberSlotExercises(get(navItem), get(navChild), date, ids);
   seasonSelection.set(ids);
+  await ensureSeasonPractices();
   return null;
+}
+
+function rememberSlotBilan(seasonId: string, categoryId: string, date: string, bilan: string) {
+  seasons.update(list => list.map(season => {
+    if (season.id !== seasonId && season.uuid !== seasonId) return season;
+    return {
+      ...season,
+      categories: season.categories.map(category => {
+        if (category.id !== categoryId && category.uuid !== categoryId) return category;
+        return {
+          ...category,
+          slots: category.slots.map(slot => slot.date === date ? { ...slot, bilan: bilan || undefined } : slot)
+        };
+      })
+    };
+  }));
+}
+
+async function writeHandleSlotBilan(workspace: Dir, seasonId: string, date: string, bilan: string): Promise<string | null> {
+  const nodes: IndexNode[] = [];
+  await collectIndexes(workspace, [], nodes);
+  const season = nodes.find(node => node.data.type === SEASON_CATEGORY_TYPE && (node.segments.join('/') === seasonId || node.data.id === seasonId));
+  if (!season) return 'Cette catégorie n’existe pas.';
+  const slots = season.data.slots || [];
+  const slot = slots.find(item => String(item.date || '') === date);
+  if (!slot) return 'Cette date n’existe pas.';
+  if (bilan) slot.bilan = bilan;
+  else delete slot.bilan;
+  season.data.slots = slots;
+  await writeJson(await dirAt(workspace, season.segments), 'index.json', season.data);
+  return null;
+}
+
+export async function saveSlotBilan(markdown: string): Promise<string | null> {
+  const seasonId = openSeasonId();
+  const date = get(navLeaf);
+  if (get(navArea) !== 'seasons' || !seasonId || !date) return 'Cette séance n’est pas ouverte.';
+  const bilan = markdown.replace(/\r\n/g, '\n').replace(/\n+$/, '');
+  const stored = bilan ? `${bilan}\n` : '';
+  const handleOk = Boolean(root) && await ensureAccess(false);
+  if (handleOk && root) {
+    const error = await writeHandleSlotBilan(root, seasonId, date, stored);
+    if (error) return error;
+  } else if (usesSharedDisk()) {
+    const error = await postShared({ type: 'save-slot-bilan', explicit: true, season: seasonId, date, bilan: stored });
+    if (error) return error;
+  } else {
+    return 'Le dossier n’est pas accessible.';
+  }
+  rememberSlotBilan(get(navItem), get(navChild), date, stored);
+  return null;
+}
+
+export function currentSlotBilan(): string {
+  const season = get(seasons).find(item => item.id === get(navItem));
+  const category = findCategory(season, get(navChild));
+  const slot = category?.slots.find(item => item.date === get(navLeaf));
+  return slot?.bilan || '';
 }
 
 export async function saveOpenSeance() {
@@ -1102,7 +1162,7 @@ type IndexNode = {
     phase?: string;
     principle?: string;
     means?: string;
-    slots?: Array<{ date?: string; session?: string; exercises?: string[] }>;
+    slots?: Array<{ date?: string; session?: string; exercises?: string[]; bilan?: string }>;
     coach?: unknown;
     exercises?: string[];
     sessions?: string[];
@@ -1326,7 +1386,8 @@ async function readHandleBrowse(dir: Dir) {
           date: slot.date || '',
           session: sessionId,
           sessionName: sessionNameOf(session, sessionId),
-          exercises: Array.isArray(slot.exercises) ? slot.exercises.filter(id => id !== '') : undefined
+          exercises: Array.isArray(slot.exercises) ? slot.exercises.filter(id => id !== '') : undefined,
+          bilan: typeof slot.bilan === 'string' ? slot.bilan : undefined
         };
       });
       const categoryDir = await dirAt(dir, cat.segments);
@@ -1781,6 +1842,74 @@ function applySeasonView(file: string, category: SeasonCategory | undefined, dat
   seasonSelection.set(chosen?.exercises ?? []);
 }
 
+async function readSharedPractices(ids: string[]): Promise<{ pages: Page[]; paths: Record<string, string> } | null> {
+  if (!usesSharedDisk() || !ids.length) return ids.length ? null : { pages: [], paths: {} };
+  try {
+    const response = await fetch(`/api/workspace?practices=${encodeURIComponent(ids.join(','))}`);
+    if (!response.ok) return null;
+    const data = await response.json() as { exercises?: Page[]; paths?: Record<string, string> };
+    return {
+      pages: (data.exercises || []).map(page => migratePage(page)),
+      paths: data.paths || {}
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readHandlePractices(workspace: Dir, ids: string[]): Promise<{ pages: Page[]; paths: Record<string, string> }> {
+  const wanted = new Set(ids);
+  const pagesOut: Page[] = [];
+  const paths: Record<string, string> = {};
+  if (!wanted.size) return { pages: pagesOut, paths };
+  const nodes: IndexNode[] = [];
+  await collectIndexes(workspace, [], nodes);
+  for (const node of nodes) {
+    if (node.data.type !== EXERCISE_TYPE || node.segments[0] !== THEMES_DIR || node.segments.length !== 4) continue;
+    const id = node.data.id || node.segments[3];
+    if (!wanted.has(id) || paths[id]) continue;
+    const page = await loadExercise(await dirAt(workspace, node.segments));
+    if (!page) continue;
+    const { type: _type, ...rest } = page;
+    pagesOut.push(migratePage({ ...rest, id }));
+    paths[id] = node.segments.join('/');
+  }
+  return { pages: pagesOut, paths };
+}
+
+export async function loadPracticesByIds(ids: string[]): Promise<{ pages: Page[]; paths: Record<string, string> }> {
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (!unique.length) return { pages: [], paths: {} };
+  const shared = await readSharedPractices(unique);
+  if (shared) return shared;
+  if (root && await ensureAccess(false)) return readHandlePractices(root, unique);
+  return { pages: [], paths: {} };
+}
+
+export async function loadPrinciplePractices(sessionId: string): Promise<{ pages: Page[]; paths: Record<string, string> }> {
+  if (!sessionId) return { pages: [], paths: {} };
+  let loaded = usesSharedDisk() ? await readSharedSeance('themes', sessionId) : null;
+  if (!loaded && root && await ensureAccess(false)) loaded = await readHandleSeance(root, 'themes', sessionId);
+  if (!loaded) return { pages: [], paths: {} };
+  return {
+    pages: (loaded.seance.exercises || []).map(page => migratePage(page)),
+    paths: loaded.paths
+  };
+}
+
+async function ensureSeasonPractices() {
+  if (get(navArea) !== 'seasons') return;
+  const ids = get(seasonSelection) ?? [];
+  const known = new Set(get(pages).map(page => page.id));
+  const missing = ids.filter(id => !known.has(id));
+  if (!missing.length) return;
+  const loaded = await loadPracticesByIds(missing);
+  if (!loaded.pages.length) return;
+  const byId = new Map(loaded.pages.map(page => [page.id, page]));
+  pages.update(list => [...list, ...missing.flatMap(id => byId.get(id) ?? [])]);
+  exercisePaths.update(paths => ({ ...paths, ...loaded.paths }));
+}
+
 function rememberTheme(file: string, theme?: { name: string; markdown: string }) {
   const known = get(themes).find(item => item.sessions.some(session => session.id === file));
   sessionTheme.set({
@@ -1796,6 +1925,7 @@ async function loadSessionScreen(file: string, category?: SeasonCategory, force 
   const pathsReady = openPages.length > 0 && openPages.every(page => page.id && known[page.id]);
   if (!force && file === get(seanceFile) && get(seanceHeader).id && pathsReady) {
     applySeasonView(file, category);
+    await ensureSeasonPractices();
     screen.set('seance');
     persistCursor();
     return;
@@ -1806,6 +1936,7 @@ async function loadSessionScreen(file: string, category?: SeasonCategory, force 
   applySeance(loaded.seance, file, undefined, loaded.paths);
   rememberTheme(file, loaded.theme);
   applySeasonView(file, category);
+  await ensureSeasonPractices();
   screen.set('seance');
   await saveSnapshot();
   persistCursor();
@@ -1842,6 +1973,14 @@ export async function showSeanceScreen() {
 /** Procédé à remettre dans la vue au retour sur la liste. */
 export const practiceAnchor = writable('');
 
+export async function showPractice(id: string) {
+  if (get(screen) === 'practice' && get(currentPageId) === id) return;
+  if (!(await releaseExercise())) return;
+  screen.set('practice');
+  if (get(pages).some(page => page.id === id)) currentPageId.set(id);
+  persistCursor();
+}
+
 export async function showExercise(id: string) {
   if (get(screen) === 'exercise' && get(currentPageId) === id) return;
   if (!(await releaseExercise())) return;
@@ -1867,11 +2006,14 @@ export function consumeReturn(): string {
 }
 
 export async function openLibraryPractice(id: string) {
-  const header = get(seanceHeader);
-  const theme = get(themes).find(item => item.sessions.some(session => session.id === header.id));
-  const session = theme?.sessions.find(item => item.id === header.id);
+  const rel = get(exercisePaths)[id] || '';
+  const parts = rel.split('/').filter(Boolean);
+  const theme = parts[0] === THEMES_DIR && parts.length >= 3
+    ? get(themes).find(item => item.id === parts[1])
+    : get(themes).find(item => item.sessions.some(session => session.id === get(seanceHeader).id));
+  const session = theme?.sessions.find(item => item.id === (parts[2] || get(seanceHeader).id));
   if (!theme || !session) {
-    await showExercise(id);
+    await showPractice(id);
     return;
   }
   rememberReturn(currentAddress());
@@ -1881,7 +2023,8 @@ export async function openLibraryPractice(id: string) {
   navChild.set(session.id);
   navLeaf.set('');
   navPlayer.set('');
-  await showExercise(id);
+  if (session.id !== get(seanceHeader).id) await loadSessionScreen(session.id);
+  await showPractice(id);
 }
 
 export async function renameCategory(id: string, name: string): Promise<string | null> {
@@ -1937,7 +2080,7 @@ export async function refreshWorkspace() {
     seanceList.set(seances);
     if (file && !seances.some(item => item.file === file)) {
       seanceFile.set(null);
-      if (get(screen) === 'seance' || get(screen) === 'exercise') screen.set('category');
+      if (get(screen) === 'seance' || get(screen) === 'practice' || get(screen) === 'exercise') screen.set('category');
     }
   }
   await saveSnapshot();
@@ -2156,6 +2299,28 @@ export async function deleteThemeSession(themeId: string, sessionId: string): Pr
   return null;
 }
 
+export async function moveThemeSession(themeId: string, sessionId: string, toThemeId: string): Promise<string | null> {
+  const from = get(themes).find(item => item.id === themeId);
+  const to = get(themes).find(item => item.id === toThemeId);
+  const session = from?.sessions.find(item => item.id === sessionId);
+  if (!from || !session) return 'Ce principe n’existe pas.';
+  if (!to) return 'Cette phase n’existe pas.';
+  if (from.id === to.id) return 'Choisis une autre phase.';
+  if (root && await ensureAccess(true)) {
+    const failed = await movePrincipleHandle(from.id, to.id, session);
+    if (failed) return failed;
+  } else {
+    const error = await postShared({ type: 'move-session', theme: from.id, id: session.id, to: to.id });
+    if (error) return error;
+  }
+  await reloadBrowse();
+  if (get(navChild) === session.id) {
+    navItem.set(to.id);
+    await openThemeSession(session.id);
+  }
+  return null;
+}
+
 export async function deleteExercise(id: string): Promise<string | null> {
   const sessionId = get(seanceHeader).id;
   const rest = get(pages).filter(page => page.id !== id);
@@ -2176,8 +2341,10 @@ export async function deleteExercise(id: string): Promise<string | null> {
     const error = await postShared({ type: 'delete-exercise', session: sessionId, id });
     if (error) return error;
   }
+  const readingDeleted = get(screen) === 'practice' && get(currentPageId) === id;
   pages.set(rest);
   if (get(currentPageId) === id) currentPageId.set(rest[0]?.id || '');
+  if (readingDeleted) screen.set('seance');
   exercisePaths.update(paths => {
     const { [id]: _removed, ...kept } = paths;
     return kept;
@@ -2218,14 +2385,14 @@ export function lastPrinciple(): string {
   try { return localStorage.getItem(LAST_PRINCIPLE) || ''; } catch { return ''; }
 }
 
-/** Séances datées du principe qui citent ce procédé. */
-export function plannedUses(id: string, sessionId: string): number {
-  if (!id || !sessionId) return 0;
+/** Séances datées qui citent ce procédé. */
+export function plannedUses(id: string, _sessionId = ''): number {
+  if (!id) return 0;
   let count = 0;
   for (const season of get(seasons)) {
     for (const category of season.categories) {
       for (const slot of category.slots) {
-        if (slot.session === sessionId && slot.exercises?.includes(id)) count += 1;
+        if (slot.exercises?.includes(id)) count += 1;
       }
     }
   }
@@ -2706,7 +2873,7 @@ export async function moveExercise(id: string, to: string): Promise<string | nul
     if (error) return error;
   }
   await reloadBrowse();
-  if (get(screen) === 'seance' && get(seanceHeader).id === from) await loadSessionScreen(from, undefined, true);
+  if ((get(screen) === 'seance' || get(screen) === 'practice') && get(seanceHeader).id === from) await loadSessionScreen(from, undefined, true);
   return null;
 }
 
@@ -2777,6 +2944,48 @@ async function movePracticeHandle(fromDir: Dir, toDir: Dir, id: string, fromId: 
   await rewriteHandleExercises(toDir, ids => [...ids, id]);
   await forgetPracticeInSlots(fromId, id);
   return null;
+}
+
+async function movePrincipleHandle(fromId: string, toId: string, session: { id: string; folder: string }): Promise<string | null> {
+  if (!root) return 'Le dossier n’est pas accessible.';
+  let fromDir: Dir;
+  let toDir: Dir;
+  let source: Dir;
+  try {
+    fromDir = await under(root, [THEMES_DIR, fromId]);
+    toDir = await under(root, [THEMES_DIR, toId]);
+    source = await under(fromDir, [session.folder]);
+  } catch {
+    return 'Ce principe n’existe pas.';
+  }
+  const folder = session.id;
+  const movable = source as FileSystemDirectoryHandle & { move?: (dest: FileSystemDirectoryHandle, name?: string) => Promise<void> };
+  try {
+    if (movable.move) {
+      await movable.move(toDir, folder);
+    } else {
+      const dest = await childDir(toDir, folder, true);
+      await copyHandleTree(source, dest);
+      await removeChild(fromDir, session.folder);
+    }
+  } catch {
+    return 'Déplacement impossible.';
+  }
+  await writeSessionOrder(fromDir, (get(themes).find(item => item.id === fromId)?.sessions || []).filter(item => item.id !== session.id).map(item => item.id));
+  const destSessions = (get(themes).find(item => item.id === toId)?.sessions || []).map(item => item.id);
+  await writeSessionOrder(toDir, destSessions.includes(session.id) ? destSessions : [...destSessions, session.id]);
+  return null;
+}
+
+async function copyHandleTree(from: Dir, to: Dir) {
+  for await (const [name, handle] of from.entries()) {
+    if (handle.kind === 'file') {
+      const bytes = await readBytes(from, name);
+      if (bytes) await writeBytes(to, name, bytes);
+    } else {
+      await copyHandleTree(handle as Dir, await childDir(to, name, true));
+    }
+  }
 }
 
 async function rewriteHandleExercises(dir: Dir, change: (ids: string[]) => string[]) {
@@ -2934,12 +3143,12 @@ async function restoreScreen(saved: WorkspaceCursor) {
     return;
   }
   applySeance(loaded.seance, saved.seanceFile, saved.exerciseId, loaded.paths);
-  screen.set(want === 'exercise' ? 'exercise' : 'seance');
+  screen.set(want === 'exercise' ? 'exercise' : want === 'practice' ? 'practice' : 'seance');
 }
 
 async function ensureExercisePaths() {
   const here = get(screen);
-  if (here !== 'seance' && here !== 'exercise') return;
+  if (here !== 'seance' && here !== 'practice' && here !== 'exercise') return;
   const list = get(pages);
   const known = get(exercisePaths);
   if (list.length && list.every(page => page.id && known[page.id])) return;
@@ -3205,7 +3414,7 @@ async function goToAddress(target: AddressTarget) {
       else await openArea(target.area);
     }
     if (!target.item) {
-      if (get(navItem) || get(navChild) || get(screen) === 'seance' || get(screen) === 'exercise') await openNavItem('');
+      if (get(navItem) || get(navChild) || get(screen) === 'seance' || get(screen) === 'practice' || get(screen) === 'exercise') await openNavItem('');
       else if (get(screen) === 'gate') screen.set('home');
       return;
     }
@@ -3220,7 +3429,7 @@ async function goToAddress(target: AddressTarget) {
     const itemOpen = get(navItem) === item && (target.area !== 'categories' || Boolean(child) || here === 'category');
     if (!itemOpen) await openNavItem(item);
     if (!child) {
-      if (get(navChild) || get(screen) === 'seance' || get(screen) === 'exercise') await openNavChild('');
+      if (get(navChild) || get(screen) === 'seance' || get(screen) === 'practice' || get(screen) === 'exercise') await openNavChild('');
       return;
     }
     const lostChild = missingChild(target.area, item, child);
@@ -3231,7 +3440,7 @@ async function goToAddress(target: AddressTarget) {
     const knownPaths = get(exercisePaths);
     const openPages = get(pages);
     const pathsReady = (target.area !== 'themes' && target.area !== 'seasons') || (openPages.length > 0 && openPages.every(page => page.id && knownPaths[page.id]));
-    const childOpen = pathsReady && get(navChild) === child && (get(screen) === 'seance' || get(screen) === 'exercise' || target.area === 'elements');
+    const childOpen = pathsReady && get(navChild) === child && (get(screen) === 'seance' || get(screen) === 'practice' || get(screen) === 'exercise' || target.area === 'elements');
     if (!childOpen) await openNavChild(child);
     if (target.area === 'seasons') {
       const openedSeason = get(seasons).find(entry => entry.id === item);
@@ -3274,8 +3483,9 @@ async function goToAddress(target: AddressTarget) {
       await failAddress(`Cet exercice n’existe plus dans la séance « ${get(seanceHeader).name || 'Séance'} ».`);
       return;
     }
-    if (page && (get(screen) !== 'exercise' || get(currentPageId) !== page.id)) await showExercise(page.id);
-    else if (!practice && get(screen) === 'exercise') await showSeanceScreen();
+    if (page && get(screen) === 'exercise' && get(currentPageId) === page.id) return;
+    if (page && (get(screen) !== 'practice' || get(currentPageId) !== page.id)) await showPractice(page.id);
+    else if (!practice && (get(screen) === 'exercise' || get(screen) === 'practice')) await showSeanceScreen();
   } catch (error) {
     console.error(error);
     await failAddress(error instanceof Error && error.message ? error.message : 'Cette page n’est pas accessible.');
@@ -3283,7 +3493,7 @@ async function goToAddress(target: AddressTarget) {
 }
 
 function evaluationStem(area: WorkspaceArea | ''): string {
-  if (area === 'themes' && get(screen) === 'exercise') {
+  if (area === 'themes' && (get(screen) === 'exercise' || get(screen) === 'practice')) {
     const id = get(currentPageId);
     const named = get(pages).map(page => ({ id: page.id, name: page.name || '' }));
     return slugOf(named, id) || id;

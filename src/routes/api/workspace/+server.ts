@@ -26,6 +26,7 @@ import {
 import { migrateDataRoot } from '$lib/workspace/migrate';
 import { applyExerciseDocument, folderSlug, isUuidFolder, markdownTitle, orderByIds, orderSessionIndex, orderThemeIndex, splitExerciseRecord } from '$lib/workspace/exerciseFile';
 import { createPracticeDir, dropPracticeSlots, movePracticeDir } from '$lib/workspace/practiceOps';
+import { movePrincipleDir } from '$lib/workspace/principleOps';
 import { fillTemplate, TEMPLATE_NAMES, type TemplateName } from '$lib/workspace/templates';
 import { coachName, EVALUATIONS_DIR, PLAYERS_DIR, pruneSlots, renameSeasonPlayer, REPERTOIRE_TYPE, seasonPlayerNames, SEASONS_DIR, sharedElementPrefix, THEMES_DIR, themeKey, type SeasonPlayer } from '$lib/workspace/catalog';
 import { matchNamed, matchStoredPlayer, playerIndex, type StoredPlayer } from '$lib/workspace/idFolders';
@@ -94,7 +95,7 @@ type CatalogEntry = {
   title?: string;
 };
 
-type Slot = { date?: string; session?: string; exercises?: string[] };
+type Slot = { date?: string; session?: string; exercises?: string[]; bilan?: string };
 
 let catalogCache: { profile: string; data: Promise<CatalogEntry[]> } | null = null;
 
@@ -201,6 +202,35 @@ async function readExercisePage(dir: string): Promise<Record<string, unknown> | 
   } catch {
     return null;
   }
+}
+
+async function readPracticesByIds(ids: string[]) {
+  const wanted = new Set(ids);
+  const exercises: Record<string, unknown>[] = [];
+  const paths: Record<string, string> = {};
+  if (!wanted.size) return { exercises, paths };
+  async function walk(abs: string, rel: string) {
+    let entries;
+    try { entries = await readdir(abs, { withFileTypes: true }); }
+    catch { return; }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const nextAbs = path.join(abs, entry.name);
+      const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+      if (isExerciseDir(nextRel)) {
+        const page = await readExercisePage(nextAbs);
+        const id = typeof page?.id === 'string' && page.id ? page.id : entry.name;
+        if (page && wanted.has(id) && !paths[id]) {
+          exercises.push({ ...page, id });
+          paths[id] = nextRel;
+        }
+        continue;
+      }
+      await walk(nextAbs, nextRel);
+    }
+  }
+  await walk(themesRoot(), THEMES_DIR);
+  return { exercises, paths };
 }
 
 async function readExerciseList(absDir: string, relDir: string) {
@@ -497,7 +527,8 @@ function slotView(entries: CatalogEntry[], data: Record<string, unknown>) {
       date: String(slot.date || ''),
       session: sessionId,
       sessionName: session?.title || text(session?.data.name) || sessionId,
-      exercises: Array.isArray(slot.exercises) ? idList(slot.exercises) : undefined
+      exercises: Array.isArray(slot.exercises) ? idList(slot.exercises) : undefined,
+      bilan: typeof slot.bilan === 'string' ? slot.bilan : undefined
     };
   });
 }
@@ -698,7 +729,8 @@ async function scanSeasons(sessions: SessionHit[]) {
           date: String(slot.date || ''),
           session: sessionId,
           sessionName: byId.get(sessionId) || sessionId,
-          exercises: Array.isArray(slot.exercises) ? idList(slot.exercises) : undefined
+          exercises: Array.isArray(slot.exercises) ? idList(slot.exercises) : undefined,
+          bilan: typeof slot.bilan === 'string' ? slot.bilan : undefined
         };
       });
       const uuid = text(catData.id) || cat;
@@ -878,6 +910,11 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
     const loaded = await readSeance(category, seance);
     return json({ seance: loaded?.seance ?? null, paths: loaded?.paths ?? {}, theme: loaded?.theme ?? { name: '', markdown: '' } });
   }
+  const practices = url.searchParams.get('practices');
+  if (practices != null) {
+    const ids = practices.split(',').map(id => id.trim()).filter(Boolean);
+    return json(await readPracticesByIds(ids));
+  }
   if (category) return json({ seances: await readSeances(category) });
   const index = await readIndex();
   delete index.folder;
@@ -926,6 +963,7 @@ const postWorkspace: RequestHandler = async ({ request, cookies, url }) => {
     sheet?: string;
     date?: string;
     nextDate?: string;
+    bilan?: string;
     phase?: string;
     principle?: string;
     means?: string;
@@ -1116,6 +1154,24 @@ const postWorkspace: RequestHandler = async ({ request, cookies, url }) => {
     await writeFile(path.join(season.absDir, 'index.json'), JSON.stringify(season.data, null, 2) + '\n');
     return json({ ok: true });
   }
+  if (body.type === 'save-slot-bilan') {
+    if (body.explicit !== true) return json({ ok: false });
+    const date = String(body.date || '').trim();
+    const seasonKey = String(body.season || '').trim();
+    if (!date || !seasonKey) return json({ error: 'Séance introuvable.' }, { status: 400 });
+    const season = (await catalog()).find(entry => entry.data.type === 'fccn-category:0' && (entry.dir === seasonKey || entry.data.id === seasonKey));
+    if (!season) return json({ error: 'Cette catégorie n’existe pas.' }, { status: 404 });
+    const slots = Array.isArray(season.data.slots) ? season.data.slots as Slot[] : [];
+    const slot = slots.find(item => String(item.date || '') === date);
+    if (!slot) return json({ error: 'Cette date n’existe pas.' }, { status: 404 });
+    const bilan = String(body.bilan || '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
+    if (bilan) slot.bilan = `${bilan}\n`;
+    else delete slot.bilan;
+    season.data.slots = slots;
+    await writeFile(path.join(season.absDir, 'index.json'), JSON.stringify(season.data, null, 2) + '\n');
+    invalidateCatalog();
+    return json({ ok: true });
+  }
   if (body.type === 'save-session-markdown') {
     if (body.explicit !== true) return json({ ok: false });
     const id = String(body.id || '').trim();
@@ -1194,6 +1250,23 @@ const postWorkspace: RequestHandler = async ({ request, cookies, url }) => {
     await writeSessionOrder(themeEntry.absDir, theme.sessions.filter(item => item.id !== session.id).map(item => item.id));
     await dropSeasonRefs(new Set([session.id]), new Set());
     return json({ ok: true });
+  }
+  if (body.type === 'move-session') {
+    const entries = await catalog();
+    const from = themesOf(entries).find(item => item.id === String(body.theme || '').trim() || item.uuid === String(body.theme || '').trim());
+    const to = themesOf(entries).find(item => item.id === String(body.to || '').trim() || item.uuid === String(body.to || '').trim());
+    const session = from?.sessions.find(item => item.id === String(body.id || '').trim());
+    const fromEntry = from ? entries.find(entry => entry.data.type === 'fccn-phase:0' && entry.data.id === from.id) : undefined;
+    const toEntry = to ? entries.find(entry => entry.data.type === 'fccn-phase:0' && entry.data.id === to.id) : undefined;
+    if (!from || !to || !session || !fromEntry || !toEntry || from.id === to.id) return json({ error: 'Déplacement impossible.' }, { status: 400 });
+    try {
+      const moved = await movePrincipleDir(fromEntry.absDir, toEntry.absDir, session.id);
+      invalidateCatalog();
+      return json(moved);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'absent') return json({ error: 'Ce principe n’existe pas.' }, { status: 404 });
+      return json({ error: 'Déplacement impossible.' }, { status: 500 });
+    }
   }
   if (body.type === 'delete-exercise') {
     const session = themeSession(await catalog(), String(body.session || '').trim());

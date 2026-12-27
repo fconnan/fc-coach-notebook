@@ -1,21 +1,25 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
   import { onMount } from 'svelte';
   import { addressPath } from '$lib/workspace/address';
   import { folderSlug } from '$lib/workspace/exerciseFile';
-  import { navArea, navCoach, navItem, navLeaf, seanceHeader, seasons, sessionTheme, themes, saveSessionMarkdown, updateSlot } from '$lib/workspace/state';
+  import { findCategory } from '$lib/workspace/catalog';
+  import { navArea, navChild, navCoach, navItem, navLeaf, seanceHeader, seasons, sessionTheme, themes, saveSlotBilan, updateSlot } from '$lib/workspace/state';
+  import { canEdit } from '$lib/workspace/profiles';
   import { fillTemplate, readTemplate } from '$lib/workspace/templates';
   import { longFrenchDate } from '$lib/workspace/calendar';
   import { renderMarkdown } from '$lib/workspace/markdownHtml';
-import { Alert, Button, Card, Heading, Input, Label, Modal, Select } from 'flowbite-svelte';
-import MarkdownDialog from './MarkdownDialog.svelte';
+  import { bilanMarkdown } from '$lib/workspace/sheetFields';
+  import { Alert, Button, Card, Heading, Input, Label, Modal, Select } from 'flowbite-svelte';
+  import { CalendarMonthOutline, FileExportOutline, FlagOutline, PenOutline } from 'flowbite-svelte-icons';
+  import ActionMenu from './ActionMenu.svelte';
+  import MarkdownDialog from './MarkdownDialog.svelte';
+  import type { ExportMenuControl } from './ExportMenu.svelte';
 
-export type SessionActions = { edit: () => void; changeSlot: () => void };
-
-let { registerActions, toolbar }: { registerActions?: (actions: SessionActions) => void; toolbar?: Snippet } = $props();
+  let { exportControl = null }: { exportControl?: ExportMenuControl | null } = $props();
 
   let textOpen = $state(false);
-  let slotOpen = $state(false);
+  let dateOpen = $state(false);
+  let principleOpen = $state(false);
   let slotDate = $state('');
   let slotSession = $state('');
   let slotError = $state('');
@@ -24,17 +28,16 @@ let { registerActions, toolbar }: { registerActions?: (actions: SessionActions) 
   const planning = $derived($navArea === 'seasons');
   const principles = $derived($themes.flatMap(theme => theme.sessions.map(session => ({ value: session.id, name: `${theme.name} · ${session.name}` }))));
   const season = $derived($seasons.find(item => item.id === $navItem) ?? null);
-  const slots = $derived(planning ? (season?.categories.flatMap(category => category.slots).filter(slot => slot.session === $seanceHeader.id) ?? []) : []);
+  const category = $derived(findCategory(season, $navChild));
+  const slot = $derived(category?.slots.find(item => item.date === $navLeaf) ?? null);
+  const slots = $derived(planning ? (season?.categories.flatMap(item => item.slots).filter(item => item.session === $seanceHeader.id) ?? []) : []);
   const themeMarkdown = $derived($sessionTheme.markdown.trim() || ($sessionTheme.name ? `# ${$sessionTheme.name}` : ''));
   const shown = $derived.by(() => {
     const saved = ($seanceHeader.markdown || '').trim();
     if (saved) return $seanceHeader.markdown || '';
     const text = fillTemplate(template, {
       name: $seanceHeader.name,
-      phase: $seanceHeader.phase,
-      principle: $seanceHeader.principle,
-      means: $seanceHeader.means,
-      date: slots.map(slot => slot.date).filter(Boolean).join(', ') || $seanceHeader.date,
+      date: slots.map(item => item.date).filter(Boolean).join(', ') || $seanceHeader.date,
       trainer: '',
       sheet: $seanceHeader.sheet
     });
@@ -42,7 +45,7 @@ let { registerActions, toolbar }: { registerActions?: (actions: SessionActions) 
   });
 
   const phaseLabel = $derived($sessionTheme.name || $seanceHeader.phase);
-  const principleLabel = $derived($seanceHeader.principle || headingOf($seanceHeader.markdown || '') || $seanceHeader.name);
+  const principleLabel = $derived(headingOf($seanceHeader.markdown || '') || $seanceHeader.name);
   const caption = $derived([phaseLabel, principleLabel].filter(Boolean).join(' - '));
   const libraryPath = $derived.by(() => {
     const id = $seanceHeader.id;
@@ -58,25 +61,14 @@ let { registerActions, toolbar }: { registerActions?: (actions: SessionActions) 
       coach: $navCoach
     });
   });
+  const bilanText = $derived(bilanMarkdown(slot?.bilan || ''));
   const sectionText = $derived.by(() => {
-    const saved = $seanceHeader.markdown || '';
+    const saved = planning ? bilanText : ($seanceHeader.markdown || '');
     const index = saved.search(/^##\s+/m);
     return index < 0 ? '' : saved.slice(index).trim();
   });
-  const editorText = $derived.by(() => {
-    const saved = ($seanceHeader.markdown || '').trim();
-    if (saved && /^##\s+/m.test(saved)) return $seanceHeader.markdown || '';
-    const filled = fillTemplate(template, {
-      name: principleLabel || $seanceHeader.name,
-      phase: phaseLabel,
-      principle: principleLabel || $seanceHeader.principle,
-      means: $seanceHeader.means,
-      date: slots.map(slot => slot.date).filter(Boolean).join(', ') || $seanceHeader.date,
-      trainer: '',
-      sheet: $seanceHeader.sheet
-    }).replace(/\n+$/, '');
-    return filled || saved;
-  });
+  const editorText = $derived(bilanMarkdown(slot?.bilan || ''));
+  const menuVisible = $derived($canEdit || (exportControl?.items?.length ?? 0) > 0);
 
   function headingOf(markdown: string): string {
     return /(?:^|\n)#\s+(.+)/.exec(markdown)?.[1].trim() || '';
@@ -86,52 +78,83 @@ let { registerActions, toolbar }: { registerActions?: (actions: SessionActions) 
     void readTemplate('principle').then(text => { template = text; });
   });
 
-  async function startEdit() {
-    if (!template) template = await readTemplate('principle');
+  function startEdit() {
     textOpen = true;
   }
 
   async function saveText(markdown: string): Promise<string | void> {
-    const ok = await saveSessionMarkdown(markdown);
-    return ok ? undefined : 'Enregistrement impossible.';
+    const error = await saveSlotBilan(markdown);
+    return error || undefined;
   }
 
-  function openSlot() {
+  function openDate() {
     slotDate = $navLeaf;
     slotSession = $seanceHeader.id;
     slotError = '';
-    slotOpen = true;
+    dateOpen = true;
   }
 
-async function saveSlot() {
-  slotError = (await updateSlot(slotDate, slotSession)) || '';
-  if (!slotError) slotOpen = false;
-}
+  function openPrinciple() {
+    slotDate = $navLeaf;
+    slotSession = $seanceHeader.id;
+    slotError = '';
+    principleOpen = true;
+  }
 
-$effect(() => {
-  registerActions?.({ edit: startEdit, changeSlot: openSlot });
-});
+  async function saveDate() {
+    slotError = (await updateSlot(slotDate, $seanceHeader.id)) || '';
+    if (!slotError) dateOpen = false;
+  }
+
+  async function savePrinciple() {
+    slotError = (await updateSlot($navLeaf, slotSession)) || '';
+    if (!slotError) principleOpen = false;
+  }
 </script>
 
 {#if planning && $navLeaf}
-  <div class="mb-3 flex items-center justify-between gap-2">
-    <Heading tag="h2" class="text-xl">{longFrenchDate($navLeaf)}</Heading>
-    {#if toolbar}{@render toolbar()}{/if}
-  </div>
-  {#if caption}
-    {#if libraryPath}
-      <a href={libraryPath} class="caption-link mb-4 inline-block text-base font-normal">{caption}</a>
-    {:else}
-      <p class="mb-4 text-base font-normal">{caption}</p>
+  <Card size="xl" class="p-6">
+    <div class="mb-3 flex items-start justify-between gap-2">
+      <Heading tag="h2" class="text-xl">{longFrenchDate($navLeaf)}</Heading>
+      {#if menuVisible}
+        <ActionMenu>
+          {#if $canEdit}
+            <button type="button" role="menuitem" onclick={openDate}>
+              <CalendarMonthOutline class="h-4 w-4 shrink-0" />
+              Modifier la date
+            </button>
+            <button type="button" role="menuitem" onclick={openPrinciple}>
+              <FlagOutline class="h-4 w-4 shrink-0" />
+              Modifier le principe de référence
+            </button>
+            <button type="button" role="menuitem" onclick={startEdit}>
+              <PenOutline class="h-4 w-4 shrink-0" />
+              Modifier le bilan
+            </button>
+          {/if}
+          {#each exportControl?.items ?? [] as item (item.key)}
+            <button type="button" role="menuitem" onclick={() => exportControl?.run(item.name, item.format, item.orientation)}>
+              <FileExportOutline class="h-4 w-4 shrink-0" />
+              {item.label}
+            </button>
+          {/each}
+        </ActionMenu>
+      {/if}
+    </div>
+    {#if caption}
+      {#if libraryPath}
+        <a href={libraryPath} class="caption-link mb-4 inline-block text-base font-normal">{caption}</a>
+      {:else}
+        <p class="mb-4 text-base font-normal">{caption}</p>
+      {/if}
     {/if}
-  {/if}
-  {#if sectionText}
-    <div class="session-md mb-4">{@html renderMarkdown(sectionText)}</div>
-  {/if}
+    {#if sectionText}
+      <div class="session-md">{@html renderMarkdown(sectionText)}</div>
+    {/if}
+  </Card>
 {:else}
   <div class="flex items-center justify-between gap-2">
     <Heading tag="h2" class="text-xl">Phase</Heading>
-    {#if toolbar}{@render toolbar()}{/if}
   </div>
   <Card size="xl" class="mb-4 p-6">
     <div class="session-md">{@html renderMarkdown(themeMarkdown)}</div>
@@ -143,19 +166,29 @@ $effect(() => {
   </Card>
 {/if}
 
-<MarkdownDialog title="Modifier le principe" value={editorText} bind:open={textOpen} onsave={saveText} />
+<MarkdownDialog title="Modifier le bilan" value={editorText} bind:open={textOpen} onsave={saveText} />
 
-<Modal title="Changer la date ou le principe" bind:open={slotOpen} size="md">
-  <form id="slot-form" class="space-y-3" onsubmit={(event) => { event.preventDefault(); void saveSlot(); }}>
+<Modal title="Modifier la date" bind:open={dateOpen} size="md">
+  <form id="slot-date-form" class="space-y-3" onsubmit={(event) => { event.preventDefault(); void saveDate(); }}>
     <Label>Date <Input class="mt-1" type="date" bind:value={slotDate} /></Label>
+    {#if slotError}<Alert color="red">{slotError}</Alert>{/if}
+  </form>
+  {#snippet footer()}
+    <Button color="alternative" onclick={() => { dateOpen = false; }}>Annuler</Button>
+    <Button color="brand" type="submit" form="slot-date-form">Sauver</Button>
+  {/snippet}
+</Modal>
+
+<Modal title="Modifier le principe de référence" bind:open={principleOpen} size="md">
+  <form id="slot-principle-form" class="space-y-3" onsubmit={(event) => { event.preventDefault(); void savePrinciple(); }}>
     <Label>Principe
       <Select class="mt-1" bind:value={slotSession} items={principles} />
     </Label>
     {#if slotError}<Alert color="red">{slotError}</Alert>{/if}
   </form>
   {#snippet footer()}
-    <Button color="alternative" onclick={() => { slotOpen = false; }}>Annuler</Button>
-    <Button color="brand" type="submit" form="slot-form">Sauver</Button>
+    <Button color="alternative" onclick={() => { principleOpen = false; }}>Annuler</Button>
+    <Button color="brand" type="submit" form="slot-principle-form">Sauver</Button>
   {/snippet}
 </Modal>
 

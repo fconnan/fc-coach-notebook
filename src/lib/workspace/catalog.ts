@@ -42,6 +42,7 @@ export interface SeasonSlot {
   session: string;
   sessionName: string;
   exercises?: string[];
+  bilan?: string;
 }
 
 export const COACH_IMAGE = 'coach.jpg';

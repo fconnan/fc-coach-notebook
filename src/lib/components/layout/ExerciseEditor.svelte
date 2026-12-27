@@ -6,7 +6,7 @@
   import { confirmLeaveEditors, registerEditorGate } from '$lib/workspace/editorLeave';
   import { applyExerciseDocument } from '$lib/workspace/exerciseFile';
   import { EXERCISE_PART_KEY, registerExerciseSaver } from '$lib/workspace/exerciseDraft';
-  import { consumeReturn, exercisePaths, persistCursor, practiceAnchor, screen, seanceHeader } from '$lib/workspace/state';
+  import { consumeReturn, exercisePaths, persistCursor, practiceAnchor, screen, seanceHeader, showPractice } from '$lib/workspace/state';
   import { canCopy, canEdit } from '$lib/workspace/profiles';
   import { followAddress } from '$lib/workspace/address';
   import type { LibraryEntry } from '$lib/schema/types';
@@ -152,6 +152,7 @@ import { schemaFill } from '$lib/schema/chrome';
       return;
     }
     if (onclose) onclose();
+    else if (exerciseId) void showPractice(exerciseId);
     else showSeance();
   }
 
