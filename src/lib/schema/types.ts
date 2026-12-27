@@ -82,10 +82,10 @@ export interface SchemaDoc {
   'display-w'?: number;
   /** Hauteur du display, en pixels. */
   'display-h'?: number;
-  /** Paramètres déclarés et leur valeur. Une entrée, une clé. */
-  parameters?: Array<Record<string, string | number>>;
+  /** Paramètres déclarés et leur valeur. Une entrée, une clé. Une liste de nombres est admise. */
+  parameters?: Array<Record<string, string | number | boolean | Array<string | number>>>;
   /** Valeurs conditionnelles `p=v`. Les groupes nommés des paramètres règlent les appels. */
-  defaults?: Array<Record<string, Record<string, string | number>>>;
+  defaults?: Array<Record<string, Record<string, string | number | boolean | Array<string | number>>>>;
   /** Fond des objets posés sur ce document : `dark` ou `light`. */
   mode?: 'dark' | 'light';
   /** Longueur d’une flèche ou d’un objet extensible à l’insertion, en part du grand côté. */
@@ -553,6 +553,10 @@ export interface PlacedZone {
   relative?: boolean;
   /** Identifiant pour une liaison. */
   link?: string;
+  /** Élément posé, pour lire ses paramètres. */
+  element?: string;
+  /** Paramètres résolus de cette pose. */
+  params?: Record<string, string>;
 }
 
 export interface ArrowMark {

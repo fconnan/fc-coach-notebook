@@ -16,7 +16,7 @@ try {
   await writeFile(path.join(to, 'index.json'), JSON.stringify({ type: 'fccn-principle:0', id: 'p2', exercises: [] }));
 
   const created = await createPracticeDir(from, '# Sortie rapide\n\nNote de terrain\n', schema);
-  assert.equal(created.folder, 'sortie-rapide');
+  assert.equal(created.folder, created.id);
   const page = JSON.parse(await readFile(path.join(from, created.folder, 'index.json'), 'utf8')) as { id: string; type: string };
   assert.equal(page.type, 'fccn-practice:0');
   assert.equal(page.id, created.id);
@@ -35,7 +35,7 @@ try {
   assert.deepEqual(dropped.slots[1].exercises, [created.id]);
 
   const moved = await movePracticeDir(from, to, created.id);
-  assert.equal(moved.folder, 'sortie-rapide');
+  assert.equal(moved.folder, created.id);
   const movedPage = JSON.parse(await readFile(path.join(to, moved.folder, 'index.json'), 'utf8')) as { id: string };
   assert.equal(movedPage.id, created.id);
   assert.equal(await readFile(path.join(to, moved.folder, 'schema.yaml'), 'utf8'), schema);

@@ -125,9 +125,9 @@ function wrapNamed(markup: string, name: string, angle: number, sx: number, sy: 
   return current;
 }
 
-/** Remplace chaque `id` par `data-part`, puis entoure les parties listées. */
-export function wrapUpright(markup: string, parts: string[] | undefined, angle: number, sx: number, sy: number): string {
-  let next = renameIds(markup);
+/** Remplace chaque `id` par `data-part`, puis entoure les parties listées. `rename` à false garde les `id`, pour un dessin qui s’en sert. */
+export function wrapUpright(markup: string, parts: string[] | undefined, angle: number, sx: number, sy: number, rename = true): string {
+  let next = rename ? renameIds(markup) : markup;
   const seen = new Set<string>();
   for (const name of parts || []) {
     if (!name || seen.has(name)) continue;

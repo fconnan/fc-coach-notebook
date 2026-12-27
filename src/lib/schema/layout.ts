@@ -193,18 +193,23 @@ function readSpeed(value: unknown): NonNullable<SchemaDoc['speed']> {
 }
 
 /** Feuilles d’un groupe, en chemins `a.b`. Sert aux groupes de paramètres. */
-function flattenScalars(value: unknown, prefix: string): Record<string, string | number> {
-  if (typeof value === 'string' || typeof value === 'number') {
+function flattenScalars(value: unknown, prefix: string): Record<string, string | number | boolean | Array<string | number>> {
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || isParamList(value)) {
     if (!prefix) throw new SchemaLayoutError('Clé vide dans params');
     return { [prefix]: value };
   }
   if (!isRecord(value)) throw new SchemaLayoutError(`Clé ${prefix || 'params'} illisible`);
-  const out: Record<string, string | number> = {};
+  const out: Record<string, string | number | boolean | Array<string | number>> = {};
   for (const [key, item] of Object.entries(value)) {
     const path = prefix ? `${prefix}.${key}` : key;
     Object.assign(out, flattenScalars(item, path));
   }
   return out;
+}
+
+/** Liste de nombres ou de textes courts, par exemple les cases d’une grille. */
+export function isParamList(value: unknown): value is Array<string | number> {
+  return Array.isArray(value) && value.every(item => typeof item === 'string' || typeof item === 'number');
 }
 
 function assignEngine(out: Record<string, unknown>, spec: EnginePath, value: unknown, written: string): void {
@@ -278,14 +283,14 @@ function splitBody(
       continue;
     }
     if (isRecord(item)) Object.assign(kept, flattenScalars(item, key));
-    else if (typeof item === 'string' || typeof item === 'number') kept[key] = item;
+    else if (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean' || isParamList(item)) kept[key] = item;
     else throw new SchemaLayoutError(`Clé ${key} illisible dans ${scope}`);
   }
   return { pose, kept };
 }
 
-function addParams(list: Array<Record<string, string | number>>, seen: Set<string>, key: string, value: unknown): void {
-  if (typeof value === 'string' || typeof value === 'number') {
+function addParams(list: Array<Record<string, string | number | boolean | Array<string | number>>>, seen: Set<string>, key: string, value: unknown): void {
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || isParamList(value)) {
     if (seen.has(key)) throw new SchemaLayoutError(`Clé ${key} en double dans params`);
     seen.add(key);
     list.push({ [key]: value });
@@ -341,7 +346,7 @@ function toolbarPlaces(item: Record<string, unknown>): Array<[string, unknown]> 
 function readParams(value: unknown): Partial<SchemaDoc> {
   const out: Record<string, unknown> = {};
   const whenSettings: NonNullable<SchemaDoc['whenSettings']> = [];
-  const parameters: Array<Record<string, string | number>> = [];
+  const parameters: Array<Record<string, string | number | boolean | Array<string | number>>> = [];
   const defaults: Array<Record<string, unknown>> = [];
   const seen = new Set<string>();
   for (const [key, item] of expandDots(entries(value, 'params'), 'params')) {
@@ -458,7 +463,7 @@ function flattenGroups(list: unknown[], ref: string): ItemSpec[] {
     const settings: Record<string, unknown> = {};
     let children: ItemSpec[] = [];
     for (const [key, value] of Object.entries(entry)) {
-      if (key === 'group' || isFamily(key) || key === '$draw' || key === '$group') {
+      if (key === 'group' || isFamily(key) || key === '$draw' || key === '$group' || key === '$repeat') {
         throw new SchemaLayoutError(`Dans un groupe, ${key} s’écrit dans items, par exemple items: puis - ${key === 'group' ? '$group' : key}:`);
       }
       if (key === 'items') {
@@ -471,6 +476,32 @@ function flattenGroups(list: unknown[], ref: string): ItemSpec[] {
     args.items = children;
     return stampRef({ group: args }, `${ref}/${index}`);
   });
+}
+
+const REPEAT_KEYS = new Set(['columns', 'rows', 'select', 'items']);
+
+/** `$repeat` garde sa forme. Ses items sont aplatis comme une liste ordinaire. */
+function flattenRepeat(value: unknown, ref: string): Record<string, unknown> {
+  if (!isRecord(value)) throw new SchemaLayoutError('$repeat doit être un groupe');
+  for (const key of Object.keys(value)) {
+    if (!REPEAT_KEYS.has(key)) throw new SchemaLayoutError(`Clé ${key} inconnue dans $repeat`);
+  }
+  const columns = repeatSpan(value.columns, 'columns');
+  const rows = repeatSpan(value.rows, 'rows');
+  const select = value.select;
+  if (select !== undefined && (typeof select !== 'string' || !/^[\w-]+$/.test(select))) {
+    throw new SchemaLayoutError('$repeat.select nomme un paramètre');
+  }
+  const items = flattenItems(asBlockList(value.items, '$repeat.items'), `${ref}/`);
+  const out: Record<string, unknown> = { columns, rows, items };
+  if (typeof select === 'string') out.select = select;
+  return out;
+}
+
+function repeatSpan(value: unknown, key: string): number | string {
+  if (typeof value === 'number' && Number.isInteger(value) && value > 0) return value;
+  if (typeof value === 'string' && /^[\w-]+$/.test(value)) return value;
+  throw new SchemaLayoutError(`$repeat.${key} est un entier positif ou le nom d’un paramètre`);
 }
 
 /** Valide les blocs et produit des appels à une clé, avec leur chemin YAML. */
@@ -491,6 +522,10 @@ function flattenItems(list: unknown[], base: string): ItemSpec[] {
       seen.add(key);
       const inner = flattenItems(asBlockList(value, key), `${ref}/`);
       out.push(stampRef({ [key]: inner }, ref));
+      return;
+    }
+    if (key === '$repeat') {
+      out.push(stampRef({ $repeat: flattenRepeat(value, ref) }, ref));
       return;
     }
     if (!isBlockKey(key)) rejectRoot(key);

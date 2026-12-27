@@ -26,7 +26,7 @@ export function folderSlug(name: string): string {
     .replace(/^-|-$/g, '');
 }
 
-/** Dossier libre : le stem du titre, puis `titre-2` si le stem est déjà pris. */
+/** Slug d’URL libre : le titre, puis `titre-2` si le slug est déjà pris. */
 export function freeSlug(title: string, taken: Iterable<string>): string {
   const base = folderSlug(title) || 'sans-titre';
   const used = new Set(taken);

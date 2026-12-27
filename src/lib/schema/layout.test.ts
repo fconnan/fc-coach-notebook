@@ -39,6 +39,9 @@ assert.throws(() => readSchema('version: fccn-schema:1\nparams:\n  - $display.he
 assert.equal(flat.parameters?.find(item => 'surface.x' in item)?.['surface.x'], -20.16);
 assert.equal(flat.parameters?.find(item => 'penalty.y' in item)?.['penalty.y'], 11);
 assert.equal(flat.parameters?.find(item => 'surface.h' in item)?.['surface.h'], 16.5);
+const listed = readSchema('version: fccn-schema:1\nparams:\n  - cells: []\n  - on: false\n');
+assert.deepEqual(listed.parameters?.find(item => 'cells' in item)?.cells, []);
+assert.equal(listed.parameters?.find(item => 'on' in item)?.on, false);
 const headed = readSchema('version: fccn-schema:1\nname: Dribble\nparams:\n  - $action.role: player_move\n  - $real.height: 1\n  - $action.trace: { motif: sine }\n');
 assert.equal(headed.name, 'Dribble');
 assert.equal(headed['real-h'], 1);

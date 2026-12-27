@@ -3,6 +3,7 @@
   import { DISPLAY_FACTORS } from '$lib/schema/parameters';
   import { groundColor, previewBox } from '$lib/schema/scene';
   import { previewGround } from '$lib/schema/svg';
+  import { listToken, parseNumbers } from '$lib/schema/parameters';
   import type { InspectorField } from './inspector';
 
   let {
@@ -13,7 +14,18 @@
     onfield: (id: string, value: string, live: boolean) => void;
   } = $props();
 
-  const wide = $derived(field.wide || field.kind === 'tiles' || field.kind === 'factor' || (field.kind === 'number' && field.live));
+  const wide = $derived(field.wide || field.kind === 'tiles' || field.kind === 'factor' || field.kind === 'numbers' || (field.kind === 'number' && field.live));
+  const chosenNumbers = $derived(new Set(parseNumbers(field.value)));
+  const numberCells = $derived.by(() => {
+    const columns = field.columns && field.columns > 0 ? field.columns : 0;
+    const rows = field.rows && field.rows > 0 ? field.rows : 0;
+    if (!columns || !rows) return [] as number[];
+    const out: number[] = [];
+    for (let row = rows - 1; row >= 0; row -= 1) {
+      for (let col = 0; col < columns; col += 1) out.push(row * columns + col + 1);
+    }
+    return out;
+  });
   const chosenFactor = $derived.by(() => {
     const n = Number(field.value);
     return DISPLAY_FACTORS.find(step => Math.abs(step - (field.value ? n : 1)) < 0.001) ?? 1;
@@ -102,6 +114,13 @@
     if (!(node instanceof HTMLInputElement)) return;
     onfield(field.id, node.checked ? 'true' : 'false', false);
   }
+
+  function toggleNumber(number: number) {
+    const next = new Set(chosenNumbers);
+    if (next.has(number)) next.delete(number);
+    else next.add(number);
+    onfield(field.id, listToken([...next]), false);
+  }
 </script>
 
 <!-- La couleur n’est pas dans un label : un label referme le sélecteur natif dans le même clic. -->
@@ -120,6 +139,21 @@
           title={String(step)}
           onclick={() => onfield(field.id, step === 1 ? '' : String(step), false)}
         ></button>
+      {/each}
+    </span>
+  </div>
+{:else if field.kind === 'numbers'}
+  <div class="field numbers">
+    <span class="name">{field.label}</span>
+    <span class="cells" style:grid-template-columns="repeat({field.columns || 1}, 1.6rem)" role="group" aria-label={field.label}>
+      {#each numberCells as number (number)}
+        <button
+          type="button"
+          class:on={chosenNumbers.has(number)}
+          aria-pressed={chosenNumbers.has(number)}
+          aria-label={String(number)}
+          onclick={() => toggleNumber(number)}
+        >{number}</button>
       {/each}
     </span>
   </div>
@@ -203,10 +237,37 @@
     min-width: 0;
     margin: 0;
   }
-  .factor {
+  .factor,
+  .numbers {
     flex-direction: column;
     align-items: stretch;
     gap: 0.45rem;
+  }
+  .numbers .name {
+    flex: none;
+    width: 100%;
+  }
+  .cells {
+    display: grid;
+    gap: 0.2rem;
+    justify-content: start;
+  }
+  .cells button {
+    width: 1.6rem;
+    height: 1.6rem;
+    padding: 0;
+    border: 1px solid var(--color-default-medium);
+    border-radius: 2px;
+    background: var(--color-neutral-primary);
+    color: var(--color-heading);
+    font: inherit;
+    font-size: 0.68rem;
+    cursor: pointer;
+  }
+  .cells button.on {
+    border-color: var(--color-brand);
+    background: #facc15;
+    color: #111827;
   }
   .factor .name {
     flex: none;

@@ -10,6 +10,7 @@ export const DRAW_TAGS = new Set(['rect', 'circle', 'ellipse', 'line', 'polyline
 
 export const BLOCK_GROUP = '$group';
 export const BLOCK_DRAW = '$draw';
+export const BLOCK_REPEAT = '$repeat';
 
 /** Rangs écrits dans les fichiers racine. La lecture préfère `$block.order`. */
 export const BLOCK_ORDER: Record<string, number> = {

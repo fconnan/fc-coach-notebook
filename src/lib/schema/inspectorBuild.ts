@@ -17,6 +17,10 @@ export interface InspectorParam {
   options?: InspectorOption[];
   /** Libellé affiché. Absent : la clé. */
   label?: string;
+  /** Liste de numéros, avec la grille qui les place. */
+  list?: boolean;
+  columns?: number;
+  rows?: number;
 }
 
 export interface InspectorInput {
@@ -106,6 +110,17 @@ function fieldOf(field: EngineField, value: string): InspectorField {
 }
 
 function paramField(param: InspectorParam): InspectorField {
+  if (param.list) {
+    return {
+      id: `param:${param.key}`,
+      label: param.label || param.key,
+      kind: 'numbers',
+      value: param.current,
+      columns: param.columns,
+      rows: param.rows,
+      wide: true
+    };
+  }
   if ((param.current === 'true' || param.current === 'false') && !param.names.length && !param.options?.length) {
     return { id: `param:${param.key}`, label: param.label || param.key, kind: 'bool', value: param.current };
   }

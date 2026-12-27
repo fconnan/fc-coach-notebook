@@ -19,7 +19,7 @@
   import { behaviorOf } from '$lib/schema/behavior';
   import { argsAt, callAt, genreOf, listHome, styleArgs } from '$lib/schema/items';
   import { engineField } from '$lib/schema/engineFields';
-  import { buildInspector, factorControl, pickShortcuts, toolbarPicks } from '$lib/schema/inspectorBuild';
+  import { buildInspector, factorControl, pickShortcuts, toolbarPicks, type InspectorParam } from '$lib/schema/inspectorBuild';
   import { namedEntry, toolbarOf } from '$lib/schema/family';
   import { callPreview, frameSize, libraryFor, paramChoicePreview, recenterFrame, seatedPitchBoxes } from '$lib/schema/scene';
   import ChoiceDialog, { type ChoiceTile } from './ChoiceDialog.svelte';
@@ -563,7 +563,7 @@
     const page = !picked;
     const knotOnly = selection.id === 'knot';
     const map = libraryFor('', shownLibrary);
-    const params: Array<{ key: string; names: string[]; current: string; label?: string; options?: { value: string; label: string; preview?: string }[] }> = [];
+    const params: InspectorParam[] = [];
     const colorLabel: Record<string, string> = {
       color: 'Couleur',
       fill: 'Couleur',
@@ -600,6 +600,10 @@
         }
         if (section.color) {
           params.push({ key: section.key, names: [], current: section.current, label: colorLabel[section.key] || section.key });
+          continue;
+        }
+        if (section.list) {
+          params.push({ key: section.key, names: [], current: section.current, list: true, columns: section.columns, rows: section.rows });
           continue;
         }
         const names = section.current && !section.names.includes(section.current) ? [section.current, ...section.names] : section.names;
@@ -897,7 +901,8 @@
     const editor = yamlEditor;
     if (!editor) return;
     const current = editor.getValue();
-    writeItem(ref, value ? writeArg(current, ref, key, value) : clearArg(current, ref, key), false);
+    const list = value.trim().startsWith('[');
+    writeItem(ref, list ? writeArgToken(current, ref, key, value.trim()) : value ? writeArg(current, ref, key, value) : clearArg(current, ref, key), false);
   }
 
   function turnItem(ref: string, angle: number) {
@@ -939,9 +944,18 @@
     return genreOf(callAt(ref)?.id || '') === 'zone';
   }
 
+  /** Unité réelle de la zone : celle écrite, sinon celle du document. */
+  function zoneUnit(source: string, ref: string): 'meters' | 'relative' | 'fill' {
+    const written = readArg(source, ref, 'unit');
+    if (written === 'meters' || written === 'relative' || written === 'fill') return written;
+    const doc = parsedDoc?.units;
+    if (doc === 'relative' || doc === 'fill') return doc;
+    return 'meters';
+  }
+
   /** Une zone qui recouvre son parent omet le centre (0,5) et la taille (1). */
   function tidyZone(source: string, ref: string, values: { x?: number | null; y?: number | null; w?: number | null; h?: number | null }): string {
-    if (!zoneRef(ref) || readArg(source, ref, 'unit') === 'meters') return source;
+    if (!zoneRef(ref) || zoneUnit(source, ref) === 'meters') return source;
     const width = values.w ?? readNumArg(source, ref, 'w') ?? 1;
     const height = values.h ?? readNumArg(source, ref, 'h') ?? 1;
     let next = source;
@@ -1220,7 +1234,10 @@
       if (h != null) next = clearArg(next, ref, 'h');
       if (x != null || y != null) next = setSize(next, ref, null, null, x, y);
     } else next = setSize(current, ref, w, h, x, y);
-    if (zoneRef(ref) && readArg(next, ref, 'unit') !== 'meters') next = setArg(next, ref, 'unit', 'relative');
+    if (zoneRef(ref)) {
+      const unit = zoneUnit(next, ref);
+      if (readArg(next, ref, 'unit') !== unit) next = setArg(next, ref, 'unit', unit);
+    }
     next = resizeJoined(current, ref, next);
     next = tidyZone(next, ref, { w, h, x, y });
     if (next !== current) commitYaml(next);

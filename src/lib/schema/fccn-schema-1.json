@@ -132,7 +132,7 @@
         "patternProperties": {
           "^\\$[a-z]+\\.[\\w-]+$": { "description": "Un seul champ d'une catégorie. $insert.kind équivaut à $insert: { kind }." },
           "^[^=]+=[\\w.-]+$": { "type": "object", "description": "Test. Le corps s'applique quand le paramètre vaut cette valeur. Il suit les mêmes clés." },
-          "^[A-Za-z_][\\w.-]*$": { "description": "Nom. Une valeur, ou un groupe : arguments d'un élément appelé, ou géométrie citée par r, p ou c." }
+          "^[A-Za-z_][\\w.-]*$": { "description": "Nom. Une valeur, une liste de nombres, ou un groupe : arguments d'un élément appelé, ou géométrie citée par r, p ou c." }
         }
       }
     },
@@ -369,6 +369,20 @@
       "minProperties": 1,
       "maxProperties": 1,
       "description": "La clé est le nom court dans le genre de la liste. Une clé pointée est un identifiant complet.",
+      "properties": {
+        "$repeat": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["columns", "rows", "items"],
+          "description": "Répète items sur une grille. La case 1 est en bas à gauche.",
+          "properties": {
+            "columns": { "description": "Nombre de colonnes, ou nom d'un paramètre." },
+            "rows": { "description": "Nombre de lignes, ou nom d'un paramètre." },
+            "select": { "type": "string", "description": "Paramètre liste des cases allumées." },
+            "items": { "type": "array", "items": { "$ref": "#/definitions/item" } }
+          }
+        }
+      },
       "patternProperties": {
         "^[\\w-]+=[\\w.-]+$": {
           "type": "array",

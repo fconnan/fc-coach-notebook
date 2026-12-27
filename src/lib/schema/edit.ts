@@ -1275,7 +1275,8 @@ function writeToken(source: string, ref: string, key: string, token: string): st
   }
   const node = argsOf(raw);
   if (!isMap(node) || !node.range) return source;
-  const existing = scalarRange(node.get(key, true));
+  const current = node.get(key, true);
+  const existing = scalarRange(current) ?? nodeSpan(current);
   if (existing) return splice(source, [{ start: existing[0], end: existing[1], text: token }]);
   const end = node.range[1];
   if (source[end - 1] === '}') {

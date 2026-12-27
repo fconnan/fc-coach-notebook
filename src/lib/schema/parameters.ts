@@ -71,12 +71,46 @@ function asLibrary(library: LibraryEntry[] | Map<string, LibraryEntry>): Map<str
   return library instanceof Map ? library : new Map(library.map(entry => [entry.id, entry]));
 }
 
+/** Texte d’un paramètre. Une liste s’écrit `[1, 2]`. */
+export function paramText(value: unknown): string | undefined {
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'string' || typeof value === 'number') return String(value);
+  if (Array.isArray(value) && value.every(item => typeof item === 'string' || typeof item === 'number')) {
+    return `[${value.map(item => String(item)).join(', ')}]`;
+  }
+  return undefined;
+}
+
+/** Nombres d’une liste écrite `[1, 2]`, `1, 2` ou `1 2`. */
+export function parseNumbers(text: string): number[] {
+  const raw = text.trim();
+  if (!raw || raw === '[]') return [];
+  const inner = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
+  const out: number[] = [];
+  for (const part of inner.split(/[\s,]+/).filter(Boolean)) {
+    const n = Number(part);
+    if (Number.isFinite(n)) out.push(n);
+  }
+  return out;
+}
+
+/** Liste YAML d’entiers, triée et sans doublon. */
+export function listToken(values: number[]): string {
+  const unique = [...new Set(values.filter(item => Number.isFinite(item)))].sort((a, b) => a - b);
+  return `[${unique.join(', ')}]`;
+}
+
+export function isListText(text: string): boolean {
+  const raw = text.trim();
+  return raw === '[]' || (raw.startsWith('[') && raw.endsWith(']'));
+}
+
 function textArgs(args: CallArgs | Record<string, unknown> | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   if (!args) return out;
   for (const [key, value] of Object.entries(args)) {
-    if (typeof value === 'boolean') out[key] = value ? 'true' : 'false';
-    else if (typeof value === 'string' || typeof value === 'number') out[key] = String(value);
+    const text = paramText(value);
+    if (text !== undefined) out[key] = text;
   }
   return out;
 }
@@ -115,7 +149,8 @@ export function declaredParams(entry: LibraryEntry | undefined, library: Library
     for (const item of step.doc.parameters || []) {
       if (!item || typeof item !== 'object') continue;
       for (const [key, value] of Object.entries(item)) {
-        if (typeof value === 'string' || typeof value === 'number') map.set(key, String(value));
+        const text = paramText(value);
+        if (text !== undefined) map.set(key, text);
       }
     }
   }
@@ -244,7 +279,8 @@ function takeDefaults(body: unknown, params: Record<string, string>, out: Record
       if (params[test[1]] === test[2]) takeDefaults(value, params, out);
       continue;
     }
-    if (typeof value === 'string' || typeof value === 'number') out[key] = String(value);
+    const text = paramText(value);
+    if (text !== undefined) out[key] = text;
   }
 }
 
@@ -269,13 +305,14 @@ export function callDefaults(doc: SchemaDoc | null | undefined): Record<string, 
     if (!item || typeof item !== 'object') continue;
     for (const [path, value] of Object.entries(item)) {
       const cut = path.lastIndexOf('.');
-      if (cut <= 0 || (typeof value !== 'string' && typeof value !== 'number')) continue;
+      const text = paramText(value);
+      if (cut <= 0 || text === undefined) continue;
       const element = path.slice(0, cut);
       const field = path.slice(cut + 1);
       if (!field) continue;
       const args = out[element] || {};
       if (args[field] !== undefined) continue;
-      args[field] = String(value);
+      args[field] = text;
       out[element] = args;
     }
   }
@@ -361,6 +398,11 @@ export function documentChoices(doc: SchemaDoc, library: LibraryEntry[] | Map<st
       const test = testOf(item);
       if (test && Array.isArray(item[test.raw])) {
         visitItems(source, genre, item[test.raw] as unknown as ItemSpec[]);
+        continue;
+      }
+      if (item && typeof item === 'object' && '$repeat' in item) {
+        const body = (item as { $repeat?: { items?: ItemSpec[] } }).$repeat;
+        if (Array.isArray(body?.items)) visitItems(source, genre, body.items);
         continue;
       }
       const call = readCall(item);
@@ -509,6 +551,11 @@ export function displayCategories(doc: SchemaDoc, library: LibraryEntry[] | Map<
       if (test) {
         const body = item[test.raw];
         if (Array.isArray(body)) visit(body as ItemSpec[], stack);
+        continue;
+      }
+      if (item && typeof item === 'object' && '$repeat' in item) {
+        const body = (item as { $repeat?: { items?: ItemSpec[] } }).$repeat;
+        if (Array.isArray(body?.items)) visit(body.items, stack);
         continue;
       }
       const call = callOf(item);

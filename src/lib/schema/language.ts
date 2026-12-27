@@ -101,7 +101,7 @@ export function schemaDocument(entries: KnownEntry[]): JSONSchema {
   if (definitions) {
     definitions.groupEntry = groupEntrySchema();
     definitions.item = {
-      description: 'Un bloc de famille, $group ou $draw. Une famille n’apparaît qu’une fois.',
+      description: 'Un bloc de famille, $group, $draw ou $repeat. Une famille n’apparaît qu’une fois.',
       type: 'object',
       minProperties: 1,
       maxProperties: 1,
@@ -109,12 +109,28 @@ export function schemaDocument(entries: KnownEntry[]): JSONSchema {
       properties: {
         ...lists,
         $group: { type: 'array', items: { $ref: '#/definitions/groupEntry' } },
-        $draw: { type: 'array', items: drawEntrySchema() }
+        $draw: { type: 'array', items: drawEntrySchema() },
+        $repeat: repeatSchema()
       },
       patternProperties: { '^[\\w-]+=[\\w.-]+$': TEST_BODY }
     };
   }
   return doc;
+}
+
+function repeatSchema(): JSONSchema {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['columns', 'rows', 'items'],
+    description: 'Répète items sur une grille. La case 1 est en bas à gauche. Chaque copie reçoit x, y, w, h, number et on.',
+    properties: {
+      columns: { description: 'Nombre de colonnes, ou nom d’un paramètre.', oneOf: [{ type: 'integer', minimum: 1 }, { type: 'string' }] },
+      rows: { description: 'Nombre de lignes, ou nom d’un paramètre.', oneOf: [{ type: 'integer', minimum: 1 }, { type: 'string' }] },
+      select: { type: 'string', description: 'Paramètre liste. Une case dont le numéro y figure reçoit on: true.' },
+      items: { type: 'array', description: 'Blocs répétés dans chaque case.', items: { $ref: '#/definitions/item' } }
+    }
+  };
 }
 
 function svgFileSchema(): JSONSchema {
@@ -185,6 +201,8 @@ function paramSchema(param: { key: string; value: string }, names: string[]): JS
   if (param.key === 'lines') return { type: 'number', description: 'Nombre de bandes du terrain, le long de la longueur. 0 ou 1 : un seul aplat.' };
   if (param.key === 'stripe') return { type: 'string', description: 'Couleur des bandes impaires, en partant d’un but.' };
   if (param.key === 'shade') return { type: 'string', description: 'Couleur des bandes paires.' };
+  if (param.value === 'true' || param.value === 'false') return { type: 'boolean', description: `Paramètre ${param.key}.` };
+  if (param.value.trim().startsWith('[')) return { type: 'array', items: { type: 'number' }, description: `Paramètre ${param.key}. Liste de numéros.` };
   if (/^-?\d+(?:\.\d+)?$/.test(param.value)) return { type: 'number', description: `Paramètre ${param.key}.` };
   return { type: 'string', description: `Paramètre ${param.key}.` };
 }

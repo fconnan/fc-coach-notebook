@@ -13,7 +13,8 @@ import { applyStyle, partValues, type PaintMode } from './partStyle';
 export type { PaintMode };
 import { dashArray, type LineDash } from './shapeStyle';
 import { displayScale, hasDeclaredSize, realExtent, resolveDisplay, type DisplaySize, type SceneDisplay } from './size';
-import { callDefaults, declaredParams, displayFactor, instanceDisplayCategory, leafOf, paramValues, pickAsset, resolveParams, snapAngle, testOf, type ParamSession } from './parameters';
+import { callDefaults, declaredParams, displayFactor, instanceDisplayCategory, leafOf, paramText, paramValues, pickAsset, resolveParams, snapAngle, testOf, type ParamSession } from './parameters';
+import { expandRepeats, hasRepeat } from './repeat';
 import { pathAnchors, setPathKind } from '$lib/editor/pathEdit';
 import { drawSvg, isSvgTag, type InkBox } from './svgShape';
 import { generateTrajectory, TrajectoryError, type MotifKind } from '$lib/trajectory';
@@ -288,7 +289,8 @@ function entryOf(library: Map<string, LibraryEntry>, doc: SchemaDoc): LibraryEnt
 function stringArgs(args: CallArgs): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(args)) {
-    if (typeof value === 'string' || typeof value === 'number') out[key] = String(value);
+    const text = paramText(value);
+    if (text !== undefined) out[key] = text;
   }
   return out;
 }
@@ -862,7 +864,13 @@ function boxOf(args: CallArgs, parent: Box, unit: Unit, intrinsic: { width: numb
 }
 
 function resolvePercents(markup: string, w: number, h: number): string {
-  return markup.replace(/([\w:-]+)="(-?[\d.]+)%"/g, (_all, name: string, raw: string) => {
+  const side = Math.min(w, h);
+  const sized = markup.replace(/<text\b[^>]*>/gi, tag => tag.replace(/\bfont-size="(-?[\d.]+)%"/, (_all, raw: string) => {
+    const value = (Number(raw) / 100) * side;
+    const rounded = Math.round(value * 1000) / 1000;
+    return `font-size="${rounded}"`;
+  }));
+  return sized.replace(/([\w:-]+)="(-?[\d.]+)%"/g, (_all, name: string, raw: string) => {
     const vertical = /^(y|y1|y2|height|cy|ry)$/.test(name);
     const value = (Number(raw) / 100) * (vertical ? h : w);
     const rounded = Math.round(value * 1000) / 1000;
@@ -1029,7 +1037,7 @@ function emitDrawing(entry: LibraryEntry | undefined, params: Record<string, str
   const left = origin ? -origin.x : 0;
   const top = origin ? origin.y - length : 0;
   const split = splitBorders(markup, xform, width, length, left, top, box, bag.frameLength, ref);
-  const turned = turnDrawing(split.markup, xform, width, length, left, top);
+  const turned = keepUpright(turnDrawing(split.markup, xform, width, length, left, top), asset.upright, xform);
   const borders = split.lines;
   const fixed = asset.fixed ? ' data-fixed="1"' : '';
   const field = ref ? ` data-field="${escAttr(ref)}"` : '';
@@ -1043,7 +1051,17 @@ function emitDrawing(entry: LibraryEntry | undefined, params: Record<string, str
 }
 
 function zoneCalls(doc: { items?: ItemSpec[]; zone?: ItemSpec[] } | undefined): ItemSpec[] {
-  return genreHits(doc).filter(hit => hit.genre === 'zone').map(hit => hit.item);
+  const hits = genreHits(doc).filter(hit => hit.genre === 'zone').map(hit => hit.item);
+  if (hits.length || !hasRepeat(doc?.items)) return hits;
+  return [{ zone: {} }];
+}
+
+/** Contre le miroir et le demi-tour du dessin, pour que le numéro reste droit. */
+function keepUpright(markup: string, parts: string[] | undefined, xform: Xform): string {
+  if (!markup || !parts?.length || (!xform.mirror && !xform.rotate)) return markup;
+  const angle = xform.rotate ? 180 : 0;
+  const sy = xform.mirror !== Boolean(xform.rotate) ? -1 : 1;
+  return wrapUpright(markup, parts, angle, 1, sy, false);
 }
 
 function settingNames(id: string, callType: string): string[] {
@@ -1136,7 +1154,7 @@ function hasPlaceable(doc: SchemaDoc, library: Map<string, LibraryEntry>): boole
     const call = callOf(hit.item);
     return Boolean(call && call.type !== 'svg' && !isFrameBody(doc, call, library));
   });
-  return content.length > 0;
+  return content.length > 0 || hasRepeat(doc.items);
 }
 
 /** Flag de la pose : l’argument, puis `defaults`, puis le YAML de l’élément, puis le SVG. Un dessin à bandes est déformable. */
@@ -1987,7 +2005,8 @@ function placeCall(
       sx: host[2],
       sy: host[3],
       relative: fractionalZone,
-      link: typeof args.id === 'string' ? args.id : undefined
+      link: typeof args.id === 'string' ? args.id : undefined,
+      element: own && ref ? (def?.id || id) : undefined
     });
     rememberAnchor(bag, args.id, border[0], border[1], border[2], border[3]);
   }
@@ -2008,7 +2027,8 @@ function placeCall(
       oy: host[1] + liftY,
       sx: host[2],
       sy: host[3],
-      relative: fractionalZone
+      relative: fractionalZone,
+      element: def?.id || id
     });
   }
   bag.docs.push(callDefaults(def?.doc));
@@ -2023,6 +2043,13 @@ function placeCall(
     bag.holding = true;
     if (typeof args.w === 'number' && typeof args.h === 'number') bag.seal = true;
     const params = paramsOf(bag, def, callType, args);
+    if (own && ref) {
+      for (let index = bag.zones.length - 1; index >= 0; index -= 1) {
+        if (bag.zones[index].ref !== ref) break;
+        bag.zones[index].params = params;
+        bag.zones[index].element = def?.id || id;
+      }
+    }
     if (behavior.insert === 'field' && bag.fieldOwner !== true) {
       releaseField = claimField(bag, def?.doc, border, params, ref || '', z, carried);
     }
@@ -2177,7 +2204,8 @@ function placeLists(
   ink?: ZoneInk,
   which: 'all' | 'zones' | 'rest' = 'all'
 ) {
-  const grouped = hitsByGenre(doc, basePath ?? '');
+  const listed = expandRepeats(doc.items, params);
+  const grouped = hitsByGenre({ items: listed }, basePath ?? '');
   const placeItem = (genre: Genre, item: ItemSpec, ref: string | undefined, editable: boolean) => {
     const zone = genre === 'zone';
     if (which === 'zones' && !zone) return;
@@ -3649,7 +3677,7 @@ function arrowBody(arrow: ArrowMark, picks: boolean, u: number): string {
 function zoneMarkup(zone: PlacedZone, picks: boolean): string {
   const editable = picks && zone.ref && !zone.guard;
   const pick = picks && zone.ref
-      ? ` data-zone="${escAttr(zone.ref)}" data-pick="${escAttr(zone.ref)}" data-kind="zone" data-fit="free"${rankAttrs(zone.z ?? 0, zone.guard === true)}${zone.link ? ` data-link="${escAttr(zone.link)}"` : ''}${editable ? ` data-handle="1" data-ref="${escAttr(zone.ref)}" data-ox="${zone.ox ?? 0}" data-oy="${zone.oy ?? 0}" data-sx="${zone.sx ?? 0}" data-sy="${zone.sy ?? 0}" data-rel="${zone.relative ? 1 : 0}"` : ''}`
+      ? ` data-zone="${escAttr(zone.ref)}" data-pick="${escAttr(zone.ref)}" data-kind="zone" data-fit="free"${rankAttrs(zone.z ?? 0, zone.guard === true)}${zone.link ? ` data-link="${escAttr(zone.link)}"` : ''}${editable ? ` data-handle="1" data-ref="${escAttr(zone.ref)}" data-ox="${zone.ox ?? 0}" data-oy="${zone.oy ?? 0}" data-sx="${zone.sx ?? 0}" data-sy="${zone.sy ?? 0}" data-rel="${zone.relative ? 1 : 0}"` : ''}${paramAttrs(zone)}`
     : '';
   const hit = zone.ref ? ' pointer-events="all"' : ' pointer-events="none"';
   return `<rect${pick}${hit} fill="none" x="${zone.x}" y="${zone.y}" width="${zone.w}" height="${zone.h}"/>`;

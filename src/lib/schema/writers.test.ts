@@ -17,5 +17,17 @@ const named = writeParam('version: fccn-schema:1\nparams:\n  - shape: token\n', 
 assert.match(named, /shape: arms/);
 const ink = writeParam(named, 'ink', '#ffffff');
 assert.match(ink, /#ffffff/);
+const listed = writeArgToken(
+  'version: fccn-schema:1\nitems:\n  - zone:\n      - grid-3x6: { x: 1, y: 2, w: 3, h: 4 }\n',
+  'items/0/zone/0/grid-3x6',
+  'cells',
+  '[5, 8, 11]'
+);
+assert.match(listed, /cells: \[5, 8, 11\]/);
+assert.equal(readSchema(listed).items?.[0] != null, true);
+const relisted = writeArgToken(listed, 'items/0/zone/0/grid-3x6', 'cells', '[5, 8]');
+assert.match(relisted, /cells: \[5, 8\]/);
+assert.equal((relisted.match(/cells:/g) || []).length, 1);
+assert.equal(readSchema(relisted).items?.[0] != null, true);
 
 console.log('writers ok');

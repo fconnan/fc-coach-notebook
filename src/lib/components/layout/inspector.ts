@@ -12,7 +12,7 @@ export interface InspectorOption {
 export interface InspectorField {
   id: string;
   label: string;
-  kind: 'text' | 'number' | 'bool' | 'choice' | 'color' | 'tiles' | 'factor';
+  kind: 'text' | 'number' | 'bool' | 'choice' | 'color' | 'tiles' | 'factor' | 'numbers';
   value: string;
   options?: InspectorOption[];
   min?: number;
@@ -28,6 +28,10 @@ export interface InspectorField {
   placeholder?: string;
   /** Le champ affiche l’héritage, pas une valeur écrite ici. */
   inherited?: boolean;
+  /** Colonnes de la grille de numéros. */
+  columns?: number;
+  /** Lignes de la grille de numéros. La case 1 est en bas. */
+  rows?: number;
 }
 
 export interface InspectorAction {

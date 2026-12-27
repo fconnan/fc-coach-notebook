@@ -161,7 +161,7 @@ function inheritOf(doc: SchemaDoc): { type: string; args: CallArgs } | null {
   const items = doc.items || [];
   if (items.length !== 1) return null;
   const call = callOf(items[0]);
-  if (!call || call.type === 'svg' || isSvgTag(call.type)) return null;
+  if (!call || call.type === 'svg' || call.type === '$repeat' || isSvgTag(call.type)) return null;
   const args = call.args;
   if (args.x !== undefined || args.y !== undefined || args.p !== undefined || args.w !== undefined || args.h !== undefined) return null;
   return call;
@@ -210,6 +210,10 @@ async function collectSvgs(
     const test = TEST_KEY.exec(key);
     if (test && Array.isArray(value)) {
       await collectSvgs(value, { ...when, [test[1]]: test[2] }, raw, home, declared, assets);
+      continue;
+    }
+    if (key === '$repeat' && value && typeof value === 'object' && !Array.isArray(value) && Array.isArray((value as { items?: unknown }).items)) {
+      await collectSvgs((value as { items: SchemaDoc['items'] }).items, when, raw, home, declared, assets);
       continue;
     }
     const call = callOf(item);

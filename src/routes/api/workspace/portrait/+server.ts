@@ -5,6 +5,7 @@ import type { RequestHandler } from './$types';
 import { ACCOUNT_COOKIE } from '$lib/server/auth';
 import { contentRoot, requireEdit, userRoot } from '$lib/server/profiles';
 import { COACH_IMAGE, PLAYER_IMAGE, PLAYERS_DIR, SEASONS_DIR } from '$lib/workspace/catalog';
+import { isUuidFolder } from '$lib/workspace/exerciseFile';
 
 const LIMIT = 2 * 1024 * 1024;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -23,7 +24,7 @@ function seasonAbs(id: string): string | null {
 function targetFile(season: string, player: string): string | null {
   if (!player) return path.join(root(), COACH_IMAGE);
   const seasonDir = seasonAbs(season);
-  if (!seasonDir || !SLUG.test(player)) return null;
+  if (!seasonDir || (!isUuidFolder(player) && !SLUG.test(player))) return null;
   return path.join(seasonDir, PLAYERS_DIR, player, PLAYER_IMAGE);
 }
 

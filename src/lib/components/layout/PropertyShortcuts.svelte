@@ -86,6 +86,10 @@
     if (field.id === 'engine:display.numbers') return { text: '8', color: '', preview: '', off: field.value !== 'true' };
     if (field.kind === 'color') return { text: '', color: field.value || '', preview: '', off: false };
     if (field.kind === 'factor') return { text: field.value || '1', color: '', preview: '', off: false };
+    if (field.kind === 'numbers') {
+      const count = field.value.replace(/[\[\]]/g, '').split(/[\s,]+/).filter(Boolean).length;
+      return { text: count ? String(count) : '·', color: '', preview: '', off: count === 0 };
+    }
     if (field.kind === 'tiles' || field.kind === 'choice') {
       const option = (field.options || []).find(item => item.value === field.value);
       if (field.kind === 'tiles' && option?.preview) return { text: '', color: '', preview: option.preview, off: false };

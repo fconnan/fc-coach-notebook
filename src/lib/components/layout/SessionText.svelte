@@ -2,6 +2,7 @@
   import type { Snippet } from 'svelte';
   import { onMount } from 'svelte';
   import { addressPath } from '$lib/workspace/address';
+  import { folderSlug } from '$lib/workspace/exerciseFile';
   import { navArea, navCoach, navItem, navLeaf, seanceHeader, seasons, sessionTheme, themes, saveSessionMarkdown, updateSlot } from '$lib/workspace/state';
   import { fillTemplate, readTemplate } from '$lib/workspace/templates';
   import { longFrenchDate } from '$lib/workspace/calendar';
@@ -51,8 +52,8 @@ let { registerActions, toolbar }: { registerActions?: (actions: SessionActions) 
     return addressPath({
       door: 'repertoire',
       area: 'themes',
-      item: theme.id,
-      child: session.folder || session.id,
+      item: folderSlug(theme.name) || theme.id,
+      child: folderSlug(session.name) || session.id,
       exercise: '',
       coach: $navCoach
     });

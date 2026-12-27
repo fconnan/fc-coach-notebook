@@ -26,7 +26,8 @@
   import { curvePath, generateTrajectory, type Point } from '$lib/trajectory';
   import { frameOfSize, stretchSvg } from '$lib/schema/stretch';
   import { readSchema } from '$lib/schema/layout';
-  import { declaredParams, snapAngle } from '$lib/schema/parameters';
+  import { declaredParams, isListText, snapAngle } from '$lib/schema/parameters';
+  import { repeatGrid } from '$lib/schema/repeat';
   import { isColorValue } from '$lib/schema/params';
   import { actionAimsPlayer, bondOf, groupBlocksUngroup, groupChildRefs, groupHasBox, type EndBond } from '$lib/schema/edit';
   import { draftOf, type TrajectoryDraft } from '$lib/schema/arrowDraft';
@@ -3319,7 +3320,29 @@
     const current = readParams(host);
     const choices = (choicesOf?.(element) || []).filter(section => section.names.length);
     const picked = choices.map(section => ({ key: section.key, names: section.names, current: current[section.key] || '' }));
-    return [...colorSections(element, current, choices), ...picked];
+    return [...colorSections(element, current, choices), ...listSections(element, current), ...picked];
+  }
+
+  /** Paramètres liste, avec la grille du `$repeat` qui les utilise. */
+  function listSections(element: string, current: Record<string, string>): ParamSection[] {
+    if (!element) return [];
+    const entry = library.find(item => item.id === element);
+    if (!entry) return [];
+    const out: ParamSection[] = [];
+    for (const param of declaredParams(entry, library)) {
+      const shown = current[param.key] ?? param.value;
+      if (!isListText(param.value) && !isListText(shown)) continue;
+      const grid = repeatGrid(entry, library, param.key);
+      out.push({
+        key: param.key,
+        names: [],
+        current: shown || '[]',
+        list: true,
+        columns: grid?.columns,
+        rows: grid?.rows
+      });
+    }
+    return out;
   }
 
   /** Cases et couleurs déclarées. La couleur d’équipe reste le choix d’équipe. */
@@ -4043,7 +4066,7 @@
     };
   });
 
-  type ParamSection = { key: string; names: string[]; current: string; color?: boolean; bool?: boolean };
+  type ParamSection = { key: string; names: string[]; current: string; color?: boolean; bool?: boolean; list?: boolean; columns?: number; rows?: number };
 
   let shownMark = '';
   let shapeEpoch = 0;

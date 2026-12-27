@@ -9,8 +9,7 @@ import { elementScene, libraryFor } from '$lib/schema/scene';
 import type { LibraryEntry } from '$lib/schema/types';
 import { ACCOUNT_COOKIE } from '$lib/server/auth';
 import { contentRoot, requireAdmin, requireEdit, sharedRoot } from '$lib/server/profiles';
-import { isUuidFolder, markdownTitle } from '$lib/workspace/exerciseFile';
-import { renameToTitle } from '$lib/workspace/renameFolder';
+import { isUuidFolder } from '$lib/workspace/exerciseFile';
 
 function shared() {
   return sharedRoot();
@@ -66,8 +65,8 @@ async function findExerciseDir(id: string): Promise<string | null> {
       if (data.type === 'fccn-practice:0' && data.id === id) matches.push(path.dirname(file));
     } catch { /* index illisible */ }
   }
-  const numbered = matches.find(dir => !isUuidFolder(path.basename(dir)));
-  return numbered || matches[0] || null;
+  const named = matches.find(dir => isUuidFolder(path.basename(dir)));
+  return named || matches[0] || null;
 }
 
 async function resolveDir(at: string, id: string): Promise<string | null> {
@@ -140,7 +139,6 @@ export const PUT: RequestHandler = async ({ request, url, cookies }) => {
   let current = dir;
   if (typeof body.markdown === 'string') await writeFile(path.join(current, 'content.md'), body.markdown, 'utf8');
   if (typeof body.source === 'string') await writeFile(path.join(current, 'schema.yaml'), body.source, 'utf8');
-  if (typeof body.markdown === 'string') current = await renameToTitle(current, markdownTitle(body.markdown));
   const base = current.startsWith(shared()) && !current.startsWith(home()) ? shared() : home();
   return json({ ok: true, path: path.relative(base, current).replaceAll('\\', '/') });
 };

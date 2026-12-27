@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { addressPath, parseAddress } from './addressPath';
 import { freeSlug } from './exerciseFile';
+import { matchNamed, siblingSlugs, slugOf } from './idFolders';
 import { selectPages } from '../export/select';
 
 const practice = parseAddress('/library/s-opposer-a-la-progression/cadrer-et-orienter/mise-en-train');
@@ -56,6 +57,15 @@ const component = parseAddress('/settings/components/equipment/ball');
 assert.equal(component?.door, 'elements');
 assert.equal(component?.item, 'equipment/ball');
 assert.equal(addressPath(component!), '/settings/components/equipment/ball');
+
+const phases = [{ id: 'phase-uuid', name: 'S’opposer à la progression' }];
+assert.equal(slugOf(phases, 'phase-uuid'), 's-opposer-a-la-progression');
+assert.equal(matchNamed(phases, 's-opposer-a-la-progression')?.id, 'phase-uuid');
+assert.equal(matchNamed(phases, 'phase-uuid')?.id, 'phase-uuid');
+assert.deepEqual([...siblingSlugs([
+  { id: 'a', name: 'Attaque' },
+  { id: 'b', name: 'Attaque' }
+]).values()], ['attaque', 'attaque-2']);
 
 assert.equal(freeSlug('Cadrer et orienter', []), 'cadrer-et-orienter');
 assert.equal(freeSlug('Cadrer et orienter', ['cadrer-et-orienter']), 'cadrer-et-orienter-2');

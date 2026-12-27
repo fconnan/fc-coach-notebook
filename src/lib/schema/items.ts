@@ -54,6 +54,10 @@ export function svgFiles(items: readonly unknown[] | undefined, yamlFile: string
         walk(value);
         continue;
       }
+      if (key === '$repeat' && value && typeof value === 'object' && !Array.isArray(value) && Array.isArray((value as { items?: unknown }).items)) {
+        walk((value as { items: unknown[] }).items);
+        continue;
+      }
       const call = callOf(item);
       if (call?.type !== 'svg' || typeof call.args.path !== 'string') continue;
       const resolved = svgBeside(yamlFile, call.args.path);

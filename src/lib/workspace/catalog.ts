@@ -82,11 +82,13 @@ export function seasonPlayerNames(markdown: string): string[] {
   }));
 }
 
-export function renameSeasonPlayer(markdown: string, playerId: string, name: string): string | null {
+export function renameSeasonPlayer(markdown: string, currentName: string, name: string): string | null {
+  const current = folderSlug(currentName);
+  if (!current) return null;
   let found = false;
   const lines = markdown.split(/\r?\n/).map(line => {
     const match = PLAYER_ITEM.exec(line);
-    if (found || !match || folderSlug(match[2]) !== playerId) return line;
+    if (found || !match || folderSlug(match[2]) !== current) return line;
     found = true;
     return `${match[1]}${name}`;
   });
@@ -118,7 +120,9 @@ export interface SeasonInfo {
 
 export function findCategory(season: SeasonInfo | null | undefined, token: string): CategoryInfo | null {
   if (!season || !token) return null;
-  return season.categories.find(category => category.id === token || category.uuid === token) || null;
+  return season.categories.find(category => category.id === token || category.uuid === token)
+    || season.categories.find(category => folderSlug(category.name) === token)
+    || null;
 }
 
 export interface ThemeSessionInfo {
@@ -158,6 +162,7 @@ export const PRINCIPLE_TYPE = 'fccn-principle:0';
 export const PRACTICE_TYPE = 'fccn-practice:0';
 export const SEASON_TYPE = 'fccn-season:0';
 export const CATEGORY_TYPE = 'fccn-category:0';
+export const PLAYER_TYPE = 'fccn-player:0';
 
 /** Dossier de la bibliothèque (`data/library`). */
 export const THEMES_DIR = 'library';
@@ -180,7 +185,7 @@ export function familyLabel(folder: string): string {
   return COMPONENT_FAMILIES.find(family => family.id === folder)?.label || folder;
 }
 
-/** Dossier des saisons dans l'espace de travail (`data/seasons/<titre>`). */
+/** Dossier des saisons dans l'espace de travail (`data/seasons/<uuid>`). */
 export const SEASONS_DIR = 'seasons';
 
 /** Key stored in the `themes` list of themes/index.json. */

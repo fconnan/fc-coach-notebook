@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { freeSlug, markdownTitle, orderSessionIndex } from './exerciseFile';
+import { markdownTitle, orderSessionIndex } from './exerciseFile';
 
 export interface PracticeSlot {
   session?: string;
@@ -11,9 +11,8 @@ export interface PracticeSlot {
 export async function createPracticeDir(sessionDir: string, markdown: string, schema: string): Promise<{ id: string; folder: string }> {
   const title = markdownTitle(markdown);
   if (!title) throw new Error('titre');
-  const names = (await readdir(sessionDir, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name);
-  const folder = freeSlug(title, names);
   const id = crypto.randomUUID();
+  const folder = id;
   const dir = path.join(sessionDir, folder);
   await mkdir(dir);
   const text = markdown.replace(/\r\n/g, '\n').replace(/\n+$/, '') + '\n';
@@ -28,10 +27,7 @@ export async function createPracticeDir(sessionDir: string, markdown: string, sc
 export async function movePracticeDir(fromDir: string, toDir: string, id: string): Promise<{ folder: string }> {
   const source = await practiceFolder(fromDir, id);
   if (!source) throw new Error('absent');
-  let title = source;
-  try { title = markdownTitle(await readFile(path.join(fromDir, source, 'content.md'), 'utf8')) || source; } catch { /* le titre reste le dossier */ }
-  const taken = (await readdir(toDir, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name);
-  const folder = freeSlug(title, taken);
+  const folder = id;
   await rename(path.join(fromDir, source), path.join(toDir, folder));
   await rewriteExercises(fromDir, ids => ids.filter(item => item !== id));
   await rewriteExercises(toDir, ids => [...ids, id]);
