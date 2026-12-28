@@ -3,6 +3,7 @@ import {
   type DrillFields,
   type Page
 } from '$lib/stores/workspace';
+import { newUuid } from '$lib/utils/uuid';
 
 export const ODS_NAME = 'classeur-fff-ligue-bretagne.ods';
 export const PRODUCT = 'fc-coach-notebook';
@@ -129,7 +130,7 @@ export function slug(name: string): string {
 
 export function blankExercise(name = 'Exercice 1'): Page {
   const page = structuredClone(DEFAULT_PAGE);
-  page.id = crypto.randomUUID();
+  page.id = newUuid();
   page.name = name;
   page.drill = {};
   return page;

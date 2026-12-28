@@ -1,6 +1,7 @@
 import { strFromU8, strToU8 } from 'fflate';
 import { consignesCell, drillFromBlock, markdownFromCells, splitMarkdown, type SeanceFile, type SectionKey } from '$lib/workspace/model';
 import { migratePage, type Page } from '$lib/stores/workspace';
+import { newUuid } from '$lib/utils/uuid';
 import { cellAt, DRAW, ensureManifest, findTable, META, OFFICE, putText, rezip, serialize, SVG, takeRow, textAt, unzip, XLINK } from './sheet';
 
 const ORG_ROWS = [3, 26, 49, 72];
@@ -216,7 +217,7 @@ export function importClasseur(bytes: Uint8Array): SeanceFile[] {
     const extra = baseExercises.slice(4);
     const exercises = fromSheet.length ? [...fromSheet, ...extra] : baseExercises;
     out.push({
-      id: stored?.id || crypto.randomUUID(),
+      id: stored?.id || newUuid(),
       name: stored?.name || data.phase || sheet,
       sheet,
       date: data.date || stored?.date || '',

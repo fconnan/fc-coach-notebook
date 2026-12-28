@@ -272,4 +272,16 @@ const freedTitle = unbindEnd(tiedTitle, 'items/1/arrow.line', 'end');
 assert.match(freedTitle, /title: Appel/);
 assert.doesNotMatch(freedTitle, /link: box/);
 
+const blocked = `items:
+  - arrow:
+      - line: { p: { x: 10, y: 10 }, to: { x: 12.4, y: 10 }, curve: line, head: end }
+`;
+const movedEnd = shiftEnd(blocked, 'items/0/arrow/0/line', 'end', 15.9, 7.2, null);
+const movedDoc = parse(movedEnd) as { items: [{ arrow: [{ line: { to?: { x: number; y: number }; x2?: number; y2?: number } }] }] };
+assert.equal(movedDoc.items[0].arrow[0].line.to?.x, 15.9);
+assert.equal(movedDoc.items[0].arrow[0].line.to?.y, 7.2);
+assert.equal(movedDoc.items[0].arrow[0].line.x2, undefined);
+assert.equal(movedDoc.items[0].arrow[0].line.y2, undefined);
+assert.match(movedEnd, /to: \{ x: 15\.9, y: 7\.2 \}/);
+
 console.log('edit arrow ok');

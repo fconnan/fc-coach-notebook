@@ -3,7 +3,7 @@
   import { onDestroy, tick, untrack, type Snippet } from 'svelte';
   import { get } from 'svelte/store';
   import { readSchema } from '$lib/schema/layout';
-  import { insertElement, insertLine, insertShape, pitchOfSource } from '$lib/schema/assist';
+  import { insertElement, insertShape, pitchOfSource } from '$lib/schema/assist';
   import { actionAimsPlayer, addAction, addVia, appendBody, blankCopiedPlayer, clearArg, cloneItem, ensureId, groupBlocksUngroup, groupChildRefs, groupHasBox, groupItems, groupSchema, inlineGroup, itemAnchor, itemAt, itemBody, itemOffset, moveKnot, movePoint, passAimsAt, raiseFront, readArg, readKnotTitle, readTitleAt, recenter, rekind, relocate, removeAction, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, retargetPass, seatBeside, seatFree, seatShift, setAngle, setArg, setSize, setTravel, shiftEnd, shiftItem, unbindEnd, ungroupItems, writeArg, writeArgToken, writeArrowStyle, writeEngine, writeKnotTitle, writeShape, writeStyle, writeTitle, type KnotRole } from '$lib/schema/edit';
   import { genreHits } from '$lib/schema/items';
   import { refreshLibrary } from '$lib/schema/preview';
@@ -1461,11 +1461,8 @@
 
   function drawShape(kind: string) {
     try {
-      let next = kind === 'line' || kind === 'path'
-        ? insertLine(source, shownLibrary, dropView(look), kind === 'path' ? 'smooth' : 'line')
-        : insertShape(source, kind, shownLibrary, dropView(look));
-      const family = kind === 'line' || kind === 'path' ? 'arrow' : '$draw';
-      const ref = lastInFamily(next, family);
+      let next = insertShape(source, kind, shownLibrary, dropView(look));
+      const ref = lastInFamily(next, '$draw');
       if (ref) next = raiseFront(next, ref, shownLibrary);
       fault = '';
       writeYaml(next);

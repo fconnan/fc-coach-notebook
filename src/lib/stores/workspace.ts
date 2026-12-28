@@ -1,4 +1,5 @@
 import { writable, derived, get } from 'svelte/store';
+import { newUuid } from '$lib/utils/uuid';
 
 // ---------------------------------------------------------
 // Schema versioning
@@ -215,7 +216,7 @@ export function setExerciseMarkdown(id: string, content: string) {
 
 export function addExercise() {
   const page = structuredClone(DEFAULT_PAGE);
-  page.id = crypto.randomUUID();
+  page.id = newUuid();
   page.name = `Exercice ${get(pages).length + 1}`;
   page.drill = {};
   pages.update(list => [...list, page]);
@@ -228,7 +229,7 @@ export function duplicateExercise(id: string) {
   const src = get(pages).find(p => p.id === id);
   if (!src) return;
   const copy = structuredClone(src);
-  copy.id = crypto.randomUUID();
+  copy.id = newUuid();
   copy.name = `${src.name || 'Exercice'} (copie)`;
   pages.update(list => {
     const i = list.findIndex(p => p.id === id);

@@ -64,6 +64,7 @@ import { armAddress, bindAddress, currentAddress, followAddress, parseAddress, p
 import { confirmLeaveEditors } from './editorLeave';
 import { account, accountThemes, applyProfilePayload, canEdit, selectViewedProfile, viewedProfile } from './profiles';
 import type { CoachCard } from './profiles';
+import { newUuid } from '$lib/utils/uuid';
 
 const HANDLE_KEY = 'workspace_dir';
 const CURSOR_KEY = 'fctactics_ws_cursor';
@@ -1244,7 +1245,7 @@ async function readStoredPlayers(dir: Dir): Promise<StoredPlayer[]> {
 async function ensureHandlePlayer(dir: Dir, name: string, stored: StoredPlayer[]): Promise<StoredPlayer> {
   const hit = matchStoredPlayer(stored, name, new Set());
   if (hit) {
-    const id = isUuidFolder(hit.id) ? hit.id : crypto.randomUUID();
+    const id = isUuidFolder(hit.id) ? hit.id : newUuid();
     const players = await under(dir, [PLAYERS_DIR], true);
     if (hit.folder !== id) {
       try {
@@ -1257,7 +1258,7 @@ async function ensureHandlePlayer(dir: Dir, name: string, stored: StoredPlayer[]
     await writeJson(folder, 'index.json', playerIndex(id, name));
     return { folder: id, id, name };
   }
-  const id = crypto.randomUUID();
+  const id = newUuid();
   const folder = await under(dir, [PLAYERS_DIR, id], true);
   await writeJson(folder, 'index.json', playerIndex(id, name));
   const created = { folder: id, id, name };
@@ -1316,7 +1317,7 @@ async function migrateHandleIdFolders(workspace: Dir) {
       const phaseDir = await childDir(library, phaseName);
       const phase = await readJson<{ type?: string; id?: string }>(phaseDir, 'index.json');
       if (phase?.type !== PHASE_TYPE) continue;
-      const phaseId = phase.id || crypto.randomUUID();
+      const phaseId = phase.id || newUuid();
       if (!phase.id) await writeJson(phaseDir, 'index.json', { ...phase, id: phaseId });
       const principleNames: string[] = [];
       for await (const [principleName, principleHandle] of phaseDir.entries()) if (principleHandle.kind === 'directory') principleNames.push(principleName);
@@ -1324,7 +1325,7 @@ async function migrateHandleIdFolders(workspace: Dir) {
         const principleDir = await childDir(phaseDir, principleName);
         const principle = await readJson<{ type?: string; id?: string }>(principleDir, 'index.json');
         if (principle?.type !== SEANCE_TYPE) continue;
-        const principleId = principle.id || crypto.randomUUID();
+        const principleId = principle.id || newUuid();
         if (!principle.id) await writeJson(principleDir, 'index.json', { ...principle, id: principleId });
         const practiceNames: string[] = [];
         for await (const [practiceName, practiceHandle] of principleDir.entries()) if (practiceHandle.kind === 'directory') practiceNames.push(practiceName);
@@ -1332,7 +1333,7 @@ async function migrateHandleIdFolders(workspace: Dir) {
           const practiceDir = await childDir(principleDir, practiceName);
           const practice = await readJson<{ type?: string; id?: string }>(practiceDir, 'index.json');
           if (practice?.type !== EXERCISE_TYPE) continue;
-          const practiceId = practice.id || crypto.randomUUID();
+          const practiceId = practice.id || newUuid();
           if (!practice.id) await writeJson(practiceDir, 'index.json', { ...practice, id: practiceId });
           await moveHandleEntry(principleDir, practiceName, practiceId);
         }
@@ -1349,7 +1350,7 @@ async function migrateHandleIdFolders(workspace: Dir) {
       const seasonDir = await childDir(seasonsDir, seasonName);
       const season = await readJson<{ type?: string; id?: string }>(seasonDir, 'index.json');
       if (season?.type !== SEASON_TYPE) continue;
-      const seasonId = season.id || crypto.randomUUID();
+      const seasonId = season.id || newUuid();
       if (!season.id) await writeJson(seasonDir, 'index.json', { ...season, id: seasonId });
       const categoryNames: string[] = [];
       for await (const [categoryName, categoryHandle] of seasonDir.entries()) {
@@ -1359,7 +1360,7 @@ async function migrateHandleIdFolders(workspace: Dir) {
         const categoryDir = await childDir(seasonDir, categoryName);
         const category = await readJson<{ type?: string; id?: string }>(categoryDir, 'index.json');
         if (category?.type !== SEASON_CATEGORY_TYPE) continue;
-        const categoryId = category.id || crypto.randomUUID();
+        const categoryId = category.id || newUuid();
         if (!category.id) await writeJson(categoryDir, 'index.json', { ...category, id: categoryId });
         await migrateHandlePlayers(categoryDir);
         await moveHandleEntry(seasonDir, categoryName, categoryId);
@@ -2169,7 +2170,7 @@ function titledMarkdown(source: string): { text: string; label: string } | null 
 export async function createSeason(source: string): Promise<string | null> {
   const titled = titledMarkdown(source.trim().startsWith('#') ? source : `# ${source.trim()}\n`);
   if (!titled) return 'Le texte commence par un titre.';
-  const uuid = crypto.randomUUID();
+  const uuid = newUuid();
   const id = `${SEASONS_DIR}/${uuid}`;
   const doc = {
     type: SEASON_TYPE,
@@ -2197,7 +2198,7 @@ export async function createSeasonCategory(source: string): Promise<string | nul
   if (!season) return 'Ouvre une saison.';
   const titled = titledMarkdown(source.trim().startsWith('#') ? source : `# ${source.trim()}\n`);
   if (!titled) return 'Le texte commence par un titre.';
-  const id = crypto.randomUUID();
+  const id = newUuid();
   if (root && await ensureAccess(true)) {
     const parent = await under(root, season.id.split('/'), true);
     const dir = await childDir(parent, id, true);
@@ -2623,7 +2624,7 @@ export async function saveEvaluation(playerId: string, date: string, markdown: s
 export async function createTheme(markdown: string): Promise<string | null> {
   const titled = titledMarkdown(markdown);
   if (!titled) return 'Le texte commence par un titre.';
-  const themeId = crypto.randomUUID();
+  const themeId = newUuid();
   if (root && await ensureAccess(true)) {
     const parent = await under(root, [THEMES_DIR], true);
     const folder = await childDir(parent, themeId, true);
@@ -2647,7 +2648,7 @@ export async function createThemeSession(markdown: string): Promise<string | nul
   if (!theme) return 'Ouvre une phase.';
   const titled = titledMarkdown(markdown);
   if (!titled) return 'Le texte commence par un titre.';
-  const sessionId = crypto.randomUUID();
+  const sessionId = newUuid();
   if (root && await ensureAccess(true)) {
     const themeDir = await under(root, [THEMES_DIR, theme.id]);
     const sessionDir = await childDir(themeDir, sessionId, true);
@@ -2897,7 +2898,7 @@ async function principleDir(sessionId: string): Promise<Dir | null> {
 async function writePracticeHandle(dir: Dir, markdown: string): Promise<{ id: string } | { error: string }> {
   const title = markdownTitle(markdown);
   if (!title) return { error: 'Le texte commence par un titre.' };
-  const id = crypto.randomUUID();
+  const id = newUuid();
   const child = await childDir(dir, id, true);
   await writeJson(child, 'index.json', { type: EXERCISE_TYPE, id });
   await writeText(child, 'content.md', markdown);

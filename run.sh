@@ -28,21 +28,15 @@ function backup {
 }
 
 function deploy {
+    set -x
     local host=${DEPLOY_HOST:-francois@pi5}
     local dir=${DEPLOY_DIR:-dev/fc-coach-notebook}
-    local repo=${DEPLOY_DATA_REPO:-git@github.com:pconnan/data-coaching.git}
     set -o pipefail
     cd "$(dirname "${BASH_SOURCE[0]}")"
     tar --exclude-from=.dockerignore -czf - . | ssh "$host" "set -e
-        data=~/fc/data/apps/fc-coach-notebook/data
         rm -rf ~/$dir/app
-        mkdir -p ~/$dir/app ~/fc/data/apps/fc-coach-notebook
+        mkdir -p ~/$dir/app
         tar -xzf - -C ~/$dir/app
-        if [ -d \$data/.git ]; then
-            $(_data_sync_sh '$data')
-        else
-            GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=accept-new' git clone $repo \$data
-        fi
         ~/fc/home_pi5/docker/run.sh up -d --build fc-coach-notebook
         docker image prune -f"
     echo "http://pi5:3200"

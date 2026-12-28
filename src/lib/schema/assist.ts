@@ -273,27 +273,6 @@ function givenArgs(args?: Record<string, string | number>): Record<string, strin
   return out;
 }
 
-/** Ligne ou chemin : une flèche de dessin `arrow.line`. */
-export function insertLine(
-  source: string,
-  library: LibraryEntry[],
-  view: { x: number; y: number; span?: number } | null | undefined,
-  curve: 'line' | 'smooth'
-): string {
-  const entry = library.find(item => item.id === 'arrow.line');
-  if (!entry) return source;
-  const at = dropAt(source, library, view);
-  const reach = insertReach(entry, source, library);
-  const body: Record<string, unknown> = {
-    p: { x: at.x, y: at.y },
-    to: { x: at.x + reach, y: at.y },
-    curve,
-    head: 'end'
-  };
-  if (curve === 'smooth') body.via = [{ x: at.x + 1.5, y: at.y + 1 }];
-  return rewrite(source, doc => writeCall(doc, entry.id, library, body));
-}
-
 /** Insère l’élément choisi. Un objet se pose au centre de la zone affichée. */
 export function insertElement(
   source: string,

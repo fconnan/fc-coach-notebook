@@ -557,6 +557,11 @@ function callTag(ref: string): string {
   return ref.split('/').filter(Boolean).pop() || '';
 }
 
+/** Un tracé `$draw`, pas une flèche dont le nom finit par `line`. */
+function drawnShape(ref: string): boolean {
+  return ref.split('/').includes('$draw');
+}
+
 function readBind(node: unknown): { link: string; at: string } | null {
   if (!isMap(node)) return null;
   const link = node.get('link', true);
@@ -883,7 +888,7 @@ function shapeEndIndex(tag: string, attrs: Record<string, string>, end: EndName)
 function writeShapeEnd(source: string, ref: string, end: EndName, x: number, y: number, bind?: KnotBind): string {
   const tag = callTag(ref);
   const shape = readShape(source, ref);
-  if (!shape || !SHAPE_ENDS.has(tag)) return source;
+  if (!drawnShape(ref) || !shape || !SHAPE_ENDS.has(tag)) return source;
   const index = shapeEndIndex(tag, shape.attrs, end);
   let next = index < 0 ? source : writeShape(source, ref, moveShapeKnot(tag, shape.attrs, index, x, y));
   const key = end === 'start' ? 'from' : 'to';
@@ -894,7 +899,7 @@ function writeShapeEnd(source: string, ref: string, end: EndName, x: number, y: 
 
 function writeCallEnd(source: string, ref: string, end: EndName, x: number, y: number, bind?: KnotBind): string {
   const tag = callTag(ref);
-  if (SHAPE_ENDS.has(tag)) return writeShapeEnd(source, ref, end, x, y, bind);
+  if (drawnShape(ref) && SHAPE_ENDS.has(tag)) return writeShapeEnd(source, ref, end, x, y, bind);
   if (end === 'start' && /\/actions\/\d+\//.test(ref)) {
     const player = ref.replace(/\/actions\/\d+\/[^/]+$/, '');
     return movePoint(source, player, x, y);
@@ -937,7 +942,7 @@ export function unbindEnd(source: string, ref: string, end: EndName, point?: { x
     const spot = point || { x: 0, y: 0 };
     return retargetPass(source, ref, spot);
   }
-  if (SHAPE_ENDS.has(callTag(bond.holder))) {
+  if (drawnShape(bond.holder) && SHAPE_ENDS.has(callTag(bond.holder))) {
     const key = bond.holderEnd === 'start' ? 'from' : 'to';
     return dropShapeKey(source, bond.holder, key) ?? source;
   }
@@ -1312,7 +1317,7 @@ function shapeToken(key: string, value: string): string {
 
 function readShapeMap(source: string, ref: string): { tag: string; attrs: Record<string, string> } | null {
   const tag = ref.split('/').filter(Boolean).pop() || '';
-  if (!isSvgTag(tag)) return null;
+  if (!drawnShape(ref) || !isSvgTag(tag)) return null;
   const doc = parseDocument(source);
   if (doc.errors.length) return null;
   const node = argsOf(nodeAt(doc, ref));

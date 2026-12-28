@@ -99,6 +99,14 @@ assert.match(formatted, /p: \{ x: 3, y: 13\.2 \}/);
 assert.equal(formatted.includes('object:'), false);
 assert.equal(formatSchema(formatted), formatted);
 
+const straight = insertShape(source, 'line', [], { x: 0, y: 0 });
+const lineItem = parse(straight) as { items: [unknown, { $draw: Array<{ line: { x1: number; y1: number; x2: number; y2: number; stroke: string } }> }] };
+assert.equal(typeof lineItem.items[1].$draw[0].line.x1, 'number');
+assert.equal(typeof lineItem.items[1].$draw[0].line.x2, 'number');
+assert.equal(lineItem.items[1].$draw[0].line.stroke, '#ffffff');
+assert.equal(straight.includes('arrow:'), false);
+assert.equal(straight.includes('head:'), false);
+
 const curved = insertShape(source, 'path', [], { x: 0, y: 0 });
 const pathItem = parse(curved) as { items: [unknown, { $draw: Array<{ path: { d: string; curve: string } }> }] };
 assert.equal(pathItem.items[1].$draw[0].path.curve, 'smooth');
