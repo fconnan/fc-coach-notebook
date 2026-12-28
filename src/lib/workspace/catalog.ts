@@ -173,6 +173,7 @@ export const COMPONENTS_DIR = 'components';
 
 export const COMPONENT_FAMILIES: { id: string; label: string }[] = [
   { id: 'pitches', label: 'Terrains' },
+  { id: 'bandes', label: 'Bandes' },
   { id: 'players', label: 'Joueurs' },
   { id: 'equipment', label: 'Matériel' },
   { id: 'setups', label: 'Dispositifs' },

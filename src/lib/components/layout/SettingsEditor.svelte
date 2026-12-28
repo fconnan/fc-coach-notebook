@@ -243,12 +243,23 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     try { return readSettings(parse(text)); } catch { return null; }
   }
 
+  function faultOf(text: string): string {
+    try {
+      const value = parse(text);
+      if (readSettings(value)) return '';
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return 'Réglages illisibles : le fichier n’est pas un objet YAML.';
+      return 'Réglages illisibles : une clé ou une valeur n’est pas reconnue.';
+    } catch (error) {
+      return `Réglages illisibles : ${error instanceof Error ? error.message : 'YAML invalide'}.`;
+    }
+  }
+
   function adopt(text: string) {
     const parsed = read(text);
     yaml = text;
     refreshHistory();
     if (!parsed) {
-      fault = 'Réglages illisibles.';
+      fault = faultOf(text);
       return;
     }
     fault = '';
@@ -429,7 +440,7 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     if (saving) return false;
     const parsed = read(yaml);
     if (!parsed) {
-      fault = 'Réglages illisibles.';
+      fault = faultOf(yaml);
       return false;
     }
     saving = true;

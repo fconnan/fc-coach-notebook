@@ -148,7 +148,7 @@ function prefixGenre(type: string): ElementGenre {
   if (type === 'player') return 'player';
   const head = type.split('.')[0];
   if (head === 'setup') return 'shape';
-  if (head === 'equipement') return 'object';
+  if (head === 'equipement' || head === 'bande') return 'object';
   if (
     head === 'zone' || head === 'formation' || head === 'shape' || head === 'object'
     || head === 'pitch' || head === 'arrow' || head === 'player' || head === 'sample'

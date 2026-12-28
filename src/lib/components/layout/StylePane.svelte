@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { LineDash, ShapeStyle } from '$lib/schema/shapeStyle';
   import StyleList from './StyleList.svelte';
+  import ColorSwatches from './ColorSwatches.svelte';
 
   let {
     style,
@@ -43,6 +44,7 @@
       </label>
       <input type="color" value={style.fill || '#ffffff'} aria-label="Fond" oninput={(event) => onfield('style.fill', color(event), true)} />
     </div>
+    <ColorSwatches value={style.fill || ''} onpick={(next) => onfield('style.fill', next, true)} />
     <label class="slider">
       <span>Opacité</span>
       <input type="range" min="0" max="1" step="0.01" value={style.fillOpacity} aria-label="Opacité" oninput={(event) => onfield('style.fillOpacity', number(event), true)} />
@@ -57,6 +59,7 @@
       </label>
       <input type="color" value={style.stroke || '#111827'} aria-label="Ligne" oninput={(event) => onfield('style.stroke', color(event), true)} />
     </div>
+    <ColorSwatches value={style.stroke || ''} onpick={(next) => onfield('style.stroke', next, true)} />
     <div class="row">
       <select aria-label="Trait" value={style.dash} onchange={(event) => onfield('style.dash', event.currentTarget.value, false)}>
         {#each dashes as item (item.value)}

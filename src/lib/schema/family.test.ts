@@ -73,7 +73,7 @@ assert.equal(library.has('object.ball'), false);
 assert.equal(library.has('equipement.ball'), true);
 assert.deepEqual(
   [...library.values()].filter(item => baseId(item.doc) === 'object').map(item => item.id).sort(),
-  ['arrow', 'equipement', 'formation', 'pitch', 'player', 'sample', 'setup', 'zone']
+  ['arrow', 'bande', 'equipement', 'formation', 'pitch', 'player', 'sample', 'setup', 'zone']
 );
 assert.equal(library.has('line'), false);
 assert.equal(library.get('arrow.line')?.id, 'arrow.line');

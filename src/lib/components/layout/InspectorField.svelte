@@ -5,6 +5,7 @@
   import { previewGround } from '$lib/schema/svg';
   import { listToken, parseNumbers } from '$lib/schema/parameters';
   import type { InspectorField } from './inspector';
+  import ColorSwatches from './ColorSwatches.svelte';
 
   let {
     field,
@@ -158,11 +159,14 @@
     </span>
   </div>
 {:else if field.kind === 'color'}
-  <div class="field">
+  <div class="field color-field">
     <span class="name">{field.label}</span>
-    <span class="color">
-      <input type="color" value={colorValue} aria-label={field.label} oninput={pickColor} />
-      <button type="button" class:on={!field.value} onclick={clearColor}>Aucun</button>
+    <span class="color-stack">
+      <span class="color">
+        <input type="color" value={colorValue} aria-label={field.label} oninput={pickColor} />
+        <button type="button" class:on={!field.value} onclick={clearColor}>Aucun</button>
+      </span>
+      <ColorSwatches value={colorValue} onpick={(color) => onfield(field.id, color, true)} />
     </span>
   </div>
 {:else}
@@ -238,10 +242,16 @@
     margin: 0;
   }
   .factor,
-  .numbers {
+  .numbers,
+  .color-field {
     flex-direction: column;
     align-items: stretch;
     gap: 0.45rem;
+  }
+  .color-stack {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
   }
   .numbers .name {
     flex: none;

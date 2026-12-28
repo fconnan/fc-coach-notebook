@@ -1,5 +1,5 @@
 /** Familles posées sur `object`. L’ordre d’écriture est `$block.order`, pas cette liste. */
-export const FAMILIES = ['pitch', 'zone', 'setup', 'formation', 'equipement', 'player', 'arrow', 'sample'] as const;
+export const FAMILIES = ['pitch', 'bande', 'zone', 'setup', 'formation', 'equipement', 'player', 'arrow', 'sample'] as const;
 
 export type FamilyName = (typeof FAMILIES)[number];
 
@@ -15,6 +15,7 @@ export const BLOCK_REPEAT = '$repeat';
 /** Rangs écrits dans les fichiers racine. La lecture préfère `$block.order`. */
 export const BLOCK_ORDER: Record<string, number> = {
   pitch: 1,
+  bande: 1,
   zone: 2,
   setup: 3,
   formation: 4,

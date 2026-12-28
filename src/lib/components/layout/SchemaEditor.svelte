@@ -3,7 +3,7 @@
   import { onDestroy, tick, untrack, type Snippet } from 'svelte';
   import { get } from 'svelte/store';
   import { readSchema } from '$lib/schema/layout';
-  import { insertElement, insertShape, pitchOfSource } from '$lib/schema/assist';
+  import { insertElement, insertShape, nextPlayer, pitchOfSource } from '$lib/schema/assist';
   import { actionAimsPlayer, addAction, addVia, appendBody, blankCopiedPlayer, clearArg, cloneItem, ensureId, groupBlocksUngroup, groupChildRefs, groupHasBox, groupItems, groupSchema, inlineGroup, itemAnchor, itemAt, itemBody, itemOffset, moveKnot, movePoint, passAimsAt, raiseFront, readArg, readKnotTitle, readTitleAt, recenter, rekind, relocate, removeAction, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, retargetPass, seatBeside, seatFree, seatShift, setAngle, setArg, setSize, setTravel, shiftEnd, shiftItem, unbindEnd, ungroupItems, writeArg, writeArgToken, writeArrowStyle, writeEngine, writeKnotTitle, writeShape, writeStyle, writeTitle, type KnotRole } from '$lib/schema/edit';
   import { genreHits } from '$lib/schema/items';
   import { refreshLibrary } from '$lib/schema/preview';
@@ -1425,6 +1425,10 @@
       if (picked) lockItem(picked, value === 'true');
       return;
     }
+    if (id === 'place:hidden' && picked) {
+      commitYaml(value === 'true' ? writeArg(current, picked, 'hidden', 'true') : clearArg(current, picked, 'hidden'), field);
+      return;
+    }
     if (id === 'place:title') {
       commitTitle(value, heading.dx, heading.dy);
       return;
@@ -1518,7 +1522,15 @@
       let next = insertElement(text, entry, shownLibrary, dropView(at), paletteArgs(text, ref, entry));
       const created = lastInFamily(next, callAt(ref)?.family || entry.id.split('.')[0] || '');
       if (!created) return null;
-      if (kind === 'player') next = blankCopiedPlayer(text, ref, next, created);
+      if (kind === 'player') {
+        next = blankCopiedPlayer(text, ref, next, created);
+        const raw = readArg(text, ref, 'name');
+        const cloned = Number(raw);
+        if (raw && Number.isInteger(cloned) && cloned > 0) {
+          const team = playerTeam(text, ref, entry);
+          next = setArg(next, created, 'name', String(nextPlayer(text, team, team, cloned + 1)));
+        }
+      }
       next = raiseFront(next, created, shownLibrary);
       return { source: next, ref: created };
     }

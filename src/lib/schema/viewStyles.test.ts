@@ -8,7 +8,7 @@ import { DEFAULT_PITCH, DEFAULT_PITCHES, DEFAULT_PROPERTIES, DEFAULT_SHORTCUTS, 
 const display = { ...DEFAULT_DISPLAY };
 
 const speed = { ...ACTION_SPEED };
-const look = { pitch: DEFAULT_PITCH, pitches: DEFAULT_PITCHES };
+const look = { pitch: DEFAULT_PITCH, pitches: DEFAULT_PITCHES, colors: [] };
 
 assert.equal(readSettings(null), null);
 assert.equal(readSettings({ params: {}, extra: true }), null);
@@ -86,6 +86,8 @@ assert.equal(readSettings(parse(formatSettings(blank!)))?.styles[0].fill, null);
 assert.equal(readSettings({ speed: { run: 0 } }), null);
 assert.equal(readSettings({ speed: { run: -2 } }), null);
 assert.equal(readSettings({ speed: { hop: 8 } }), null);
+assert.equal(readSettings({ speed: { 'arrow.run': 7, 'arrow.dribble': 5, 'arrow.pass': 14, 'arrow.shoot': 20 } })?.speed.run, 7);
+assert.equal(readSettings({ speed: { 'arrow.run': 7 } })?.speed.pass, ACTION_SPEED.pass);
 assert.equal(readSettings({ speed: 8 }), null);
 const paced = readSettings({ speed: { run: 8 } });
 assert.equal(paced?.speed.run, 8);

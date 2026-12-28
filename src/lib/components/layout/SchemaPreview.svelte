@@ -296,8 +296,9 @@
   const trackShown = $derived(track ?? trackBase);
   const pace = $derived($settings.speed);
   const pageDoc = $derived.by(() => {
-    if (!source) return null;
-    try { return readSchema(source); } catch { return null; }
+    const text = source || preview?.source;
+    if (!text) return null;
+    try { return readSchema(text); } catch { return null; }
   });
   let cameraPpm = $state(0);
   const session = $derived(styledSession($settings, pageDoc));

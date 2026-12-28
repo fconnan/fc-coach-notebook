@@ -54,6 +54,8 @@ function loadLibrary(): Promise<LibraryEntry[]> {
 
 export interface ExercisePreview {
   duration: number;
+  /** YAML chargé, pour `look.pitch` des vignettes compactes. */
+  source?: string;
   measure: (session?: ParamSession, speed?: Partial<ActionSpeed>) => { duration: number };
   render: (time: number, picks?: boolean, overlay?: TrajectoryOverlay, session?: ParamSession, speed?: Partial<ActionSpeed>, display?: DisplaySize) => string;
   picture: (time: number, picks?: boolean, overlay?: TrajectoryOverlay, session?: ParamSession, speed?: Partial<ActionSpeed>, display?: DisplaySize) => { svg: string; titles: PlacedTitle[] };
@@ -109,8 +111,8 @@ export async function liveExercisePreview(source: string, at = '', id = '', libr
   return {
     duration: scene.duration,
     measure: measureOf(doc, names),
-    picture: (time, picks, _overlay, session, speed, display) => pictureOf(buildScene(doc, names, time, session, speed, 'dark', false, display), picks),
-    render: (time, picks, _overlay, session, speed, display) => svgOf(buildScene(doc, names, time, session, speed, 'dark', false, display), picks),
+    picture: (time, picks, _overlay, session, speed, display) => pictureOf(buildScene(doc, names, time, session, speed, 'dark', false, display, false, Boolean(picks)), picks),
+    render: (time, picks, _overlay, session, speed, display) => svgOf(buildScene(doc, names, time, session, speed, 'dark', false, display, false, Boolean(picks)), picks),
     scene: (time = 0, session, speed, display, mode: PaintMode = 'dark') => buildScene(doc, names, time, session, speed, mode, false, display, mode === 'light')
   };
 }
@@ -126,14 +128,16 @@ export async function loadExercisePreview(at: string, id = '', library?: Library
   library = loaded;
   const body = await response.json() as { source?: string; error?: string };
   if (!response.ok) throw new Error(body.error || 'Schéma illisible');
-  const doc = readSchema(body.source || await readPracticeSchema());
+  const source = body.source || await readPracticeSchema();
+  const doc = readSchema(source);
   const names = libraryFor(at || id, library, at ? `${at}/schema.yaml` : '');
   const scene = buildScene(doc, names, 0, 0);
   return {
     duration: scene.duration,
+    source,
     measure: measureOf(doc, names),
-    picture: (time, picks, _overlay, session, speed, display) => pictureOf(buildScene(doc, names, time, session, speed, 'dark', false, display), picks),
-    render: (time, picks, _overlay, session, speed, display) => svgOf(buildScene(doc, names, time, session, speed, 'dark', false, display), picks),
+    picture: (time, picks, _overlay, session, speed, display) => pictureOf(buildScene(doc, names, time, session, speed, 'dark', false, display, false, Boolean(picks)), picks),
+    render: (time, picks, _overlay, session, speed, display) => svgOf(buildScene(doc, names, time, session, speed, 'dark', false, display, false, Boolean(picks)), picks),
     scene: (time = 0, session, speed, display, mode: PaintMode = 'dark') => buildScene(doc, names, time, session, speed, mode, false, display, mode === 'light')
   };
 }

@@ -135,6 +135,8 @@ export interface AppSettings {
   logo: string;
   /** Vignettes du bilan sur une ligne. */
   columns: number;
+  /** Couleurs ajoutées à la palette, en plus des équipes et du mannequin. */
+  colors: string[];
 }
 
 function copyPitches(list: PitchStyle[]): PitchStyle[] {
@@ -155,10 +157,20 @@ const EMPTY: AppSettings = {
   properties: copyProperties(DEFAULT_PROPERTIES),
   shortcuts: copyShortcuts(DEFAULT_SHORTCUTS),
   logo: '',
-  columns: DEFAULT_COLUMNS
+  columns: DEFAULT_COLUMNS,
+  colors: []
 };
 
 const SPEED_KEYS = ['run', 'dribble', 'pass', 'shoot'] as const;
+
+function speedKey(key: string): (typeof SPEED_KEYS)[number] | null {
+  if ((SPEED_KEYS as readonly string[]).includes(key)) return key as (typeof SPEED_KEYS)[number];
+  if (key.startsWith('arrow.')) {
+    const leaf = key.slice(6);
+    if ((SPEED_KEYS as readonly string[]).includes(leaf)) return leaf as (typeof SPEED_KEYS)[number];
+  }
+  return null;
+}
 
 function readSpeed(value: unknown): ActionSpeed | null {
   const speed = { ...ACTION_SPEED };
@@ -166,15 +178,27 @@ function readSpeed(value: unknown): ActionSpeed | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
   for (const key of Object.keys(raw)) {
-    if (!(SPEED_KEYS as readonly string[]).includes(key)) return null;
+    if (!speedKey(key)) return null;
   }
-  for (const key of SPEED_KEYS) {
-    if (raw[key] === undefined) continue;
-    const item = raw[key];
+  for (const [key, item] of Object.entries(raw)) {
+    const name = speedKey(key);
+    if (!name) return null;
     if (typeof item !== 'number' || !Number.isFinite(item) || item <= 0) return null;
-    speed[key] = item;
+    speed[name] = item;
   }
   return speed;
+}
+
+function readColors(value: unknown): string[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return null;
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string' || !/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(item.trim())) return null;
+    const color = item.trim();
+    if (!out.some(seen => seen.toLowerCase() === color.toLowerCase())) out.push(color);
+  }
+  return out;
 }
 
 function readDisplay(value: unknown): DisplaySize | null {
@@ -519,7 +543,7 @@ function readPitchName(value: unknown, styles: PitchStyle[]): string | null {
 export function readSettings(value: unknown): AppSettings | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'display' && key !== 'pitch' && key !== 'pitches' && key !== 'properties' && key !== 'shortcuts' && key !== 'logo' && key !== 'columns')) return null;
+  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'display' && key !== 'pitch' && key !== 'pitches' && key !== 'properties' && key !== 'shortcuts' && key !== 'logo' && key !== 'columns' && key !== 'colors')) return null;
   const logo = readLogo(raw.logo);
   if (logo === null) return null;
   const columns = readColumns(raw.columns);
@@ -554,7 +578,9 @@ export function readSettings(value: unknown): AppSettings | null {
   if (properties === null) return null;
   const shortcuts = readShortcuts(raw.shortcuts);
   if (shortcuts === null) return null;
-  return { params, toolbar, styles, pitch, pitches, speed, display, properties, shortcuts, logo, columns };
+  const colors = readColors(raw.colors);
+  if (colors === null) return null;
+  return { params, toolbar, styles, pitch, pitches, speed, display, properties, shortcuts, logo, columns, colors };
 }
 
 function readColumns(value: unknown): number | null {
@@ -643,6 +669,7 @@ export function formatSettings(settings: AppSettings): string {
   root.set('shortcuts', writeShortcuts(settings.shortcuts ?? DEFAULT_SHORTCUTS));
   if (settings.logo) root.set('logo', settings.logo);
   if (settings.columns && settings.columns !== DEFAULT_COLUMNS) root.set('columns', settings.columns);
+  if (settings.colors?.length) root.set('colors', settings.colors);
   doc.contents = root;
   let next = doc.toString({ lineWidth: 0 });
   if (!next.endsWith('\n')) next += '\n';
@@ -688,7 +715,8 @@ function copySettings(value: AppSettings): AppSettings {
     properties: copyProperties(value.properties ?? DEFAULT_PROPERTIES),
     shortcuts: copyShortcuts(value.shortcuts ?? DEFAULT_SHORTCUTS),
     logo: value.logo || '',
-    columns: value.columns || DEFAULT_COLUMNS
+    columns: value.columns || DEFAULT_COLUMNS,
+    colors: [...(value.colors || [])]
   };
 }
 
@@ -702,7 +730,7 @@ function loadSettings(): AppSettings {
       const legacy = readLegacy(JSON.parse(sessionStorage.getItem(LEGACY) || 'null'));
       if (Object.keys(legacy).length) {
         sessionStorage.removeItem(LEGACY);
-        return copySettings({ params: legacy, toolbar: [], styles: [], pitch: EMPTY.pitch, pitches: copyPitches(EMPTY.pitches), speed: { ...ACTION_SPEED }, display: { ...DEFAULT_DISPLAY }, properties: copyProperties(DEFAULT_PROPERTIES), shortcuts: copyShortcuts(DEFAULT_SHORTCUTS), logo: '', columns: DEFAULT_COLUMNS });
+        return copySettings({ params: legacy, toolbar: [], styles: [], pitch: EMPTY.pitch, pitches: copyPitches(EMPTY.pitches), speed: { ...ACTION_SPEED }, display: { ...DEFAULT_DISPLAY }, properties: copyProperties(DEFAULT_PROPERTIES), shortcuts: copyShortcuts(DEFAULT_SHORTCUTS), logo: '', columns: DEFAULT_COLUMNS, colors: [] });
       }
     }
     return current;

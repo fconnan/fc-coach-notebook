@@ -31,6 +31,7 @@ function baseCalls(category: ToolbarCategory, library: LibraryEntry[]): ToolbarC
   return library
     .filter(entry => entry.doc.hidden !== true && (
       entry.id === prefix || entry.id.startsWith(`${prefix}.`) || genreOf(entry.id, byId) === prefix
+      || (prefix === 'pitch' && (entry.id === 'bande' || entry.id.startsWith('bande.')))
     ))
     .sort((a, b) => a.id.localeCompare(b.id, 'fr'))
     .map(entry => ({ [entry.id]: {} }));

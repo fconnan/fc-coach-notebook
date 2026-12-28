@@ -167,7 +167,7 @@ function inheritOf(doc: SchemaDoc): { type: string; args: CallArgs } | null {
   return call;
 }
 
-const FAMILY_KIND = new Set(['object', 'pitch', 'shape', 'setup', 'equipement', 'formation', 'zone', 'player', 'arrow', 'sample']);
+const FAMILY_KIND = new Set(['object', 'pitch', 'bande', 'shape', 'setup', 'equipement', 'formation', 'zone', 'player', 'arrow', 'sample']);
 
 function familyKind(id: string): string {
   const head = elementKind(id);

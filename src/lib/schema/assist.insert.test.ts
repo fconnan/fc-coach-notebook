@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
-import { folderEntries, insertElement } from './assist';
+import { folderEntries, insertElement, nextPlayer } from './assist';
 import { blankCopiedPlayer } from './edit';
 import type { LibraryEntry } from './types';
 
@@ -94,6 +94,7 @@ const nextBlue = parse(insertElement(numbered, player, [], { x: 8, y: 0 }, { tea
 const nextRed = parse(insertElement(numbered, player, [], { x: 8, y: 0 }, { team: 'red' })) as PlayerDoc;
 assert.equal(nextBlue.items[0].player[2].team, 'blue');
 assert.equal(nextBlue.items[0].player[2].name, 2);
+assert.equal(nextPlayer(numbered, 'blue', 'blue', 2), 2);
 const bare = `version: fccn-schema:1
 items:
   - player:
@@ -229,5 +230,20 @@ assert.equal(paint.items[0].equipement[0].ball.post, '#ff0000');
 assert.equal(paint.items[0].equipement[0].ball.net, '#d04343');
 assert.match(painted, /fill: "#da5d5d"/);
 assert.match(painted, /post: "#ff0000"/);
+
+const bande: LibraryEntry = {
+  id: 'bande.large',
+  name: 'large',
+  type: 'bande',
+  dir: 'components/bandes',
+  file: 'large.yaml',
+  doc: { unique: true },
+  svgs: []
+};
+const fine: LibraryEntry = { ...bande, id: 'bande.fine', name: 'fine', file: 'fine.yaml' };
+const banded = parse(insertElement(insertElement(source, bande, [bande, fine]), fine, [bande, fine])) as {
+  items: Array<{ bande?: string[]; pitch?: string[] }>;
+};
+assert.deepEqual(banded.items.find(item => item.bande)?.bande, ['fine']);
 
 console.log('assist insert ok');

@@ -176,7 +176,7 @@
   .group:hover, .tile:hover, .settings:hover { background: var(--hover-bg); }
   .tiles {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(2.7rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr));
     gap: 0.28rem;
     padding: 0.1rem 0.15rem 0.45rem;
   }
@@ -190,7 +190,7 @@
     background: #f4f5f7;
     color: var(--color-heading);
     cursor: pointer;
-    padding: 8%;
+    padding: 4%;
   }
   .preview {
     display: flex;

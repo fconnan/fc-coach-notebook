@@ -140,7 +140,7 @@ function declaredTeam(entry: LibraryEntry): string {
 }
 
 /** Prochain numéro libre de cette équipe. Une équipe sans numéro écrit compte pour `fallback`. */
-function nextPlayer(source: string, team: string, fallback = 'blue'): number {
+export function nextPlayer(source: string, team: string, fallback = 'blue', start = 1): number {
   let doc: SchemaDoc = {};
   try { doc = readSchema(source); } catch { /* 1 */ }
   const used = new Set<number>();
@@ -162,7 +162,7 @@ function nextPlayer(source: string, team: string, fallback = 'blue'): number {
     }
   };
   walk(doc);
-  let number = 1;
+  let number = Number.isInteger(start) && start > 0 ? start : 1;
   while (used.has(number)) number += 1;
   return number;
 }
@@ -284,6 +284,9 @@ export function insertElement(
   if (entry.doc.hidden === true) return source;
   const names = libraryMap([entry, ...library]);
   const behavior = behaviorOf(entry.doc, names);
+  if (inheritedValue(entry, names, 'unique') === true) {
+    return rewrite(source, doc => writeCall(doc, entry.id, library, null, true));
+  }
   if (genreOf(entry.id, names) === 'zone') {
     const at = dropAt(source, library, view);
     const body = { ...zoneBody(at.x, at.y, view?.span || 0), ...givenArgs(args) };

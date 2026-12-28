@@ -210,6 +210,7 @@ function layoutGroup(input: InspectorInput): InspectorGroup {
     fields.push({ id: 'place:mirror', label: 'Retournement', kind: 'bool', value: args.mirror === true || args.mirror === 'true' ? 'true' : 'false' });
   }
   if (!input.page) {
+    fields.push({ id: 'place:hidden', label: 'Masquer', kind: 'bool', value: input.args?.hidden === true || input.args?.hidden === 'true' ? 'true' : 'false' });
     fields.push({ id: 'place:lock', label: 'Verrou', kind: 'bool', value: input.locked ? 'true' : 'false' });
     fields.push({ id: 'place:title', label: 'Titre', kind: 'text', value: input.title });
     fields.push({ id: 'place:dx', label: 'Décalage x', kind: 'number', value: String(input.dx), step: 0.1 });

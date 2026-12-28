@@ -666,6 +666,8 @@ export interface Scene {
   /** Textes peints hors du dessin, pour qu’ils ne tournent pas avec la vue. */
   titles?: PlacedTitle[];
   error?: string;
+  /** Objets masqués, encore dessinés en édition. */
+  hiddenRefs?: Set<string>;
 }
 
 export interface PlacedBall {
