@@ -16,8 +16,12 @@ export function coachInitial(name: string): string {
 
 /** Encre lisible sur le fond de l’avatar. */
 export function avatarInk(color: string): string {
-  const value = Number.parseInt(color.slice(1), 16);
-  if (!Number.isFinite(value)) return '#1f2937';
+  const hex = color.trim();
+  const full = /^#[0-9a-fA-F]{3}$/.test(hex)
+    ? `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`
+    : /^#[0-9a-fA-F]{8}$/.test(hex) ? hex.slice(0, 7) : hex;
+  const value = Number.parseInt(full.slice(1), 16);
+  if (!/^#[0-9a-fA-F]{6}$/.test(full) || !Number.isFinite(value)) return '#1f2937';
   const red = (value >> 16) & 255;
   const green = (value >> 8) & 255;
   const blue = value & 255;

@@ -8,7 +8,7 @@ import { DEFAULT_PITCH, DEFAULT_PITCHES, DEFAULT_PROPERTIES, DEFAULT_SHORTCUTS, 
 const display = { ...DEFAULT_DISPLAY };
 
 const speed = { ...ACTION_SPEED };
-const look = { pitch: DEFAULT_PITCH, pitches: DEFAULT_PITCHES, colors: [] };
+const look = { pitch: DEFAULT_PITCH, pitches: DEFAULT_PITCHES, colors: [], hiddenColors: [] };
 
 assert.equal(readSettings(null), null);
 assert.equal(readSettings({ params: {}, extra: true }), null);
@@ -108,7 +108,21 @@ assert.deepEqual(readSettings(parse(formatSettings(wide!)))?.display, { width: 8
 
 assert.equal(readSettings({ pitch: 'tacti.app' })?.pitch, 'tacti.app');
 assert.equal(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stripe: '#223344', shade: '#334455', lines: 0, ink: '#ffffff' }] })?.pitches[0].lines, 0);
+assert.equal(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stripe: '#223344', shade: '#334455', lines: 0, ink: '#ffffff' }] })?.pitches[0].foot8, false);
+assert.equal(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stripe: '#223344', shade: '#334455', lines: 0, ink: '#ffffff' }] })?.pitches[0].trace, '#1e3a8a');
+assert.equal(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stripe: '#223344', shade: '#334455', lines: 0, ink: '#ffffff' }] })?.pitches[0].goal, '#ffffff');
+assert.equal(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stripe: '#223344', shade: '#334455', lines: 0, ink: '#ffffff' }] })?.pitches[0].buts, true);
+assert.equal(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stripe: '#223344', shade: '#334455', lines: 0, ink: '#ffffff', buts: false }] })?.pitches[0].buts, false);
+assert.match(formatSettings(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stripe: '#223344', shade: '#334455', lines: 0, ink: '#ffffff', buts: false }] })!), /buts: false/);
+assert.equal(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stripe: '#223344', shade: '#334455', lines: 0, ink: '#243128', goal: '#ff0000' }] })?.pitches[0].goal, '#ff0000');
+assert.equal(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stripe: '#223344', shade: '#334455', lines: 0, ink: '#ffffff', foot8: true, trace: '#1e3a8a' }] })?.pitches[0].foot8, true);
+assert.match(formatSettings(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stripe: '#223344', shade: '#334455', lines: 0, ink: '#ffffff', foot8: true, trace: '#1e3a8a' }] })!), /foot8: true/);
+assert.match(formatSettings(readSettings({ pitches: [{ name: 'pelouse', around: '#112233', stripe: '#223344', shade: '#334455', lines: 0, ink: '#243128', goal: '#ff0000' }] })!), /goal: ["']?#ff0000/);
+assert.match(formatSettings(readSettings({ pitches: [{ name: 'pelouse', around: '#11223388', stripe: '#223344', shade: '#334455', lines: 0, ink: '#ffffff' }] })!), /around: ["']?#11223388/);
 assert.equal(readSettings({ pitches: [{ name: 'bad', around: 'green', stripe: '#223344', shade: '#334455', lines: 1, ink: '#ffffff' }] }), null);
+assert.match(formatSettings(readSettings({})!), /^version: fccn-settings:1$/m);
+assert.equal(readSettings({ version: 'fccn-settings:1' })?.pitch, DEFAULT_PITCH);
+assert.equal(readSettings({ version: 'fccn-settings:0' }), null);
 assert.match(formatSettings(readSettings({})!), /pitch: tactical-board/);
 assert.equal(readSettings({ logo: 'https://vernfoot.fr/logo.jpg' })?.logo, 'https://vernfoot.fr/logo.jpg');
 assert.equal(readSettings({ logo: 'javascript:alert(1)' }), null);

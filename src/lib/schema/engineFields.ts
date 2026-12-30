@@ -29,6 +29,7 @@ const CATEGORIES: Record<string, string> = {
   action: 'Action',
   view: 'Vue',
   display: 'Affichage',
+  preview: 'Vignette',
   block: 'Blocs'
 };
 
@@ -69,6 +70,9 @@ const META: Record<string, { label: string; kind: EngineKind; options?: string[]
   'display.width': { label: 'Largeur (px)', kind: 'number' },
   'display.height': { label: 'Hauteur (px)', kind: 'number' },
   'display.numbers': { label: 'Numéros', kind: 'bool' },
+  'preview.width': { label: 'Largeur (m)', kind: 'number' },
+  'preview.height': { label: 'Hauteur (m)', kind: 'number' },
+  'preview.length': { label: 'Longueur (m)', kind: 'number' },
   'block.order': { label: 'Ordre', kind: 'number' },
   'block.group': { label: 'Groupe', kind: 'number' },
   'block.draw': { label: 'Dessin', kind: 'number' }

@@ -23,11 +23,13 @@
 </script>
 
 <section>
-  <button type="button" class="head" aria-expanded={!shut} onclick={toggle}>
-    <span class="chev" class:shut aria-hidden="true"></span>
-    <span>{group.title}</span>
-  </button>
-  {#if !shut}
+  {#if group.title}
+    <button type="button" class="head" aria-expanded={!shut} onclick={toggle}>
+      <span class="chev" class:shut aria-hidden="true"></span>
+      <span>{group.title}</span>
+    </button>
+  {/if}
+  {#if !group.title || !shut}
     {#if group.fields.length}
       <div class="fields">
         {#each group.fields as field (field.id)}

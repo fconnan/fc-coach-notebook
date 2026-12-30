@@ -58,21 +58,32 @@ export function displayScale(display: DisplaySize, widthM: number, lengthM: numb
 
 /** Vrai quand l'élément écrit une taille, en mètres ou en pixels. */
 export function hasDeclaredSize(size: SizeSpec | undefined): boolean {
-  return Boolean(size && (size.realW || size.realH || size.displayW || size.displayH));
+  return Boolean(size && (size.realW || size.realH || size.displayW || size.displayH || size.previewW || size.previewH));
 }
 
 /**
  * Taille du viewBox, en mètres, et mètres par unité de dessin.
  * Une taille en pixels l'emporte : elle vaut `px / ppm`. Le côté manquant suit le ratio du viewBox.
  * Sans `ppm`, ou sans taille en pixels, la taille réelle. Sans rien, les unités du viewBox sont des mètres.
+ * En vignette, `$preview` l’emporte, puis `$real`. `$display` n’entre pas.
  */
 export function realExtent(
   size: SizeSpec | undefined,
   box: { w: number; h: number } | null,
-  ppm?: number
+  ppm?: number,
+  thumb = false
 ): { w: number; h: number; ux: number; uy: number } {
   if (!box || !(box.w > 0) || !(box.h > 0)) return { w: 1, h: 1, ux: 1, uy: 1 };
   const aspect = box.h / box.w;
+  if (thumb) {
+    const previewW = positive(size?.previewW);
+    const previewH = positive(size?.previewH);
+    const realW = previewW ?? size?.realW;
+    const realH = previewH ?? size?.realH;
+    const w = realW ?? (realH !== undefined ? realH / aspect : box.w);
+    const h = realH ?? (realW !== undefined ? realW * aspect : box.h);
+    return { w, h, ux: w / box.w, uy: h / box.h };
+  }
   const pixels = ppm && ppm > 0 ? ppm : 0;
   const displayW = positive(size?.displayW);
   const displayH = positive(size?.displayH);

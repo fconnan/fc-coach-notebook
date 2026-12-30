@@ -1,5 +1,6 @@
-import { engineCategories, engineField, type EngineField } from './engineFields';
+import { engineField } from './engineFields';
 import type { InspectorField, InspectorGroup, InspectorOption, InspectorTab } from '$lib/components/layout/inspector';
+import type { PitchFormHeld, PitchFormModel } from '$lib/components/layout/pitchForm';
 import type { ActionSpeed } from './play';
 import type { DisplayCategory, ParamSession } from './parameters';
 import { settingsGroups, type DefaultSlot, type SettingsValues } from './settingsInspector';
@@ -19,8 +20,14 @@ export interface InspectorParam {
   label?: string;
   /** Liste de numéros, avec la grille qui les place. */
   list?: boolean;
+  /** Nombre, éventuellement décimal. */
+  number?: boolean;
   columns?: number;
   rows?: number;
+  /** Valeur résolue, pour savoir si un groupe lié est actif. */
+  resolved?: string;
+  /** Le champ montre l’héritage : la clé n’est pas écrite. */
+  inherited?: boolean;
 }
 
 export interface InspectorInput {
@@ -51,6 +58,8 @@ export interface InspectorInput {
   appSpeed: ActionSpeed;
   appParams: ParamSession;
   pitch?: SettingsValues['pitch'];
+  /** Formulaire du terrain sélectionné, partagé avec le dialogue de style. */
+  pitchLook?: { value: PitchFormModel; bands: boolean; held: PitchFormHeld };
   params: InspectorParam[];
   name: string;
   args: Record<string, unknown> | null;
@@ -68,46 +77,11 @@ export interface InspectorInput {
   canDelete: boolean;
   /** Onglets du fond. Absent : la disposition par défaut. */
   properties?: PropertyTab[];
+  /** Compte administrateur : Modifier… est proposé. */
+  admin?: boolean;
 }
 
-const COLOR_KEYS = new Set(['color', 'ink', 'line', 'fill', 'stripe', 'shade', 'around', 'post', 'net', 'hole']);
-
-function textOf(value: unknown): string {
-  if (value === undefined || value === null || value === '') return '';
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (Array.isArray(value)) return value.map(item => String(item)).join(' ');
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
-}
-
-function pageValue(doc: SchemaDoc, field: EngineField): string {
-  if (field.path === 'field.origin' && doc.origin) {
-    return `${doc.origin.x ?? 0} ${doc.origin.y ?? 0}`;
-  }
-  return textOf((doc as Record<string, unknown>)[field.internal]);
-}
-
-function fieldOf(field: EngineField, value: string): InspectorField {
-  const base = { id: `engine:${field.path}`, label: field.label, value };
-  if (field.kind === 'bool') return { ...base, kind: 'bool' };
-  if (field.kind === 'choice') return { ...base, kind: 'choice', options: (field.options || []).map(item => ({ value: item, label: item })) };
-  if (field.kind === 'color') return { ...base, kind: 'color', live: true };
-  if (field.kind === 'share') return { ...base, kind: 'text' };
-  if (field.kind === 'number') {
-    const live = field.path === 'view.perspective';
-    return {
-      ...base,
-      kind: 'number',
-      live,
-      wide: live,
-      min: live ? 0 : undefined,
-      max: live ? 60 : undefined,
-      step: live ? 1 : undefined
-    };
-  }
-  const wide = field.kind === 'list' || field.kind === 'object' || field.field === 'view-box' || field.field === 'boundary';
-  return { ...base, kind: 'text', wide };
-}
+const COLOR_KEYS = new Set(['color', 'ink', 'line', 'fill', 'stripe', 'shade', 'around', 'post', 'net', 'hole', 'trace']);
 
 function paramField(param: InspectorParam): InspectorField {
   if (param.list) {
@@ -121,8 +95,8 @@ function paramField(param: InspectorParam): InspectorField {
       wide: true
     };
   }
-  if ((param.current === 'true' || param.current === 'false') && !param.names.length && !param.options?.length) {
-    return { id: `param:${param.key}`, label: param.label || param.key, kind: 'bool', value: param.current };
+  if (((param.resolved ?? param.current) === 'true' || (param.resolved ?? param.current) === 'false') && !param.names.length && !param.options?.length) {
+    return { id: `param:${param.key}`, label: param.label || param.key, kind: 'bool', value: param.inherited ? '' : param.current, inherited: param.inherited };
   }
   if (param.options?.some(item => item.preview) || param.names.length) {
     const options = param.options && param.options.length
@@ -133,8 +107,20 @@ function paramField(param: InspectorParam): InspectorField {
         ];
     return { id: `param:${param.key}`, label: param.key, kind: options.some(item => item.preview) ? 'tiles' : 'choice', value: param.current, options };
   }
-  if (COLOR_KEYS.has(param.key) || param.current.startsWith('#')) {
-    return { id: `param:${param.key}`, label: param.label || param.key, kind: 'color', value: param.current, live: true };
+  if (COLOR_KEYS.has(param.key) || (param.resolved || param.current).startsWith('#')) {
+    return { id: `param:${param.key}`, label: param.label || param.key, kind: 'color', value: param.resolved || param.current, live: true, inherited: param.inherited };
+  }
+  if (param.number) {
+    return {
+      id: `param:${param.key}`,
+      label: param.label || param.key,
+      kind: 'number',
+      value: param.inherited ? '' : param.current.replace(',', '.'),
+      placeholder: param.inherited ? (param.resolved || param.current) : undefined,
+      inherited: param.inherited,
+      min: 0,
+      step: param.key === 'lines' ? 1 : 0.1
+    };
   }
   return { id: `param:${param.key}`, label: param.label || param.key, kind: 'text', value: param.current };
 }
@@ -171,60 +157,46 @@ function arrowGroup(arrow: ArrowStyle): InspectorGroup {
   };
 }
 
-function engineGroups(doc: SchemaDoc | null, args: Record<string, unknown> | null, page: boolean, arrow: ArrowStyle | null): InspectorGroup[] {
-  const groups: InspectorGroup[] = [];
-  for (const category of engineCategories()) {
-    const fields = category.fields.filter(field => field.path !== 'action.speed' && field.path !== 'action.past' && field.path !== 'display.numbers' && (page || field.overridable));
-    if (!fields.length) continue;
-    const shown = fields.map(field => fieldOf(field, page && doc ? pageValue(doc, field) : textOf(args?.[field.internal])));
-    if (!page && shown.every(field => field.value === '') && category.id !== 'layer' && category.id !== 'size' && category.id !== 'real' && category.id !== 'drawing') continue;
-    groups.push({ id: `engine-${category.id}`, title: category.label, fields: shown });
-  }
-  if (arrow) groups.push(arrowGroup(arrow));
-  return groups;
-}
-
 function layoutGroup(input: InspectorInput): InspectorGroup {
   const args = input.args || {};
   const fields: InspectorField[] = [];
+  if (input.fieldPitch && !input.page && !input.knot) {
+    fields.push({
+      id: 'place:angle',
+      label: 'Angle',
+      kind: 'choice',
+      value: Number(args.angle) === 90 ? '90' : '0',
+      clear: false,
+      options: [
+        { value: '0', label: '0°' },
+        { value: '90', label: '90°' }
+      ]
+    });
+    fields.push({ id: 'place:lock', label: 'Verrou', kind: 'bool', value: input.locked ? 'true' : 'false', clear: false });
+    return { id: 'layout', title: input.placeHint || 'Disposition', fields, actions: [] };
+  }
   if (!input.page && !input.knot) {
     for (const key of ['x', 'y', 'w', 'h'] as const) {
       if (args[key] === undefined && (key === 'w' || key === 'h')) continue;
       fields.push({ id: `place:${key}`, label: key, kind: 'number', value: args[key] === undefined ? '' : String(args[key]), step: 0.1 });
     }
-    if (input.fieldPitch) {
-      fields.push({
-        id: 'place:angle',
-        label: 'Angle',
-        kind: 'choice',
-        value: Number(args.angle) === 90 ? '90' : '0',
-        clear: false,
-        options: [
-          { value: '0', label: '0°' },
-          { value: '90', label: '90°' }
-        ]
-      });
-    } else {
-      fields.push({ id: 'place:angle', label: 'Angle', kind: 'number', value: args.rotate === undefined ? '0' : String(args.rotate), min: -180, max: 180, step: 1, live: true });
-    }
-    fields.push({ id: 'place:mirror', label: 'Retournement', kind: 'bool', value: args.mirror === true || args.mirror === 'true' ? 'true' : 'false' });
+    fields.push({ id: 'place:angle', label: 'Angle', kind: 'number', value: args.rotate === undefined ? '0' : String(args.rotate), min: -180, max: 180, step: 1, live: true });
+    fields.push({ id: 'place:mirror', label: 'Retournement', kind: 'bool', value: args.mirror === true || args.mirror === 'true' ? 'true' : 'false', clear: false });
   }
   if (!input.page) {
-    fields.push({ id: 'place:hidden', label: 'Masquer', kind: 'bool', value: input.args?.hidden === true || input.args?.hidden === 'true' ? 'true' : 'false' });
-    fields.push({ id: 'place:lock', label: 'Verrou', kind: 'bool', value: input.locked ? 'true' : 'false' });
+    fields.push({ id: 'place:hidden', label: 'Masquer', kind: 'bool', value: input.args?.hidden === true || input.args?.hidden === 'true' ? 'true' : 'false', clear: false });
+    fields.push({ id: 'place:lock', label: 'Verrou', kind: 'bool', value: input.locked ? 'true' : 'false', clear: false });
     fields.push({ id: 'place:title', label: 'Titre', kind: 'text', value: input.title });
     fields.push({ id: 'place:dx', label: 'Décalage x', kind: 'number', value: String(input.dx), step: 0.1 });
     fields.push({ id: 'place:dy', label: 'Décalage y', kind: 'number', value: String(input.dy), step: 0.1 });
   }
   const actions = [
-    { id: 'recenter', label: 'Recentrer' },
-    { id: 'edit', label: 'Modifier…', disabled: input.page || !input.editable },
+    ...(input.admin ? [{ id: 'edit', label: 'Modifier…', disabled: input.page || !input.editable }] : []),
     { id: 'group', label: 'Grouper', disabled: !input.canGroup },
     { id: 'ungroup', label: 'Dégrouper', disabled: !input.canUngroup, title: input.ungroupTitle },
     { id: 'add-point', label: 'Ajouter un point', disabled: !input.canAdd },
-    { id: 'remove-point', label: 'Retirer un point', disabled: !input.canRemove },
-    { id: 'remove', label: 'Supprimer', disabled: !input.canDelete }
-  ].filter(item => item.id === 'recenter' || item.id === 'edit' || item.id === 'group' || item.id === 'ungroup' || !item.disabled || item.id === 'remove');
+    { id: 'remove-point', label: 'Retirer un point', disabled: !input.canRemove }
+  ].filter(item => item.id === 'edit' || item.id === 'group' || item.id === 'ungroup' || !item.disabled);
   return { id: 'layout', title: input.placeHint || 'Disposition', fields, actions };
 }
 
@@ -310,7 +282,8 @@ function pageGroups(input: InspectorInput): InspectorGroup[] {
         id: `engine:${past.path}`,
         label: past.label,
         kind: 'bool',
-        value: input.doc?.past === true ? 'true' : 'false'
+        value: input.doc?.past === true ? 'true' : 'false',
+        clear: false
       }]
     });
   }
@@ -323,7 +296,8 @@ function pageGroups(input: InspectorInput): InspectorGroup[] {
         id: `engine:${numbers.path}`,
         label: numbers.label,
         kind: 'bool',
-        value: input.doc?.numbers === false ? 'false' : 'true'
+        value: input.doc?.numbers === false ? 'false' : 'true',
+        clear: false
       }]
     });
   }
@@ -342,7 +316,7 @@ function pageGroups(input: InspectorInput): InspectorGroup[] {
     inherited: { speed: input.appSpeed, display: DEFAULT_DISPLAY, params: input.appParams },
     pitch: input.pitch
   });
-  groups.push(...shared.params, ...shared.speed, ...engineGroups(input.doc, input.args, true, null), layoutGroup(input));
+  groups.push(...shared.params, ...shared.speed, layoutGroup(input));
   const factors = factorGroup(input.sizes || []);
   if (factors) groups.push(factors);
   return groups;
@@ -365,6 +339,39 @@ function factorGroup(sizes: Array<DisplayCategory & { factor?: number }>): Inspe
   return fields.length ? { id: 'factors', title: 'Facteurs', fields } : null;
 }
 
+const PITCH_HIDDEN = new Set(['penalty.y', 'centre.y', 'cercle.y', 'cercle.radius']);
+const BAND_KEYS = new Set(['lines', 'stripe', 'shade']);
+
+function pitchValue(params: InspectorParam[], key: string): string {
+  const found = params.find(item => item.key === key);
+  return found?.resolved || found?.current || '';
+}
+
+/** Terrain : géométrie interne masquée, bandes groupées, tracé seulement si foot8. */
+function pitchParamGroups(params: InspectorParam[]): InspectorGroup[] | null {
+  if (!params.some(item => item.key === 'foot8' || item.key === 'buts' || item.key === 'lines' || item.key.startsWith('surface.'))) return null;
+  const lines = Number(pitchValue(params, 'lines') || '0');
+  const bandsOn = lines >= 2 || Boolean(pitchValue(params, 'stripe')) || Boolean(pitchValue(params, 'shade'));
+  const foot8 = pitchValue(params, 'foot8') === 'true';
+  const main: InspectorField[] = [];
+  const bands: InspectorField[] = [];
+  for (const param of params) {
+    if (param.key.startsWith('surface.') || PITCH_HIDDEN.has(param.key)) continue;
+    if (param.key === 'trace' && !foot8) continue;
+    if (BAND_KEYS.has(param.key)) {
+      if (param.key === 'lines' || bandsOn) bands.push(paramField(param));
+      continue;
+    }
+    const field = paramField(param);
+    if (param.key === 'ink') field.label = 'Lignes';
+    main.push(field);
+  }
+  const groups: InspectorGroup[] = [];
+  if (main.length) groups.push({ id: 'object-params', title: 'Paramètres', fields: main });
+  if (bands.length) groups.push({ id: 'bands', title: 'Bandes', fields: bands });
+  return groups;
+}
+
 /** Onglets du panneau, selon la sélection. Un onglet vide n'est pas retourné. */
 export function buildInspector(input: InspectorInput): { title: string; tabs: InspectorTab[] } {
   const tabs: InspectorTab[] = [];
@@ -382,10 +389,19 @@ export function buildInspector(input: InspectorInput): { title: string; tabs: In
     if (input.label === 'Joueur' || input.name) fields.push({ id: 'name', label: 'Nom', kind: 'text', value: input.name });
     if (input.label === 'Joueur') {
       const carried = input.args?.ball === true || input.args?.ball === 'true';
-      fields.push({ id: 'ball', label: 'Ballon', kind: 'bool', value: carried ? 'true' : 'false' });
+      fields.push({ id: 'ball', label: 'Ballon', kind: 'bool', value: carried ? 'true' : 'false', clear: false });
     }
-    fields.push(...input.params.map(paramField));
-    if (fields.length) paramGroups.push({ id: 'object-params', title: 'Paramètres', fields });
+    const pitch = pitchParamGroups(input.params);
+    if (input.fieldPitch && input.pitchLook) {
+      if (fields.length) paramGroups.push({ id: 'object-params', title: 'Paramètres', fields });
+      paramGroups.push({ id: 'pitch-look', title: '', fields: [], pane: 'pitch', pitchLook: input.pitchLook });
+    } else if (pitch) {
+      if (fields.length) paramGroups.push({ id: 'object-params', title: 'Paramètres', fields });
+      paramGroups.push(...pitch);
+    } else {
+      fields.push(...input.params.map(paramField));
+      if (fields.length) paramGroups.push({ id: 'object-params', title: 'Paramètres', fields });
+    }
     if (input.actionKind) {
       const kinds = input.aimsPlayer
         ? [{ value: 'pass', label: 'Passe' }]
@@ -397,14 +413,13 @@ export function buildInspector(input: InspectorInput): { title: string; tabs: In
           ];
       const gesture: InspectorField[] = [{ id: 'action:kind', label: 'Type', kind: 'choice', value: input.actionKind, options: kinds }];
       if (input.meet != null) {
-        gesture.push({ id: 'action:meet', label: 'Arriver avec le ballon', kind: 'bool', value: input.meet ? 'true' : 'false', wide: true });
+        gesture.push({ id: 'action:meet', label: 'Arriver avec le ballon', kind: 'bool', value: input.meet ? 'true' : 'false', wide: true, clear: false });
       }
       paramGroups.push({ id: 'gesture', title: 'Geste', fields: gesture });
     }
+    if (input.arrow) paramGroups.push(arrowGroup(input.arrow));
     const params = keep('params', 'Paramètres', paramGroups);
     if (params) tabs.push(params);
-    const engine = keep('engine', 'Moteur', engineGroups(input.doc, input.args, false, input.arrow));
-    if (engine) tabs.push(engine);
   }
   const layout = keep('layout', 'Disposition', [layoutGroup(input)]);
   if (layout) tabs.push(layout);

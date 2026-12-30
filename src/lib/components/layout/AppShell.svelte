@@ -137,7 +137,7 @@
           <div class="absolute end-0 top-full z-30 mt-1 min-w-52 rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-gray-700 dark:bg-gray-900" role="menu">
             <button type="button" class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-800" role="menuitem" onclick={() => { toolsMenu = false; showSettings(); }}>
               <CogOutline class="h-4 w-4 shrink-0" />
-              Réglages
+              Paramètres
             </button>
             <button type="button" class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-800" role="menuitem" onclick={() => { toolsMenu = false; toggleFull(); }}>
               {#if full}
@@ -158,7 +158,7 @@
         {/if}
       </div>
       <div class="hidden items-center gap-2 sm:flex">
-        <Button class="bar-icon" color="alternative" aria-label="Réglages" title="Réglages" onclick={() => showSettings()}>
+        <Button class="bar-icon" color="alternative" aria-label="Paramètres" title="Paramètres" onclick={() => showSettings()}>
           <CogOutline class="h-4 w-4" />
         </Button>
         <Button class="bar-icon" color="alternative" aria-pressed={full} aria-label={full ? 'Quitter le plein écran' : 'Plein écran'} title={full ? 'Quitter le plein écran' : 'Plein écran'} onclick={toggleFull}>

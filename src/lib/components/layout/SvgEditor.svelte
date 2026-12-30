@@ -12,6 +12,7 @@
   import { insertAnchor, nearestSegment, pathHint, pathKind, removeAnchor, setPathKind, stampPath, type PathKind } from '$lib/editor/pathEdit';
   import { bindShapeControls } from '$lib/editor/shapeHandles';
   import ShapeMenu from './ShapeMenu.svelte';
+  import ColorPick from './ColorPick.svelte';
   import { attrOf, graphicTags, insertMarkup, insertTrackPoint, knotsOf, moveKnot, moveTag, moveTrackPoint, removeAttr, removeTag, removeTrackPoint, setAttr, setText, setViewBox, shapeMarkup, tagAt, tagAttrs, trackAnchors, viewBoxOf, viewBoxRange } from '$lib/schema/svgEdit';
   import { svgGeom, svgPaint } from '$lib/schema/svgShape';
   import SchemaPalette from './SchemaPalette.svelte';
@@ -1070,8 +1071,7 @@
             fields: [{ id: 'attr:transform', label: 'Rotation', kind: 'text', value: attrOf(source, selected, 'transform') }],
             actions: [
               { id: 'back', label: 'Arrière' },
-              { id: 'front', label: 'Avant' },
-              { id: 'remove', label: 'Supprimer' }
+              { id: 'front', label: 'Avant' }
             ]
           }]
         }
@@ -1378,15 +1378,12 @@
             {#if isColorValue(field.fallback) || isColorValue(current)}
               <label class="param" title={field.name}>
                 <span>{field.name}</span>
-                <span class="swatch">
-                  <span class="chip" style:background={hexForInput(current)}></span>
-                  <input type="color" aria-label={field.name} value={hexForInput(current)} oninput={(event) => setParam(field.name, event.currentTarget.value)} />
-                </span>
+                <ColorPick value={current} label={field.name} onpick={(color) => setParam(field.name, color)} />
               </label>
             {:else if field.name === 'width'}
               <label class="param" title="Épaisseur du trait, en mètres">
                 <span>width</span>
-                <input type="range" min="0.04" max="0.4" step="0.01" value={current} aria-label="width" oninput={(event) => setParam(field.name, String(Math.round(Number(event.currentTarget.value) * 100) / 100))} />
+                <input type="text" inputmode="decimal" value={current} aria-label="width" onchange={(event) => setParam(field.name, event.currentTarget.value.replace(',', '.'))} />
               </label>
             {:else}
               <label class="param" title={field.name}>
@@ -1398,11 +1395,11 @@
           {#if stretchOn}
             <label class="param" title="Largeur d'étirement">
               <span>largeur</span>
-              <input type="range" min="0.5" max="4" step="0.05" value={growX} aria-label="Largeur d'étirement" oninput={(event) => { growX = Number(event.currentTarget.value); }} />
+              <input type="text" inputmode="decimal" value={growX} aria-label="Largeur d'étirement" onchange={(event) => { growX = Number(event.currentTarget.value.replace(',', '.')); }} />
             </label>
             <label class="param" title="Hauteur d'étirement">
               <span>hauteur</span>
-              <input type="range" min="0.5" max="4" step="0.05" value={growY} aria-label="Hauteur d'étirement" oninput={(event) => { growY = Number(event.currentTarget.value); }} />
+              <input type="text" inputmode="decimal" value={growY} aria-label="Hauteur d'étirement" onchange={(event) => { growY = Number(event.currentTarget.value.replace(',', '.')); }} />
             </label>
           {/if}
           <button type="button" class="reset" disabled={!paramsDirty && !stretchDirty} onclick={resetPreview}>Reset</button>

@@ -50,6 +50,14 @@ function familyList(family: string, library: LibraryEntry[]): JSONSchema {
   const options: JSONSchema[] = [];
   if (names.length) options.push({ type: 'string', enum: names, description: 'Appel sans paramètre.' });
   if (names.length) options.push(namedEntrySchema(family, library));
+  options.push({
+    type: 'object',
+    minProperties: 1,
+    maxProperties: 1,
+    additionalProperties: false,
+    description: 'Appel dont le nom vient du paramètre mark.',
+    properties: { $mark: callSchema(`${family}.plot`, library) }
+  });
   if (family === 'player' || library.some(entry => entry.id === family)) options.push(callSchema(family, library));
   return {
     type: 'array',
@@ -169,6 +177,10 @@ function svgSchema(tag: string): JSONSchema {
           };
   }
   for (const name of svgPaint()) properties[name] = { type: ['string', 'number'], description: 'Attribut de dessin SVG.' };
+  if (tag === 'line' || tag === 'path' || tag === 'polyline') {
+    properties.$from = { type: 'string', description: 'Départ : nom d’un champ de l’hôte, par exemple p.' };
+    properties.$to = { type: 'string', description: 'Arrivée : nom d’un champ de l’hôte, par exemple to.' };
+  }
   properties.title = {
     description: 'Texte du tracé. Une chaîne, ou { text, dx, dy }.',
     oneOf: [
@@ -198,8 +210,10 @@ function svgSchema(tag: string): JSONSchema {
 
 function paramSchema(param: { key: string; value: string }, names: string[]): JSONSchema {
   if (names.length) return { type: 'string', enum: names, description: `Paramètre ${param.key}.` };
-  if (param.key === 'lines') return { type: 'number', description: 'Nombre de bandes du terrain, le long de la longueur. 0 ou 1 : un seul aplat.' };
-  if (param.key === 'stripe') return { type: 'string', description: 'Couleur des bandes impaires, en partant d’un but.' };
+  if (param.key === 'lines') return { type: 'integer', description: 'Nombre entier de bandes du terrain entier. Un demi-terrain en reprend la moitié. 0 ou 1 : un seul aplat.' };
+  if (param.key === 'foot8') return { type: 'boolean', description: 'Affiche le terrain de foot à 8 sur la largeur, avec ses deux buts.' };
+  if (param.key === 'trace') return { type: 'string', description: 'Couleur du traçage de foot à 8.' };
+  if (param.key === 'stripe') return { type: 'string', description: 'Couleur du fond, et des bandes impaires quand les bandes sont actives.' };
   if (param.key === 'shade') return { type: 'string', description: 'Couleur des bandes paires.' };
   if (param.value === 'true' || param.value === 'false') return { type: 'boolean', description: `Paramètre ${param.key}.` };
   if (param.value.trim().startsWith('[')) return { type: 'array', items: { type: 'number' }, description: `Paramètre ${param.key}. Liste de numéros.` };
@@ -256,6 +270,7 @@ function callSchema(id: string, library: LibraryEntry[]): JSONSchema {
           'real-h': { type: 'number', description: 'Hauteur réelle de cette pose, en mètres.' },
           'display-w': { type: 'number', description: 'Largeur de cette pose, en pixels du display.' },
           'display-h': { type: 'number', description: 'Hauteur de cette pose, en pixels du display.' },
+          $at: { description: 'Place l’objet sur un champ de l’hôte, ou à une coordonnée de l’hôte.', oneOf: [{ type: 'string' }, { type: 'object', additionalProperties: false, properties: { x: { type: 'number' }, y: { type: 'number' } } }] },
           'stretch-x': { type: 'string', description: 'Bandes horizontales de cette pose.' },
           'stretch-y': { type: 'string', description: 'Bandes verticales de cette pose.' },
           upright: { type: 'array', items: { type: 'string' }, description: 'Parties qui gardent l’horizontale.' },
@@ -263,9 +278,12 @@ function callSchema(id: string, library: LibraryEntry[]): JSONSchema {
           fit: { type: 'string', enum: ['none', 'ratio', 'free'], description: 'Étirement. none : pas de poignées. ratio : proportions gardées. free : déformable.' },
           player: { type: ['string', 'number'], description: 'Joueur qui porte le ballon.' },
           id: { type: 'string', description: 'Identifiant pour une liaison. Écrit à la première liaison.' },
+          ...(behavior?.insert === 'path' && !behavior?.trace ? {
+            to: { description: 'Arrivée. Un point, ou une liaison { link, at }.', oneOf: [{ type: 'string' }, { $ref: '#/definitions/markPoint' }] }
+          } : {}),
           ...(behavior?.trace ? {
             p: { description: 'Départ. Un point, ou une liaison { link, at }.', oneOf: [{ type: 'string' }, { $ref: '#/definitions/markPoint' }] },
-            to: { description: 'Arrivée. Un point, ou une liaison { link, at }.', oneOf: [{ $ref: '#/definitions/markPoint' }] },
+            to: { description: 'Arrivée. Un point, ou une liaison { link, at }.', oneOf: [{ type: 'string' }, { $ref: '#/definitions/markPoint' }] },
             via: { type: 'array', description: 'Points de passage, dans l’ordre. Sans point, le trait est droit. Un bézier porte in et out.', items: { $ref: '#/definitions/markPoint' } },
             head: { type: 'string', enum: ['none', 'start', 'end', 'both'], description: 'Pointe : aucune, départ, arrivée, ou les deux.' },
             curve: { type: 'string', enum: ['line', 'smooth', 'free'], description: 'Segments, courbe lisse, ou bézier.' },

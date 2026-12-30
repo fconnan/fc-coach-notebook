@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { LineDash, ShapeStyle } from '$lib/schema/shapeStyle';
   import StyleList from './StyleList.svelte';
-  import ColorSwatches from './ColorSwatches.svelte';
+  import ColorPick from './ColorPick.svelte';
 
   let {
     style,
@@ -24,12 +24,8 @@
     { value: 'tiret-point', label: 'Tiret-point' }
   ];
 
-  function color(event: Event): string {
-    return event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : '';
-  }
-
   function number(event: Event): string {
-    return event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : '';
+    return event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value.replace(',', '.') : '';
   }
 </script>
 
@@ -42,12 +38,11 @@
         <input type="checkbox" checked={style.fill != null} onchange={() => onfield('style.fill', style.fill ? '' : '#ffffff', false)} />
         Remplir
       </label>
-      <input type="color" value={style.fill || '#ffffff'} aria-label="Fond" oninput={(event) => onfield('style.fill', color(event), true)} />
+      <ColorPick value={style.fill || ''} label="Fond" onpick={(next, live) => onfield('style.fill', next, live)} />
     </div>
-    <ColorSwatches value={style.fill || ''} onpick={(next) => onfield('style.fill', next, true)} />
     <label class="slider">
       <span>Opacité</span>
-      <input type="range" min="0" max="1" step="0.01" value={style.fillOpacity} aria-label="Opacité" oninput={(event) => onfield('style.fillOpacity', number(event), true)} />
+      <input type="text" inputmode="decimal" value={style.fillOpacity} aria-label="Opacité" onchange={(event) => onfield('style.fillOpacity', number(event), false)} />
     </label>
   </section>
   <section>
@@ -57,16 +52,15 @@
         <input type="checkbox" checked={style.stroke != null} onchange={() => onfield('style.stroke', style.stroke ? '' : '#111827', false)} />
         Ligne
       </label>
-      <input type="color" value={style.stroke || '#111827'} aria-label="Ligne" oninput={(event) => onfield('style.stroke', color(event), true)} />
+      <ColorPick value={style.stroke || ''} label="Ligne" onpick={(next, live) => onfield('style.stroke', next, live)} />
     </div>
-    <ColorSwatches value={style.stroke || ''} onpick={(next) => onfield('style.stroke', next, true)} />
     <div class="row">
       <select aria-label="Trait" value={style.dash} onchange={(event) => onfield('style.dash', event.currentTarget.value, false)}>
         {#each dashes as item (item.value)}
           <option value={item.value}>{item.label}</option>
         {/each}
       </select>
-      <input type="range" min="0.02" max="1.2" step="0.01" value={style.strokeWidth} aria-label="Épaisseur" oninput={(event) => onfield('style.strokeWidth', number(event), true)} />
+      <input type="text" inputmode="decimal" value={style.strokeWidth} aria-label="Épaisseur" onchange={(event) => onfield('style.strokeWidth', number(event), false)} />
     </div>
   </section>
 </div>
@@ -102,9 +96,19 @@
   .slider span {
     flex: 0 0 5.6rem;
   }
-  .slider input, .row input[type='range'], select {
+  .slider input, select {
     flex: 1 1 auto;
     min-width: 0;
+  }
+  .slider input, .row input[type='text'] {
+    height: 1.45rem;
+    border: 1px solid var(--color-default-medium);
+    border-radius: 2px;
+    background: var(--color-neutral-primary);
+    color: var(--color-heading);
+    padding: 0 0.3rem;
+    font: inherit;
+    font-size: 0.75rem;
   }
   select {
     height: 1.45rem;
@@ -115,16 +119,5 @@
     font: inherit;
     font-size: 0.75rem;
   }
-  input[type='color'] {
-    width: 1.45rem;
-    height: 1.25rem;
-    padding: 0;
-    border: 1px solid var(--color-default-medium);
-    border-radius: 2px;
-    background: transparent;
-  }
-  input[type='color']::-webkit-color-swatch-wrapper { padding: 1px; }
-  input[type='color']::-webkit-color-swatch { border: 0; border-radius: 1px; }
   input[type='checkbox'] { margin: 0; }
-  input[type='range'] { margin: 0; }
 </style>

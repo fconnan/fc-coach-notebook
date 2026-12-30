@@ -21,6 +21,10 @@ export interface SizeSpec {
   displayW?: number;
   /** Hauteur en pixels du display. Devient des mètres par `px / ppm`. */
   displayH?: number;
+  /** Largeur de vignette, en mètres. La vignette ignore `displayW`. */
+  previewW?: number;
+  /** Hauteur de vignette, en mètres. La vignette ignore `displayH`. */
+  previewH?: number;
 }
 
 export interface SvgAsset {
@@ -82,6 +86,12 @@ export interface SchemaDoc {
   'display-w'?: number;
   /** Hauteur du display, en pixels. */
   'display-h'?: number;
+  /** Largeur de vignette, en mètres. Sur un objet, sa taille. Sur une composition, le fond. */
+  'preview-w'?: number;
+  /** Hauteur de vignette d’un objet, en mètres. */
+  'preview-h'?: number;
+  /** Longueur du fond de vignette, en mètres. */
+  'preview-l'?: number;
   /** Paramètres déclarés et leur valeur. Une entrée, une clé. Une liste de nombres est admise. */
   parameters?: Array<Record<string, string | number | boolean | Array<string | number>>>;
   /** Valeurs conditionnelles `p=v`. Les groupes nommés des paramètres règlent les appels. */
@@ -219,6 +229,12 @@ export interface CallArgs {
   'display-w'?: number;
   /** Hauteur de cette pose, en pixels du display. */
   'display-h'?: number;
+  /** Position liée à l’hôte. Un nom cite un champ (`p`, `to`). Un point est en unités de l’hôte. */
+  $at?: string | { x?: number; y?: number };
+  /** Départ d’un trait, nom d’un champ de l’hôte. */
+  $from?: string;
+  /** Arrivée d’un trait, nom d’un champ de l’hôte. */
+  $to?: string;
   'stretch-x'?: string;
   'stretch-y'?: string;
   upright?: string[];

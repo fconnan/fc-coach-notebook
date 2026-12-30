@@ -5,7 +5,7 @@
   import { previewGround } from '$lib/schema/svg';
   import { listToken, parseNumbers } from '$lib/schema/parameters';
   import type { InspectorField } from './inspector';
-  import ColorSwatches from './ColorSwatches.svelte';
+  import ColorPick from './ColorPick.svelte';
 
   let {
     field,
@@ -15,7 +15,7 @@
     onfield: (id: string, value: string, live: boolean) => void;
   } = $props();
 
-  const wide = $derived(field.wide || field.kind === 'tiles' || field.kind === 'factor' || field.kind === 'numbers' || (field.kind === 'number' && field.live));
+  const wide = $derived(field.wide || field.kind === 'tiles' || field.kind === 'factor' || field.kind === 'numbers');
   const chosenNumbers = $derived(new Set(parseNumbers(field.value)));
   const numberCells = $derived.by(() => {
     const columns = field.columns && field.columns > 0 ? field.columns : 0;
@@ -30,21 +30,6 @@
   const chosenFactor = $derived.by(() => {
     const n = Number(field.value);
     return DISPLAY_FACTORS.find(step => Math.abs(step - (field.value ? n : 1)) < 0.001) ?? 1;
-  });
-
-  /** Couleur en cours de choix. Le parent reste un instant sur l’ancienne valeur : ne pas la réécrire dans l’input, sinon le sélecteur revient en arrière. */
-  let colorDraft = $state<string | null>(null);
-  let colorDraftId = '';
-
-  const colorValue = $derived.by(() => {
-    const incoming = field.value || '#000000';
-    if (colorDraft !== null && colorDraftId === field.id && colorDraft !== incoming) return colorDraft;
-    return incoming;
-  });
-
-  $effect(() => {
-    const incoming = field.value || '#000000';
-    if (colorDraft !== null && colorDraftId === field.id && colorDraft === incoming) colorDraft = null;
   });
 
   let card = $state<{ label: string; html: string; left: number; top: number; width: number; height: number } | null>(null);
@@ -82,38 +67,45 @@
     return () => window.removeEventListener('scroll', hide, true);
   });
 
+  const whole = $derived(field.kind === 'number' && field.step === 1 && (field.id === 'param:lines' || field.id === 'look:lines'));
+
   function commit(event: Event) {
     const node = event.currentTarget;
     if (!(node instanceof HTMLInputElement) && !(node instanceof HTMLSelectElement)) return;
-    onfield(field.id, node.value, false);
+    const value = field.kind === 'number' ? node.value.replace(',', '.') : node.value;
+    if (field.kind === 'number' && value !== '' && !(whole ? /^-?\d+$/ : /^-?\d+(?:\.\d+)?$/).test(value)) return;
+    onfield(field.id, value, false);
   }
 
-  function live(event: Event) {
-    const node = event.currentTarget;
-    if (!(node instanceof HTMLInputElement)) return;
-    onfield(field.id, node.value, true);
+  function blockComma(event: KeyboardEvent) {
+    if (field.kind !== 'number') return;
+    if (event.key === ',' || event.key === 'Decimal') event.preventDefault();
+    if (whole && (event.key === '.' || event.key === 'Decimal')) event.preventDefault();
   }
 
-  function pickColor(event: Event) {
-    const node = event.currentTarget;
-    if (!(node instanceof HTMLInputElement)) return;
-    colorDraftId = field.id;
-    colorDraft = node.value;
-    onfield(field.id, node.value, true);
+  function blockCommaInput(event: InputEvent) {
+    if (field.kind !== 'number') return;
+    if (event.data?.includes(',')) event.preventDefault();
+    if (whole && event.data?.includes('.')) event.preventDefault();
+  }
+
+  function blockCommaPaste(event: ClipboardEvent) {
+    if (field.kind !== 'number') return;
+    const text = event.clipboardData?.getData('text') || '';
+    if (text.includes(',')) event.preventDefault();
+    if (whole && text.includes('.')) event.preventDefault();
   }
 
   function clearColor(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
-    colorDraftId = field.id;
-    colorDraft = null;
     onfield(field.id, '', false);
   }
 
   function toggle(event: Event) {
     const node = event.currentTarget;
-    if (!(node instanceof HTMLInputElement)) return;
-    onfield(field.id, node.checked ? 'true' : 'false', false);
+    if (!(node instanceof HTMLSelectElement) && !(node instanceof HTMLInputElement)) return;
+    onfield(field.id, node.value, false);
   }
 
   function toggleNumber(number: number) {
@@ -161,18 +153,23 @@
 {:else if field.kind === 'color'}
   <div class="field color-field">
     <span class="name">{field.label}</span>
-    <span class="color-stack">
-      <span class="color">
-        <input type="color" value={colorValue} aria-label={field.label} oninput={pickColor} />
-        <button type="button" class:on={!field.value} onclick={clearColor}>Aucun</button>
-      </span>
-      <ColorSwatches value={colorValue} onpick={(color) => onfield(field.id, color, true)} />
+    <span class="color">
+      <ColorPick value={field.value} label={field.label} onpick={(color, live) => onfield(field.id, color, live)} />
+      <button type="button" class:on={!field.value || field.inherited} onclick={clearColor}>Défaut</button>
     </span>
   </div>
 {:else}
 <label class="field" class:wide class:bool={field.kind === 'bool'} class:tiles={field.kind === 'tiles'}>
   {#if field.kind === 'bool'}
-    <input type="checkbox" checked={field.value === 'true'} onchange={toggle} aria-label={field.label} />
+    {#if field.clear !== false}
+      <select value={field.inherited || field.value === '' ? '' : field.value} onchange={toggle} aria-label={field.label}>
+        <option value="">Défaut</option>
+        <option value="true">Oui</option>
+        <option value="false">Non</option>
+      </select>
+    {:else}
+      <input type="checkbox" checked={field.value === 'true'} onchange={(event) => onfield(field.id, event.currentTarget.checked ? 'true' : 'false', false)} aria-label={field.label} />
+    {/if}
     <span class="name">{field.label}</span>
   {:else}
     <span class="name">{field.label}</span>
@@ -200,27 +197,20 @@
           </button>
         {/each}
       </span>
-    {:else if field.kind === 'number' && field.live}
-      <input
-        type="range"
-        min={field.min ?? 0}
-        max={field.max ?? 1}
-        step={field.step ?? 0.01}
-        value={field.value || '0'}
-        aria-label={field.label}
-        oninput={live}
-      />
     {:else}
       <input
-        type={field.kind === 'number' ? 'number' : 'text'}
+        type="text"
         min={field.min}
         max={field.max}
         step={field.step}
         value={field.value}
         placeholder={field.placeholder || undefined}
         aria-label={field.label}
+        inputmode={field.kind === 'number' ? (whole ? 'numeric' : 'decimal') : undefined}
         onchange={commit}
-        onkeydown={(event) => { if (event.key === 'Enter') commit(event); }}
+        onkeydown={(event) => { blockComma(event); if (event.key === 'Enter') commit(event); }}
+        onbeforeinput={blockCommaInput}
+        onpaste={blockCommaPaste}
       />
     {/if}
   {/if}
@@ -242,16 +232,10 @@
     margin: 0;
   }
   .factor,
-  .numbers,
-  .color-field {
+  .numbers {
     flex-direction: column;
     align-items: stretch;
     gap: 0.45rem;
-  }
-  .color-stack {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
   }
   .numbers .name {
     flex: none;
@@ -316,7 +300,6 @@
     flex: 1 1 auto;
   }
   input[type='text'],
-  input[type='number'],
   select {
     flex: 1 1 auto;
     width: 0;
@@ -337,33 +320,12 @@
   input[type='checkbox'] {
     margin: 0;
   }
-  input[type='range'] {
-    flex: 1 1 auto;
-    width: 0;
-    min-width: 0;
-    margin: 0;
-  }
   .color {
     display: flex;
     flex: 1 1 auto;
     align-items: center;
     gap: 0.25rem;
     min-width: 0;
-  }
-  input[type='color'] {
-    width: 1.45rem;
-    height: 1.25rem;
-    padding: 0;
-    border: 1px solid var(--color-default-medium);
-    border-radius: 2px;
-    background: transparent;
-  }
-  input[type='color']::-webkit-color-swatch-wrapper {
-    padding: 1px;
-  }
-  input[type='color']::-webkit-color-swatch {
-    border: 0;
-    border-radius: 1px;
   }
   .color button {
     border: 1px solid var(--color-default-medium);

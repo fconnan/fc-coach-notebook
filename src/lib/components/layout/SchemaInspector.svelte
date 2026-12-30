@@ -1,7 +1,10 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import InspectorGroup from './InspectorGroup.svelte';
+  import LogoPane from './LogoPane.svelte';
   import StyleList from './StyleList.svelte';
+  import PitchBoard from './PitchBoard.svelte';
+  import PitchForm from './PitchForm.svelte';
   import StylePane from './StylePane.svelte';
   import type { InspectorTab, InspectorTabId } from './inspector';
   import type { ShapeStyle } from '$lib/schema/shapeStyle';
@@ -14,6 +17,12 @@
     onaction,
     onswatch,
     onstyles,
+    onlogo,
+    onlogofile,
+    onpitch,
+    onpitchedit,
+    onpitchadd,
+    onpitchremove,
     toolbar
   }: {
     title?: string;
@@ -24,6 +33,12 @@
     onaction?: (id: string) => void;
     onswatch?: (style: ShapeStyle) => void;
     onstyles?: (styles: ShapeStyle[]) => void;
+    onlogo?: (value: string) => void;
+    onlogofile?: (file: File) => void | Promise<void>;
+    onpitch?: (name: string) => void;
+    onpitchedit?: (name: string) => void;
+    onpitchadd?: () => void;
+    onpitchremove?: (name: string) => void;
     toolbar?: Snippet;
   } = $props();
 
@@ -48,7 +63,7 @@
 
 <aside class="inspector">
   <div class="bar">
-    <p class="title">{title}</p>
+    {#if title}<p class="title">{title}</p>{/if}
     {#if tabs.length > 1}
       <div class="tabs" role="tablist">
         {#each tabs as item (item.id)}
@@ -74,6 +89,30 @@
           />
         {:else if group.pane === 'styles'}
           <StyleList styles={group.styles || []} onchange={(styles) => onstyles?.(styles)} />
+        {:else if group.pane === 'logo'}
+          <LogoPane logo={group.logo || ''} onlogo={(value) => onlogo?.(value)} onfile={(file) => onlogofile?.(file)} />
+        {:else if group.pane === 'pitch' && group.pitchLook}
+          <PitchForm
+            inherit
+            value={group.pitchLook.value}
+            bands={group.pitchLook.bands}
+            held={group.pitchLook.held}
+            onchange={(patch) => {
+              for (const [key, next] of Object.entries(patch)) send(`pitch:${key}`, String(next), false);
+            }}
+            onbands={(on) => send('pitch:bands', on ? '1' : '0', false)}
+            onhold={(key, hold) => send(`pitch:hold:${key}`, hold ? '1' : '0', false)}
+          />
+        {:else if group.pane === 'pitches'}
+          <PitchBoard
+            styles={group.pitches || []}
+            current={group.pitch || ''}
+            previews={group.pitchPreviews || {}}
+            onselect={(name) => onpitch?.(name)}
+            onadd={() => onpitchadd?.()}
+            onedit={(name) => onpitchedit?.(name)}
+            onremove={(name) => onpitchremove?.(name)}
+          />
         {:else}
           <InspectorGroup {group} onfield={send} onaction={(id) => onaction?.(id)} />
         {/if}

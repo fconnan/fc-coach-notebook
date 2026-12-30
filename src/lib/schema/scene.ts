@@ -3,7 +3,7 @@ import { callAt } from './blocks';
 import { paintArrow } from './arrowPaint';
 import { fitMode } from './fit';
 import { behaviorOf, frameCall, frameCalls, frameSeat, guideCall, layoutFrame, resolveCall } from './behavior';
-import { bandOf, inheritedValue, namedEntry } from './family';
+import { bandOf, baseId, inheritedValue, namedEntry } from './family';
 import { callOf, genreHits, genreOf, hitsByGenre, plainItems, GENRES, type Genre } from './items';
 import { instanceSetting, normalizeSchema, readSchema, SchemaLayoutError } from './layout';
 import { ballBeside, ballMarkup, ballOnPlayer, ballRadius, playerTokenRadius } from './ball';
@@ -12,8 +12,8 @@ import { applyStyle, partValues, type PaintMode } from './partStyle';
 
 export type { PaintMode };
 import { dashArray, type LineDash } from './shapeStyle';
-import { displayScale, hasDeclaredSize, realExtent, resolveDisplay, type DisplaySize, type SceneDisplay } from './size';
-import { callDefaults, declaredParams, displayFactor, instanceDisplayCategory, leafOf, paramText, paramValues, pickAsset, resolveParams, snapAngle, testOf, type ParamSession } from './parameters';
+import { displayScale, hasDeclaredSize, parseShare, realExtent, resolveDisplay, type DisplaySize, type SceneDisplay } from './size';
+import { callDefaults, declaredParams, displayFactor, heldParams, instanceDisplayCategory, leafOf, paramText, paramValues, pickAsset, resolveParams, snapAngle, testOf, type ParamSession } from './parameters';
 import { expandRepeats, hasRepeat } from './repeat';
 import { pathAnchors, setPathKind } from '$lib/editor/pathEdit';
 import { drawSvg, isSvgTag, type InkBox } from './svgShape';
@@ -213,6 +213,12 @@ interface PlaceBag {
   paints: Map<string, ActionPaint>;
   /** Un terrain englobant a déjà décidé des bandes. */
   fieldOwner?: boolean;
+  /** z du terrain qui a pris les bandes. Les tracés imbriqués sans z propre le suivent. */
+  fieldZ?: number;
+  /** Identifiant du terrain sélectionnable. Les moitiés imbriquées le reprennent. */
+  fieldElement?: string;
+  /** Paramètres du terrain sélectionnable, y compris le tracé U11. */
+  fieldParams?: Record<string, string>;
   /** Fond des objets en cours : le terrain, sinon le schéma, sinon l’interface. */
   mode: PaintMode;
   /** Le mode demandé pour la scène. Un terrain ne le remplace pas. */
@@ -233,6 +239,15 @@ interface PlaceBag {
   hiddenRefs: Set<string>;
   /** Textes à projeter après la mise en place, hors du SVG. */
   titleNotes: TitleNote[];
+  /** Pose de l’hôte dont les enfants lisent `$at`, `$from` et `$to`. */
+  pose?: HostPose;
+}
+
+interface HostPose {
+  args: CallArgs;
+  box: Box;
+  unit: Unit;
+  xform: Xform;
 }
 
 interface TitleNote {
@@ -301,8 +316,8 @@ function stringArgs(args: CallArgs): Record<string, string> {
   return out;
 }
 
-function paramsOf(bag: PlaceBag, entry: LibraryEntry | undefined, callType: string, args: CallArgs): Record<string, string> {
-  return resolveParams({
+function paramInput(bag: PlaceBag, entry: LibraryEntry | undefined, callType: string, args: CallArgs) {
+  return {
     entry,
     library: bag.library,
     callType,
@@ -310,7 +325,15 @@ function paramsOf(bag: PlaceBag, entry: LibraryEntry | undefined, callType: stri
     parents: bag.parents,
     docs: bag.docs,
     session: bag.session
-  });
+  };
+}
+
+function paramsOf(bag: PlaceBag, entry: LibraryEntry | undefined, callType: string, args: CallArgs): Record<string, string> {
+  return resolveParams(paramInput(bag, entry, callType, args));
+}
+
+function heldOf(bag: PlaceBag, entry: LibraryEntry | undefined, callType: string, args: CallArgs): Record<string, string> {
+  return heldParams(paramInput(bag, entry, callType, args));
 }
 
 function faceOf(entry: LibraryEntry | undefined, params: Record<string, string>) {
@@ -993,11 +1016,17 @@ function splitBorders(markup: string, xform: Xform, width: number, length: numbe
 
 const STRIPE = '#72a653';
 const SHADE = '#5e9d44';
+/** Longueur du terrain entier : `lines` compte toujours ces bandes-là. */
+const FULL_LENGTH = 105;
+
+function wholeLines(value: unknown): number {
+  const raw = String(value ?? '').trim();
+  if (!/^\d+$/.test(raw)) return 0;
+  return Number(raw);
+}
 
 function stripeCount(params: Record<string, string>): number {
-  const n = Number(params.lines);
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(0, Math.round(n));
+  return wholeLines(params.lines);
 }
 
 /** Une bande posée fixe le nombre de bandes du terrain. */
@@ -1008,27 +1037,61 @@ function bandCount(bag: PlaceBag): number | undefined {
     const call = callOf(hit.item);
     if (!call) continue;
     if (call.type !== 'bande' && !call.type.startsWith('bande.')) continue;
-    const written = Number(call.args.lines);
-    if (Number.isFinite(written) && written > 0) {
-      found = Math.round(written);
+    const written = wholeLines(stringArgs(call.args).lines);
+    if (written > 0) {
+      found = written;
       continue;
     }
     const entry = resolveElement(bag.library, call.type.startsWith('bande.') || call.type === 'bande' ? call.type : `bande.${call.type}`);
     const declared = declaredParams(entry, bag.library).find(item => item.key === 'lines');
-    const n = Number(declared?.value);
-    if (Number.isFinite(n) && n > 0) found = Math.round(n);
+    const n = wholeLines(declared?.value);
+    if (n > 0) found = n;
   }
   return found;
 }
 
-/** Bandes le long de la longueur, la première au but du bas. */
-function paintStripes(bag: PlaceBag, box: Box, count: number, stripe: string, shade: string, ref: string, z: number, guard: boolean) {
+/** Portion du terrain entier couverte par ce dessin. Le demi d’attaque prend la fin. */
+function stripeSlice(doc: SchemaDoc | undefined, library: Map<string, LibraryEntry>, pitchLength: number): { start: number; length: number } {
+  const length = pitchLength > 0 ? pitchLength : FULL_LENGTH;
+  const facing = facingOf(doc, library);
+  const attack = facing.mirror !== facing.rotate;
+  const start = attack ? Math.max(0, FULL_LENGTH - length) : 0;
+  return { start, length };
+}
+
+/**
+ * Bandes du terrain entier, première au but défense.
+ * Un demi ne reprend que sa moitié : avec 12, les deux buts n’ont pas la même couleur.
+ */
+function paintStripes(
+  bag: PlaceBag,
+  box: Box,
+  count: number,
+  stripe: string,
+  shade: string,
+  ref: string,
+  z: number,
+  guard: boolean,
+  slice: { start: number; length: number },
+  flip: boolean
+) {
   const parts: string[] = [];
-  for (let i = 0; i < count; i += 1) {
-    const y0 = box[1] + (i * box[3]) / count;
-    const y1 = box[1] + ((i + 1) * box[3]) / count;
+  const steps = Math.max(1, count);
+  const band = count > 0 ? FULL_LENGTH / count : FULL_LENGTH;
+  const sliceEnd = slice.start + slice.length;
+  for (let i = 0; i < steps; i += 1) {
+    const lo = Math.max(slice.start, i * band);
+    const hi = Math.min(sliceEnd, (i + 1) * band);
+    if (hi <= lo + 1e-9) continue;
+    let y0 = lo - slice.start;
+    let y1 = hi - slice.start;
+    if (flip) {
+      const top = slice.length - y0;
+      y0 = slice.length - y1;
+      y1 = top;
+    }
     const fill = i % 2 === 0 ? stripe : shade;
-    parts.push(`<rect data-stripe="1" x="${fine(box[0])}" y="${fine(bag.frameLength - y1)}" width="${fine(box[2])}" height="${fine(y1 - y0)}" fill="${escAttr(fill)}" pointer-events="none"/>`);
+    parts.push(`<rect data-stripe="1" x="${fine(box[0])}" y="${fine(bag.frameLength - (box[1] + y1))}" width="${fine(box[2])}" height="${fine(y1 - y0)}" fill="${escAttr(fill)}" pointer-events="none"/>`);
   }
   const field = ref ? ` data-field="${escAttr(ref)}"` : '';
   const markup = `<g data-stripes="1"${field}${ref ? rankAttrs(z, guard) : ''}>${parts.join('')}</g>`;
@@ -1052,7 +1115,7 @@ function emitDrawing(entry: LibraryEntry | undefined, params: Record<string, str
   const asset = faceOf(entry, params);
   if (!asset?.markup || box[2] <= 0 || box[3] <= 0) return;
   const percent = /="[^"]*%"/.test(asset.markup);
-  const values = paintFor(entry, asset, args, params, bag.library, bag.mode);
+  const values = paintFor(entry, asset, args, params, bag.library, bag.mode, heldOf(bag, entry, leafOf(entry?.id), args));
   if (title) values.title = title;
   if (typeof args.fill === 'string' && args.fill && args.alpha === undefined && values.alpha === undefined) values.alpha = '0.2';
   const source = percent ? resolvePercents(asset.markup, box[2], box[3]) : asset.markup;
@@ -1069,10 +1132,16 @@ function emitDrawing(entry: LibraryEntry | undefined, params: Record<string, str
   const fixed = asset.fixed ? ' data-fixed="1"' : '';
   const field = ref ? ` data-field="${escAttr(ref)}"` : '';
   const rank = ref ? rankAttrs(z, guard) : '';
+  const pitch = entry?.type === 'pitch' || Boolean(entry?.id?.startsWith('pitch'));
+  const host = bag.fieldElement || entry?.id || '';
+  const shown = bag.fieldParams || params;
+  const named = pitch && ref
+    ? ` data-pick="${escAttr(ref)}"${paramAttrs({ element: host, params: shown })}`
+    : '';
   // Le dessin reste dans le repère de l’écran, comme avant le retournement du groupe.
   // Le placer dans le groupe déjà retourné projetait le terrain de l’autre côté de sa ligne de but.
   const screenY = bag.frameLength - (box[1] + box[3]);
-  const svg = `<svg x="${box[0]}" y="${screenY}" width="${box[2]}" height="${box[3]}" viewBox="${left} ${top} ${width} ${length}" overflow="visible"${fixed}${field}${rank}>${turned}</svg>${borders}`;
+  const svg = `<svg x="${box[0]}" y="${screenY}" width="${box[2]}" height="${box[3]}" viewBox="${left} ${top} ${width} ${length}" overflow="visible"${fixed}${field}${named}${rank}>${turned}</svg>${borders}`;
   bag.drawings.push(svg);
   pushLayer(bag, { z, ref, space: 'screen', markup: svg });
 }
@@ -1165,6 +1234,14 @@ function posedAsset(asset: SvgAsset | undefined, args: CallArgs, bag: PlaceBag, 
   const held = read('fixed');
   if (held === true || held === 'true') fixed = true;
   else if (held === false || held === 'false') fixed = undefined;
+  if (bag.thumb && size) {
+    size = {
+      realW: size.previewW ?? size.realW,
+      realH: size.previewH ?? size.realH,
+      previewW: size.previewW,
+      previewH: size.previewH
+    };
+  }
   return { ...asset, size, stretch, upright, fixed };
 }
 
@@ -1177,11 +1254,12 @@ function isFrameBody(doc: SchemaDoc, call: { type: string; args: CallArgs }, lib
 }
 
 function hasPlaceable(doc: SchemaDoc, library: Map<string, LibraryEntry>): boolean {
-  const content = genreHits(doc).filter(hit => {
+  const listed = withItems(doc, library);
+  const content = genreHits(listed).filter(hit => {
     const call = callOf(hit.item);
-    return Boolean(call && call.type !== 'svg' && !isFrameBody(doc, call, library));
+    return Boolean(call && call.type !== 'svg' && !isFrameBody(listed, call, library));
   });
-  return content.length > 0 || hasRepeat(doc.items);
+  return content.length > 0 || hasRepeat(listed.items);
 }
 
 /** Flag de la pose : l’argument, puis `defaults`, puis le YAML de l’élément, puis le SVG. Un dessin à bandes est déformable. */
@@ -1208,8 +1286,8 @@ function placeBall(elementId: string, args: CallArgs, box: Box, local: Unit, xfo
   const params = paramsOf(bag, def, 'equipement.ball', args);
   const id = def?.id || 'equipement.ball';
   const asset = posedAsset(faceOf(def, params), args, bag, id, 'ball');
-  const painted = applyParts(asset?.markup || '', def, asset, paintFor(def, asset, args, params, bag.library, bag.mode), bag.library);
-  const extent = realExtent(asset?.size, parsedBox(asset?.viewBox || ''), bag.ppm);
+  const painted = applyParts(asset?.markup || '', def, asset, paintFor(def, asset, args, params, bag.library, bag.mode, heldOf(bag, def, 'equipement.ball', args)), bag.library);
+  const extent = realExtent(asset?.size, parsedBox(asset?.viewBox || ''), bag.ppm, bag.thumb);
   const declared = hasDeclaredSize(asset?.size);
   const diameter = declared ? extent.w : ballRadius * 2;
   const width = meterOf(args.w, fractional(local), box[2]);
@@ -1322,6 +1400,19 @@ function shapeWithEnds(tag: string, raw: unknown, box: Box, relative: boolean, x
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { raw, from, to };
   if (tag !== 'line' && tag !== 'path' && tag !== 'polyline' && tag !== 'polygon') return { raw, from, to };
   const copy: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  const hostEnd = (key: '$from' | '$to', end: 'start' | 'end') => {
+    const name = copy[key];
+    if (typeof name !== 'string' || !name) return;
+    const world = hostWorld(bag, name);
+    if (!world) return;
+    const local = localOfHost(world, box, relative, xform);
+    if (tag === 'line') {
+      if (end === 'start') { copy.x1 = local.x; copy.y1 = local.y; }
+      else { copy.x2 = local.x; copy.y2 = local.y; }
+    }
+  };
+  hostEnd('$from', 'start');
+  hostEnd('$to', 'end');
   const put = (end: 'start' | 'end', bind: { link: string; at: string } | null) => {
     if (!bind) return;
     const world = anchorOf(bag.anchors, bind.link, bind.at);
@@ -1445,7 +1536,68 @@ function pointTitle(value: unknown): unknown {
   return (value as { title?: unknown }).title;
 }
 
-function paintFor(entry: LibraryEntry | undefined, asset: SvgAsset | undefined, args: CallArgs, params: Record<string, string>, library: Map<string, LibraryEntry>, mode: PaintMode = 'dark'): Record<string, string | undefined> {
+/** Setup posé comme une ligne : `p` et `to`, décors liés, poignées de tracé. */
+function placePathHost(
+  id: string,
+  callType: string,
+  args: CallArgs,
+  box: Box,
+  unit: Unit,
+  xform: Xform,
+  bag: PlaceBag,
+  depth: number,
+  ref: string | undefined,
+  own: boolean
+) {
+  const def = resolveElement(bag.library, id);
+  const local = args.unit || unit;
+  const relative = fractional(local);
+  const reach = pathReach(def, bag.library, box);
+  const fallbackP = relative ? { x: 0.15, y: 0.5 } : { x: 0, y: 0 };
+  const startAt = pointOf(args.p) || boundEnd(args.p) ? args.p : (placedAt(args) ? { x: placedAt(args)![0], y: placedAt(args)![1] } : fallbackP);
+  const start = arrowEnd(startAt, box, relative, xform, bag) || mapLocal(pointOf(startAt) || [0, 0], box, relative, xform);
+  const fallbackTo = relative
+    ? { x: (pointOf(startAt)?.[0] ?? 0.15) + 0.7, y: pointOf(startAt)?.[1] ?? 0.5 }
+    : { x: (pointOf(startAt)?.[0] ?? 0) + reach, y: pointOf(startAt)?.[1] ?? 0 };
+  const endAt = pointOf(args.to) || boundEnd(args.to) ? args.to : fallbackTo;
+  const end = arrowEnd(endAt, box, relative, xform, bag) || mapLocal(pointOf(endAt) || [reach, 0], box, relative, xform);
+  const posed = { ...args, p: startAt, to: endAt };
+  const outerPose = bag.pose;
+  bag.pose = { args: posed, box, unit: local, xform };
+  const params = paramsOf(bag, def, callType, posed);
+  bag.parents.unshift({ ...params, ...stringArgs(posed) });
+  bag.docs.push(callDefaults(def?.doc));
+  try {
+    if (def) {
+      placeLists(withItems(def.doc, bag.library), box, inheritedUnit(def.doc), xform, bag, depth + 1, undefined, own ? undefined : ref, params);
+    }
+  } finally {
+    bag.docs.pop();
+    bag.parents.shift();
+    bag.pose = outerPose;
+  }
+  rememberBox(bag, [
+    Math.min(start[0], end[0]),
+    Math.min(start[1], end[1]),
+    Math.abs(end[0] - start[0]),
+    Math.abs(end[1] - start[1])
+  ]);
+  const meta = spotMeta(ref, own, box, relative, xform);
+  bag.arrows.push({
+    x1: start[0],
+    y1: start[1],
+    x2: end[0],
+    y2: end[1],
+    kind: 'pass',
+    arrow: 'none',
+    start: 'free',
+    z: zOf(args, def?.doc, bag, id, callType),
+    guard: shownGuard(args, callType, bag),
+    ...meta
+  });
+}
+
+function paintFor(entry: LibraryEntry | undefined, asset: SvgAsset | undefined, args: CallArgs, params: Record<string, string>, library: Map<string, LibraryEntry>, mode: PaintMode = 'dark', held: Record<string, string> = {}): Record<string, string | undefined> {
   const values: Record<string, string | undefined> = {};
   for (const param of declaredParams(entry, library)) values[param.key] = param.value;
   for (const [key, value] of Object.entries(asset?.params || {})) values[key] = String(value);
@@ -1457,6 +1609,10 @@ function paintFor(entry: LibraryEntry | undefined, asset: SvgAsset | undefined, 
     if (key === 'name') continue;
     values[key] = value;
   }
+  for (const [key, value] of Object.entries(held)) {
+    if (key.startsWith('$') || !value) continue;
+    values[key] = value;
+  }
   const bag = args as Record<string, unknown>;
   for (const key of new Set([...Object.keys(values), 'name', 'title'])) {
     const value = bag[key];
@@ -1465,11 +1621,20 @@ function paintFor(entry: LibraryEntry | undefined, asset: SvgAsset | undefined, 
   }
   const tone = values.color && isColorValue(values.color) ? values.color : '';
   if (tone) {
-    if (values.ink !== undefined) values.ink = tone;
+    if (values.ink !== undefined && !inkIsLabel(asset)) values.ink = tone;
     if (values.edge !== undefined) values.edge = tone;
     if (values.fill !== undefined) values.fill = tone;
   }
   return values;
+}
+
+/** L’encre d’un numéro ou d’un libellé reste distincte de la couleur d’équipe. */
+function inkIsLabel(asset: SvgAsset | undefined): boolean {
+  const parts = asset?.parts;
+  if (!parts) return false;
+  return Object.entries(parts).some(([id, attrs]) =>
+    (id === 'label' || id.endsWith('label')) && Object.values(attrs).includes('ink')
+  );
 }
 
 /** Un trait `$draw` peut nommer un paramètre, par exemple `stroke: color`. */
@@ -1486,8 +1651,8 @@ function paintDraw(raw: unknown, params: Record<string, string>): unknown {
 }
 
 /** Jetons du dessin, puis attributs des parties. Une valeur qui nomme un param lit sa valeur résolue. */
-function paintMarkup(markup: string, entry: LibraryEntry | undefined, asset: SvgAsset | undefined, args: CallArgs, params: Record<string, string>, library: Map<string, LibraryEntry>, mode: PaintMode): string {
-  const values = paintFor(entry, asset, args, params, library, mode);
+function paintMarkup(markup: string, entry: LibraryEntry | undefined, asset: SvgAsset | undefined, args: CallArgs, params: Record<string, string>, library: Map<string, LibraryEntry>, mode: PaintMode, held: Record<string, string> = {}): string {
+  const values = paintFor(entry, asset, args, params, library, mode, held);
   return applyParts(markup, entry, asset, values, library);
 }
 
@@ -1601,20 +1766,21 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
   const spot = mapLocal(at, box, fractional(local), xform);
   const meta = spotMeta(ref, own, box, fractional(local), xform);
   const params = paramsOf(bag, def, callType, args);
-  const summed = num(args.angle) + (xform.mirror ? 180 : 0) + (xform.rotate ? 180 : 0);
+  const sideGoal = callType === 'goal-u11' || callType.endsWith('.goal-u11') || id === 'goal-u11' || id.endsWith('.goal-u11');
+  const summed = num(args.angle) + (xform.mirror && !sideGoal ? 180 : 0) + (xform.rotate ? 180 : 0);
   const facing = params.angle !== undefined ? { ...params, angle: String(summed) } : params;
   const asset = posedAsset(faceOf(def, facing), args, bag, id, callType);
   const posed = asset?.when?.angle !== undefined;
   const sourceBox = parsedBox(asset?.viewBox || '');
-  const extent = realExtent(asset?.size, sourceBox, bag.ppm);
+  const extent = realExtent(asset?.size, sourceBox, bag.ppm, bag.thumb);
   const givenW = meterOf(args.w, fractional(local), box[2]);
   const givenH = meterOf(args.h, fractional(local), box[3]);
   if (actor === 'player') {
     const face = asset;
-    const faceExtent = realExtent(face?.size, parsedBox(face?.viewBox || ''), bag.ppm);
+    const faceExtent = realExtent(face?.size, parsedBox(face?.viewBox || ''), bag.ppm, bag.thumb);
     const sx = givenW !== undefined ? Math.max(givenW / faceExtent.w, 0.05) : 1;
     const sy = givenH !== undefined ? Math.max(givenH / faceExtent.h, 0.05) : 1;
-    const values = paintFor(def, face, args, params, bag.library, bag.mode);
+    const values = paintFor(def, face, args, params, bag.library, bag.mode, heldOf(bag, def, callType, args));
     if (bag.host?.numbers === false) values.name = '';
     else if (args.name !== undefined) values.name = idOf(args.name);
     else if (!bag.thumb) values.name = '';
@@ -1669,7 +1835,7 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
     }
     return;
   }
-  const markup = paintMarkup(asset?.markup || '', def, asset, args, params, bag.library, bag.mode);
+  const markup = paintMarkup(asset?.markup || '', def, asset, args, params, bag.library, bag.mode, heldOf(bag, def, callType, args));
   if (!markup) return;
   const presetW = num(def?.doc.width, 0);
   const presetH = num(def?.doc.length, 0);
@@ -1694,7 +1860,7 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
   const posedViews = faces.length > 1
     ? faces.flatMap(face => {
       const at = Number(face.when?.angle);
-      const painted = paintMarkup(face.markup, def, face, args, params, bag.library, bag.mode);
+      const painted = paintMarkup(face.markup, def, face, args, params, bag.library, bag.mode, heldOf(bag, def, callType, args));
       return Number.isFinite(at) && painted ? [{ angle: at, markup: painted }] : [];
     })
     : [];
@@ -1722,7 +1888,7 @@ function placePoint(id: string, callType: string, args: CallArgs, box: Box, unit
     fit: placedFit(args, def?.doc, asset, readSetting('fit', args, bag, id, callType)),
     upright: asset?.upright,
     fixed: asset?.fixed,
-    z: zOf(args, def?.doc, bag, id, callType),
+    z: bag.holding ? fieldDrawZ(bag, zOf(args, def?.doc, bag, id, callType)) : zOf(args, def?.doc, bag, id, callType),
     guard: shownGuard(args, callType, bag),
     link: typeof args.id === 'string' ? args.id : undefined,
     ...meta
@@ -2105,12 +2271,12 @@ function placeCall(
       }
     }
     if (behavior.insert === 'field' && bag.fieldOwner !== true) {
-      releaseField = claimField(bag, def?.doc, border, params, ref || '', z, carried);
+      releaseField = claimField(bag, def?.doc, border, params, ref || '', z, carried, def?.id || id, xform);
     }
     if (mode === 'full' && def) {
       const seat = genreOf(callType) === 'zone' ? 'top' : titleSeat(genreOf(callType));
       noteFixed(bag, ref || '', args.title, seat, border[0] + border[2] / 2, border[1] + border[3] / 2, border[2], border[3]);
-      emitDrawing(def, params, border, xform, bag, args, '', ref || '', z, carried);
+      emitDrawing(def, params, border, xform, bag, args, '', ref || '', behavior.insert === 'field' ? fieldDrawZ(bag, z) : z, carried);
       const nested = frameCall(def.doc, bag.library);
       if (nested && nested.id !== id) {
         const folded = compose(xform, turnOf(nested.args));
@@ -2128,16 +2294,22 @@ function placeCall(
       }
     }
     const ink = inkOf(args);
-    if (inline) {
-      const childBase = own && ref ? `${ref}/` : undefined;
-      placeLists(inline, content, inheritedUnit(inline), { ...xform, lift: liftOf(inline, bag.library) }, bag, depth + 1, childBase, childBase ? undefined : ref, params, ink);
-    } else if (def) {
-      placeLists(def.doc, content, inheritedUnit(def.doc), { ...xform, lift: liftOf(def.doc, bag.library) }, bag, depth + 1, undefined, framed ? undefined : ref, params, ink);
-    }
-    if (!inline && own && ref) {
-      bag.held = false;
-      bag.holding = false;
-      placeLists(args, content, local, xform, bag, depth + 1, `${ref}/`, undefined, params, ink);
+    const outerPose = bag.pose;
+    bag.pose = { args, box: content, unit: def ? inheritedUnit(def.doc) : local, xform };
+    try {
+      if (inline) {
+        const childBase = own && ref ? `${ref}/` : undefined;
+        placeLists(inline, content, inheritedUnit(inline), { ...xform, lift: liftOf(inline, bag.library) }, bag, depth + 1, childBase, childBase ? undefined : ref, params, ink);
+      } else if (def) {
+        placeLists(withItems(def.doc, bag.library), content, inheritedUnit(def.doc), { ...xform, lift: liftOf(def.doc, bag.library) }, bag, depth + 1, undefined, framed ? undefined : ref, params, ink);
+      }
+      if (!inline && own && ref) {
+        bag.held = false;
+        bag.holding = false;
+        placeLists(args, content, local, xform, bag, depth + 1, `${ref}/`, undefined, params, ink);
+      }
+    } finally {
+      bag.pose = outerPose;
     }
     if (spinSnap && spinHub) turnFieldOutputs(bag, spinSnap, spinHub.x, spinHub.y);
   } finally {
@@ -2274,6 +2446,7 @@ function placeLists(
     }
     const call = callOf(item);
     if (!call || call.type === 'svg') return;
+    const type = paramCall(call.type, params, bag);
     const args = call.args;
     const hidden = readFlag(args.hidden) === true;
     if ((hidden || bag.ghost) && !bag.picks) return;
@@ -2281,12 +2454,19 @@ function placeLists(
     if ((hidden || bag.ghost) && ownRef) bag.hiddenRefs.add(ownRef);
     const outerGhost = bag.ghost;
     if (hidden) bag.ghost = true;
-    const goalCall = call.type === 'goal' || call.type === 'goal-u11' || call.type.endsWith('.goal') || call.type.endsWith('.goal-u11');
-    if (goalCall && params.buts === 'false') {
+    const goalCall = type === 'goal' || type === 'goal-u11' || type.endsWith('.goal') || type.endsWith('.goal-u11');
+    const hideGoals = params.buts === 'false' || (params.buts !== 'true' && bag.parents.some(frame => frame.buts === 'false'));
+    if (goalCall && hideGoals) {
       bag.ghost = outerGhost;
       return;
     }
-    if (call.type === 'group') {
+    const u11Goal = type === 'goal-u11' || type.endsWith('.goal-u11');
+    const foot8 = params.foot8 === 'true' || (params.foot8 !== 'false' && bag.parents.some(frame => frame.foot8 === 'true'));
+    if (u11Goal && !foot8) {
+      bag.ghost = outerGhost;
+      return;
+    }
+    if (type === 'group') {
       const inline = boxedSchema(args);
       if (inline) {
         const behavior = behaviorOf(inline, bag.library);
@@ -2310,13 +2490,13 @@ function placeLists(
         if (Array.isArray(args[key])) throw new SchemaLayoutError('une zone ne porte pas d’items');
       }
     }
-    const id = callId(call.type, bag.library);
+    const id = callId(type, bag.library);
     const def = resolveElement(bag.library, id);
-    if (!def && !isSvgTag(call.type) && call.type !== 'svg' && familyLoaded(bag.library, call.type)) {
-      throw new SchemaLayoutError(`${call.type} est inconnu dans sa famille. Le nom se cherche dans le bloc, par exemple equipement puis silhouette.`);
+    if (!def && !isSvgTag(type) && type !== 'svg' && familyLoaded(bag.library, type)) {
+      throw new SchemaLayoutError(`${type} est inconnu dans sa famille. Le nom se cherche dans le bloc, par exemple equipement puis silhouette.`);
     }
     const behavior = behaviorOf(def?.doc, bag.library);
-    let painted = applyGeometry(withInk(args, ink), bag);
+    let painted = bindHost(applyGeometry(withInk(args, ink), bag), bag, box, unit, xform);
     let seat = true;
     if (zone && painted.r === undefined) {
       const seated = seatedZone(painted, unit, def?.doc);
@@ -2328,9 +2508,9 @@ function placeLists(
       return;
     }
     const own = editable && basePath !== undefined;
-    if (isSvgTag(call.type) && (genre === 'object' || !bag.library.has(id))) {
-      const placed = shapeWithEnds(call.type, paintDraw(item[call.type], params), box, fractional(unit), xform, bag);
-        const drawn = drawSvg(call.type, placed.raw, (x, y) => mapLocal([x, y], box, fractional(unit), xform), own && ownRef ? ownRef : '');
+    if (isSvgTag(type) && (genre === 'object' || !bag.library.has(id))) {
+      const placed = shapeWithEnds(type, paintDraw(item[call.type], params), box, fractional(unit), xform, bag);
+        const drawn = drawSvg(type, placed.raw, (x, y) => mapLocal([x, y], box, fractional(unit), xform), own && ownRef ? ownRef : '');
       if (drawn) {
         const z = depthOf(args['z-index']);
         const guard = shownGuard(args, call.type, bag);
@@ -2349,22 +2529,22 @@ function placeLists(
         for (const key of ['x1', 'y1', 'x2', 'y2'] as const) {
           if (typeof body[key] === 'number') attrs[key] = String(body[key]);
         }
-        const traced = call.type === 'line' || call.type === 'path' || call.type === 'polyline' || call.type === 'polygon'
-          ? shapeKnots(call.type, attrs).filter(knot => knot.role === 'anchor').map(knot => {
+        const traced = type === 'line' || type === 'path' || type === 'polyline' || type === 'polygon'
+          ? shapeKnots(type, attrs).filter(knot => knot.role === 'anchor').map(knot => {
             const at = mapLocal([knot.x, knot.y], box, fractional(unit), xform);
             return { x: at[0], y: at[1] };
           })
           : undefined;
         const knots = traced?.length
           ? traced
-          : call.type === 'path' ? pathAnchors(drawn.markup.match(/\bd="([^"]*)"/)?.[1] || '') : undefined;
+          : type === 'path' ? pathAnchors(drawn.markup.match(/\bd="([^"]*)"/)?.[1] || '') : undefined;
         rememberAnchor(bag, args.id, drawn.box.minX, drawn.box.minY, width, height, knots);
         noteFixed(bag, own && ownRef ? ownRef : '', args.title, 'center', drawn.box.minX + width / 2, drawn.box.minY + height / 2, width, height);
       }
       bag.ghost = outerGhost;
       return;
     }
-    if (isFrameBody(doc, { type: call.type, args }, bag.library)) {
+    if (isFrameBody(doc, { type, args }, bag.library)) {
       bag.ghost = outerGhost;
       return;
     }
@@ -2375,14 +2555,19 @@ function placeLists(
       bag.ghost = outerGhost;
       return;
     }
-    const point = behavior.actor === 'player' || behavior.actor === 'ball'
-      || (!behavior.frame && !behavior.fill && behavior.insert !== 'group' && behavior.box !== 'full');
-    if (point) {
-      placePoint(id, call.type, painted, scene, painted.unit || unit, xform, bag, ownRef, own);
+    if (behavior.insert === 'path') {
+      placePathHost(id, type, painted, box, unit, xform, bag, depth, ownRef, own);
       bag.ghost = outerGhost;
       return;
     }
-    placeCall(id, call.type, painted, box, unit, xform, behavior.box, bag, depth + 1, ownRef, own, seat);
+    const point = behavior.actor === 'player' || behavior.actor === 'ball'
+      || (!behavior.frame && !behavior.fill && behavior.insert !== 'group' && behavior.box !== 'full');
+    if (point) {
+      placePoint(id, type, painted, scene, painted.unit || unit, xform, bag, ownRef, own);
+      bag.ghost = outerGhost;
+      return;
+    }
+    placeCall(id, type, painted, box, unit, xform, behavior.box, bag, depth + 1, ownRef, own, seat);
     bag.ghost = outerGhost;
   };
   for (const genre of GENRES) {
@@ -2400,7 +2585,7 @@ function grassFill(doc: SchemaDoc | undefined, params: Record<string, string>, b
   const entry = entryOf(bag.library, doc);
   const asset = faceOf(entry, params);
   if (!asset?.markup) return '';
-  const painted = paintMarkup(asset.markup, entry, asset, {}, params, bag.library, bag.mode);
+  const painted = paintMarkup(asset.markup, entry, asset, {}, params, bag.library, bag.mode, heldOf(bag, entry, leafOf(entry?.id), {}));
   const tag = painted.match(/<[^>]*\bid="grass"[^>]*>/i)?.[0] || '';
   const tagged = tag.match(/\bfill="([^"]+)"/i)?.[1] || '';
   if (tagged && tagged !== 'none') return tagged;
@@ -2443,22 +2628,39 @@ function fieldColor(doc: SchemaDoc | undefined, params: Record<string, string>, 
 }
 
 /** Le terrain décide des bandes et du fond. Le fond reste pour les objets posés à côté. */
-function claimField(bag: PlaceBag, doc: SchemaDoc | undefined, border: Box, params: Record<string, string>, ref: string, z: number, guard: boolean): () => void {
+/** Un demi-terrain imbriqué n’a souvent pas de z-index. Il suit le terrain qui porte les bandes. */
+function fieldDrawZ(bag: PlaceBag, z: number): number {
+  return bag.fieldOwner === true && typeof bag.fieldZ === 'number' ? Math.max(z, bag.fieldZ) : z;
+}
+
+function claimField(bag: PlaceBag, doc: SchemaDoc | undefined, border: Box, params: Record<string, string>, ref: string, z: number, guard: boolean, element = '', xform: Xform = IDENTITY): () => void {
   const owner = bag.fieldOwner === true;
   const striped = bag.striped === true;
+  const fieldZ = bag.fieldZ;
+  const fieldElement = bag.fieldElement;
+  const fieldParams = bag.fieldParams;
   bag.fieldOwner = true;
+  bag.fieldZ = z;
+  if (element) bag.fieldElement = element;
+  bag.fieldParams = params;
   if (!bag.ground) bag.ground = fieldColor(doc, params, bag);
   const mode = readMode(doc);
   if (mode && !bag.holdMode) bag.mode = mode;
   const count = bandCount(bag) ?? stripeCount(params);
   const solid = styleOn(bag) && count <= 1;
   if (count >= 2 || solid) {
-    paintStripes(bag, border, count >= 2 ? count : 1, params.stripe || STRIPE, params.shade || SHADE, ref, z, guard);
+    const pitchLength = sizeOf(doc || {}, bag.library, 0)?.length || border[3];
+    const slice = stripeSlice(doc, bag.library, pitchLength);
+    const flip = xform.mirror !== xform.rotate;
+    paintStripes(bag, border, count >= 2 ? count : 1, params.stripe || STRIPE, params.shade || SHADE, ref, z, guard, slice, flip);
     bag.striped = true;
   }
   return () => {
     bag.fieldOwner = owner;
     bag.striped = striped;
+    bag.fieldZ = fieldZ;
+    bag.fieldElement = fieldElement;
+    bag.fieldParams = fieldParams;
   };
 }
 
@@ -2477,7 +2679,7 @@ function placeDocument(doc: SchemaDoc, box: Box, xform: Xform, mode: 'full' | 'c
     if (frameCalls(doc.items, bag.library).length > 1) throw new SchemaLayoutError('un groupe n’a qu’un seul terrain');
     if (mode === 'full') {
       const owns = depth === 0 && doc.insert === 'field' && bag.fieldOwner !== true;
-      if (owns) release = claimField(bag, doc, box, params, '', 0, false);
+      if (owns) release = claimField(bag, doc, box, params, '', 0, false, self?.id || doc.id || '', xform);
       emitDrawing(self, params, box, xform, bag);
       const frame = frameCall(doc, bag.library);
       const guide = !frame && depth === 0 && !bag.thumb ? guideCall(doc, bag.library) : null;
@@ -2488,7 +2690,7 @@ function placeDocument(doc: SchemaDoc, box: Box, xform: Xform, mode: 'full' | 'c
         placeCall(shown.id, shown.type, { ...rest, x: 0, y: 0, w: box[2], h: box[3], unit: 'meters' }, box, 'meters', xform, 'full', bag, depth + 1, ref, false, false);
       }
     }
-    placeLists(doc, box, inheritedUnit(doc), { ...xform, lift: liftOf(doc, bag.library) }, bag, depth, own ? '' : undefined, undefined, params);
+    placeLists(withItems(doc, bag.library), box, inheritedUnit(doc), { ...xform, lift: liftOf(doc, bag.library) }, bag, depth, own ? '' : undefined, undefined, params);
     if (depth === 0) flushArrows(bag);
   } finally {
     release?.();
@@ -2515,11 +2717,11 @@ function primeBall(bag: PlaceBag) {
   });
   const asset = faceOf(def, params);
   const svg = asset
-    ? applyParts(asset.markup || '', def, asset, paintFor(def, asset, {}, params, bag.library, bag.mode), bag.library)
+    ? applyParts(asset.markup || '', def, asset, paintFor(def, asset, {}, params, bag.library, bag.mode, heldParams({ entry: def, library: bag.library, callType: 'ball', parents: bag.parents, docs: bag.host ? [...bag.docs, callDefaults(bag.host)] : bag.docs, session: bag.session })), bag.library)
     : '';
   if (svg) bag.ballFace.svg = svg;
   if (asset?.viewBox) bag.ballFace.viewBox = asset.viewBox;
-  const extent = realExtent(asset?.size, parsedBox(asset?.viewBox || ''), bag.ppm);
+  const extent = realExtent(asset?.size, parsedBox(asset?.viewBox || ''), bag.ppm, bag.thumb);
   const declared = hasDeclaredSize(asset?.size);
   const diameter = declared ? extent.w : ballRadius * 2;
   bag.ballFace.radius = diameter / 2;
@@ -2559,6 +2761,96 @@ function emptyBag(library: Map<string, LibraryEntry>, frameLength: number, sessi
     ppm: 0,
     hiddenRefs: new Set()
   };
+}
+
+/** Items de l’élément, sinon ceux de sa base. Un dérivé sans `items` reprend le dessin. */
+function itemsOf(doc: SchemaDoc | undefined, library: Map<string, LibraryEntry>, depth = 0): ItemSpec[] | undefined {
+  if (!doc || depth > 8) return doc?.items;
+  if (doc.items?.length) return doc.items;
+  const parent = library.get(baseId(doc));
+  return parent ? itemsOf(parent.doc, library, depth + 1) : doc.items;
+}
+
+function withItems(doc: SchemaDoc, library: Map<string, LibraryEntry>): SchemaDoc {
+  const items = itemsOf(doc, library);
+  return items === doc.items ? doc : { ...doc, items };
+}
+
+function previewCanvas(doc: SchemaDoc, library: Map<string, LibraryEntry>): { width: number; length: number } | null {
+  let current: SchemaDoc | undefined = doc;
+  for (let depth = 0; current && depth < 8; depth += 1) {
+    const width = num(current['preview-w'], 0);
+    const length = num(current['preview-l'], 0) || num(current['preview-h'], 0);
+    if (width > 0 && length > 0) return { width, length };
+    current = library.get(baseId(current))?.doc;
+  }
+  return null;
+}
+
+function paramCall(type: string, params: Record<string, string>, bag: PlaceBag): string {
+  const dot = type.lastIndexOf('.');
+  const leaf = dot < 0 ? type : type.slice(dot + 1);
+  if (!leaf.startsWith('$') || leaf.length < 2) return type;
+  const key = leaf.slice(1);
+  const value = params[key] || bag.parents.find(frame => frame[key])?.[key] || '';
+  if (!value) return type;
+  return dot < 0 ? value : `${type.slice(0, dot)}.${value}`;
+}
+
+function hostField(bag: PlaceBag, name: string): unknown {
+  if (!bag.pose || !name) return undefined;
+  return (bag.pose.args as Record<string, unknown>)[name];
+}
+
+function hostWorld(bag: PlaceBag, name: string): { x: number; y: number } | null {
+  const pose = bag.pose;
+  if (!pose) return null;
+  const value = hostField(bag, name);
+  const end = arrowEnd(value, pose.box, fractional(pose.args.unit || pose.unit), pose.xform, bag);
+  if (end) return { x: end[0], y: end[1] };
+  const spot = pointOf(value);
+  if (!spot) return null;
+  const mapped = mapLocal(spot, pose.box, fractional(pose.args.unit || pose.unit), pose.xform);
+  return { x: mapped[0], y: mapped[1] };
+}
+
+function localOfHost(world: { x: number; y: number }, box: Box, relative: boolean, xform: Xform): { x: number; y: number } {
+  const local = localOfWorld(world, box, relative, xform);
+  if (local) return local;
+  if (relative && box[2] && box[3]) {
+    const [dx, dy] = liftAt(xform, box, true);
+    return { x: (world.x - box[0] - dx) / box[2], y: (world.y - box[1] - dy) / box[3] };
+  }
+  return { x: world.x - box[0], y: world.y - box[1] };
+}
+
+/** `$at` pose l’objet sur l’hôte. Un nom cite un champ. Un point est en unités de l’hôte. */
+function bindHost(args: CallArgs, bag: PlaceBag, box: Box, unit: Unit, xform: Xform): CallArgs {
+  const at = args.$at;
+  if (at === undefined) return args;
+  if (typeof at === 'string') {
+    const world = hostWorld(bag, at);
+    if (!world) return args;
+    const local = localOfHost(world, box, fractional(unit), xform);
+    return { ...args, x: local.x, y: local.y };
+  }
+  if (at && typeof at === 'object') {
+    return { ...args, x: num(at.x), y: num(at.y) };
+  }
+  return args;
+}
+
+function pathReach(def: LibraryEntry | undefined, library: Map<string, LibraryEntry>, box: Box): number {
+  let current = def;
+  for (let depth = 0; current && depth < 8; depth += 1) {
+    const part = parseShare(current.doc['insert-length']);
+    if (part !== undefined && part > 0) {
+      const span = Math.max(box[2], box[3], 1);
+      return Math.max(part * span, 0.2);
+    }
+    current = library.get(baseId(current.doc));
+  }
+  return 3;
 }
 
 function noteTitle(bag: PlaceBag, note: TitleNote) {
@@ -3343,11 +3635,36 @@ function frameOf(scene: Scene): { left: number; right: number; top: number; bott
 function piecesScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, session: ParamSession = {}, speed?: Partial<ActionSpeed>, mode: PaintMode = 'dark', thumb = false, display?: DisplaySize, picks = false): Scene {
   const frame = frameSize(doc, library);
   const scale = hostScale(doc, library, frame.width, frame.length, display);
-  const sample = composePieces(doc, library, 1, session, mode, thumb, scale.ppm, picks);
+  const canvas = thumb ? previewCanvas(doc, library) : null;
+  if (canvas) {
+    const bag = composePieces(doc, library, canvas.width, canvas.length, session, mode, thumb, scale.ppm, picks);
+    const played = settlePlay(bag, doc, library, 0, Math.max(canvas.width, canvas.length), paceOf(paceOf(ACTION_SPEED, speed), doc.speed));
+    return {
+      width: canvas.width,
+      length: canvas.length,
+      margin: 0,
+      drawing: bag.drawings.join(''),
+      layers: bag.layers,
+      library,
+      ink: bag.ink.join(''),
+      inkBounds: bag.inkBounds,
+      zones: bag.zones,
+      players: bag.players,
+      marks: bag.marks,
+      arrows: played.arrows,
+      balls: played.balls,
+      duration: played.duration,
+      ground: bag.ground,
+      titles: finishTitles(bag, played.arrows, doc, canvas.width, canvas.length),
+      display: scale,
+      hiddenRefs: bag.hiddenRefs
+    };
+  }
+  const sample = composePieces(doc, library, 1, 1, session, mode, thumb, scale.ppm, picks);
   const span = spanOf(sample);
   const reach = reachOf(sample);
   const side = span > 0.001 ? Math.max(1, reach * 3 / span) : Math.max(1, reach * 2);
-  const bag = side === 1 ? sample : composePieces(doc, library, side, session, mode, thumb, scale.ppm, picks);
+  const bag = side === 1 ? sample : composePieces(doc, library, side, side, session, mode, thumb, scale.ppm, picks);
   const played = settlePlay(bag, doc, library, 0, Math.max(side, 1), paceOf(paceOf(ACTION_SPEED, speed), doc.speed));
   return {
     width: side,
@@ -3371,17 +3688,24 @@ function piecesScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, session
   };
 }
 
-function composePieces(doc: SchemaDoc, library: Map<string, LibraryEntry>, side: number, session: ParamSession = {}, mode: PaintMode = 'dark', thumb = false, ppm = 0, picks = false): PlaceBag {
-  const self = entryOf(library, doc);
-  const bag = emptyBag(library, side, session);
-  bag.mode = readMode(doc) || mode;
+function composePieces(doc: SchemaDoc, library: Map<string, LibraryEntry>, width: number, length: number, session: ParamSession = {}, mode: PaintMode = 'dark', thumb = false, ppm = 0, picks = false): PlaceBag {
+  const listed = withItems(doc, library);
+  const self = entryOf(library, listed);
+  const bag = emptyBag(library, length, session);
+  bag.mode = readMode(listed) || mode;
   bag.thumb = thumb;
   bag.picks = picks;
   bag.ppm = ppm;
-  bag.host = doc;
-  bag.docs.push(callDefaults(doc));
-  const params = paramsOf(bag, self, leafOf(doc.id), {});
-  placeLists(doc, [0, 0, side, side], inheritedUnit(doc), IDENTITY, bag, 0, '', undefined, params);
+  bag.host = listed;
+  bag.docs.push(callDefaults(listed));
+  const params = paramsOf(bag, self, leafOf(listed.id), {});
+  const box: Box = [0, 0, width, length];
+  const behavior = behaviorOf(listed, library);
+  if (behavior.insert === 'path' && !behavior.trace) {
+    placePathHost(listed.id || '', leafOf(listed.id), {}, box, inheritedUnit(listed), IDENTITY, bag, 0, undefined, false);
+  } else {
+    placeLists(listed, box, inheritedUnit(listed), IDENTITY, bag, 0, '', undefined, params);
+  }
   flushArrows(bag);
   bag.docs.pop();
   return bag;
@@ -3528,7 +3852,7 @@ export function elementPicture(doc: SchemaDoc, library: Map<string, LibraryEntry
     const scene = buildScene(doc, library, clock, session, speed, mode, thumb, display, false, picks);
     return { svg: stripXml(renderSvg(scene, picks)), titles: scene.titles || [] };
   }
-  if (behavior.insert === 'group' || behavior.fill || hasPlaceable(doc, library)) {
+  if (behavior.insert === 'group' || behavior.insert === 'path' || behavior.fill || hasPlaceable(doc, library)) {
     const scene = field ? buildScene(doc, library, clock, session, speed, mode, thumb, display, false, picks) : piecesScene(doc, library, session, speed, mode, thumb, display, picks);
     return { svg: stripXml(renderSvg(scene, picks, Boolean(field))), titles: scene.titles || [] };
   }
@@ -3560,7 +3884,7 @@ export function elementPicture(doc: SchemaDoc, library: Map<string, LibraryEntry
   const box = asset ? parsedBox(asset.viewBox) : null;
   const frame = frameSize(doc, library);
   const scale = hostScale(doc, library, frame.width, frame.length, display);
-  const extent = realExtent(asset?.size, box, scale.ppm);
+  const extent = realExtent(asset?.size, box, scale.ppm, thumb);
   const presetW = num(doc.width, 0);
   const presetH = num(doc.length, 0);
   const stretch = hasStretch(asset?.stretch);
@@ -3579,7 +3903,7 @@ export function elementPicture(doc: SchemaDoc, library: Map<string, LibraryEntry
   const bg = [x, y, w, h].every(Number.isFinite)
     ? `<rect class="fc-ground" x="${x}" y="${y}" width="${w}" height="${h}"/>`
     : '';
-  const values = paintFor(self, asset, {}, params, library, mode);
+  const values = paintFor(self, asset, {}, params, library, mode, heldParams({ entry: self, library, callType: leafOf(doc.id), docs: [callDefaults(doc)], session }));
   for (const [key, value] of Object.entries(doc.params || {})) {
     if (value !== undefined) values[key] = String(value);
   }
@@ -3718,17 +4042,31 @@ function previewSession(callType: string, args: Record<string, unknown>): ParamS
   put(callType);
   put(leaf);
   put(head);
+  if (head === 'pitch' && (bag.post || bag.net || bag.goal)) {
+    const color = bag.goal || bag.post || bag.net || '';
+    const goal = {
+      ...(color ? { post: color, net: color } : {}),
+      ...(bag.post ? { post: bag.post } : {}),
+      ...(bag.net ? { net: bag.net } : {})
+    };
+    session.goal = { ...(session.goal || {}), ...goal };
+    session['equipement.goal'] = { ...(session['equipement.goal'] || {}), ...goal };
+  }
   return session;
 }
 
 /** Vignette d’un appel, cadrée sur le dessin. `mode` est celui de l’interface quand rien d’autre ne décide. */
-export function callPreview(callType: string, args: Record<string, unknown>, library: Map<string, LibraryEntry>, mode: PaintMode = 'dark', display?: DisplaySize): string {
+export function callPreview(callType: string, args: Record<string, unknown>, library: Map<string, LibraryEntry>, mode: PaintMode = 'dark', display?: DisplaySize, thumb = true): string {
   try {
     const entry = resolveElement(library, callType);
+    const behavior = entry ? behaviorOf(entry.doc, library) : undefined;
+    const placed = behavior?.insert === 'path' && !behavior.trace && args.p === undefined && args.to === undefined
+      ? { ...args, p: { x: 0, y: 0 }, to: { x: 3, y: 0 } }
+      : args;
     const doc = entry && previewDocument(entry, library)
-      ? previewDoc(entry.doc, args)
-      : { version: SCHEMA_VERSION, items: [{ [callType]: args } as ItemSpec] };
-    const drawn = elementScene(doc, library, 0, 0, false, previewSession(callType, args), undefined, mode, true, display);
+      ? previewDoc(entry.doc, placed)
+      : { version: SCHEMA_VERSION, items: [{ [callType]: placed } as ItemSpec] };
+    const drawn = elementScene(doc, library, 0, 0, false, previewSession(callType, args), undefined, mode, thumb, display);
     return drawn.includes('<svg') ? thumbSvg(drawn) : '';
   } catch {
     return '';
@@ -3783,7 +4121,7 @@ function arrowBody(arrow: ArrowMark, picks: boolean, u: number): string {
   if (!picks || !arrow.ref || arrow.locked) return drawn;
   const width = Math.max(chrome.handle * u * 2.4, 0.5).toFixed(4);
   const hit = arrow.line
-    ? `<path data-line="1" d="${escAttr(arrow.line)}" fill="none" stroke="transparent" stroke-width="${width}" stroke-linecap="round" pointer-events="stroke"/>`
+    ? `<path data-line="1" d="${escAttr(arrow.line)}" fill="none" stroke="transparent" stroke-width="${width}" stroke-linecap="round" pointer-events="stroke" cursor="grab"/>`
     : '';
   const wave = typeof arrow.wave === 'number' ? ` data-wave="${arrow.wave}"` : '';
   const amp = typeof arrow.amp === 'number' ? ` data-amp="${arrow.amp}"` : '';

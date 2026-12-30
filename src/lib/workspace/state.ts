@@ -1,4 +1,5 @@
 import { get, writable } from 'svelte/store';
+import { parse } from 'yaml';
 import { idbGet, idbSet } from '$lib/storage/idb';
 import {
   currentPageId,
@@ -99,7 +100,7 @@ export const workspaceOpen = writable(false);
 export const workspaceWritable = writable(false);
 export const needsPermission = writable(false);
 export const folderLabel = writable('');
-export const screen = writable<WorkspaceScreen>('gate');
+export const screen = writable<WorkspaceScreen>('home');
 export const restoring = writable(true);
 export const catalogReady = writable(false);
 export const workspaceError = writable<string | null>(null);
@@ -154,6 +155,10 @@ async function permitted(handle: Dir, ask: boolean): Promise<boolean> {
     try { perm = (await dir.requestPermission?.(opts)) || 'prompt'; } catch { return false; }
   }
   if (perm === 'granted') return true;
+  try {
+    await handle.getFileHandle('index.yaml');
+    return true;
+  } catch { /* ancien index */ }
   try {
     await handle.getFileHandle('index.json');
     return true;
@@ -353,7 +358,7 @@ function rememberCoach(name: string) {
   finishCoach();
 }
 
-async function jpegBytes(file: File): Promise<Uint8Array | null> {
+export async function jpegBytes(file: File): Promise<Uint8Array | null> {
   try {
     const bitmap = await createImageBitmap(file);
     const canvas = document.createElement('canvas');
@@ -469,11 +474,16 @@ export async function savePlayerPortrait(playerId: string, file: File): Promise<
 async function persistCoach(name: string) {
   if (root) {
     try {
-      const data = await readJson<Record<string, unknown>>(root, 'index.json');
-      if (data) {
-        const { type, ...rest } = data;
-        delete rest.coach;
-        await writeJson(root, 'index.json', { type: type || WORKSPACE_TYPE, coach: name, ...rest });
+      const yamlText = await readText(root, 'index.yaml');
+      if (yamlText != null) {
+        await writeText(root, 'index.yaml', name.trim() ? `version: fccn-user:1\ncoach: ${JSON.stringify(name.trim())}\n` : 'version: fccn-user:1\n');
+      } else {
+        const data = await readJson<Record<string, unknown>>(root, 'index.json');
+        if (data) {
+          const { type, ...rest } = data;
+          delete rest.coach;
+          await writeJson(root, 'index.json', { type: type || WORKSPACE_TYPE, coach: name, ...rest });
+        }
       }
     } catch { /* dossier non ouvert */ }
   }
@@ -489,22 +499,19 @@ export function commitCoachName(name: string) {
 const SOURCE_KEY = 'fctactics_workspace_source';
 
 function storedSource(): 'server' | 'local' {
-  try {
-    return localStorage.getItem(SOURCE_KEY) === 'local' ? 'local' : 'server';
-  } catch {
-    return 'server';
-  }
+  try { localStorage.removeItem(SOURCE_KEY); } catch { /* ignore */ }
+  return 'server';
 }
 
 export const workspaceSource = writable<'server' | 'local'>(storedSource());
 
-export function chooseWorkspaceSource(source: 'server' | 'local') {
-  workspaceSource.set(source);
-  try { localStorage.setItem(SOURCE_KEY, source); } catch { /* quota */ }
+export function chooseWorkspaceSource(_source: 'server' | 'local') {
+  workspaceSource.set('server');
+  try { localStorage.removeItem(SOURCE_KEY); } catch { /* ignore */ }
 }
 
 function usesSharedDisk(): boolean {
-  return get(workspaceSource) !== 'local';
+  return true;
 }
 
 type SharedDisk = {
@@ -2632,12 +2639,10 @@ export async function createTheme(markdown: string): Promise<string | null> {
     await writeText(folder, 'content.md', titled.text);
     await writeThemeOrder(root, [...get(themes).map(themeKey), themeId]);
     await reloadBrowse();
-    navItem.set(themeId);
   } else {
     const sent = await postJson<{ id?: string }>({ type: 'theme', markdown: titled.text });
     if (sent.error) return sent.error;
     await reloadBrowse();
-    navItem.set(sent.data?.id || themeId);
   }
   persistCursor();
   return null;
@@ -3057,6 +3062,13 @@ async function recognize(handle: Dir): Promise<boolean> {
     await under(handle, [THEMES_DIR], true);
     return true;
   }
+  const yamlText = await readText(handle, 'index.yaml');
+  if (yamlText) {
+    try {
+      const info = parse(yamlText) as { version?: string } | null;
+      if (info?.version === 'fccn-user:1') return true;
+    } catch { /* yaml illisible */ }
+  }
   const info = await readJson<TrainerInfo & { produit?: string; prenom?: string; nom?: string; product?: string }>(handle, 'index.json');
   if (info?.type === WORKSPACE_TYPE || info?.type === 'fc-tactics-workspace' || info?.product === PRODUCT || info?.product === 'fc-tactics' || info?.produit === PRODUCT || info?.produit === 'fc-tactics') return true;
   if (isWorkspaceIndex(info) && await hasDirectory(handle, THEMES_DIR)) {
@@ -3092,8 +3104,19 @@ async function adoptWorkspace(handle: Dir, ask: boolean): Promise<boolean> {
   const saved = cursor();
   if (saved?.folderName === handle.name) await restoreScreen(saved);
   else screen.set('home');
-  const index = await readJson<{ coach?: unknown }>(handle, 'index.json');
-  rememberCoach(coachName(index?.coach));
+  const yamlText = await readText(handle, 'index.yaml');
+  let coach = '';
+  if (yamlText) {
+    try {
+      const info = parse(yamlText) as { coach?: unknown } | null;
+      coach = typeof info?.coach === 'string' ? info.coach : '';
+    } catch { /* yaml illisible */ }
+  }
+  if (!coach) {
+    const index = await readJson<{ coach?: unknown }>(handle, 'index.json');
+    coach = typeof index?.coach === 'string' ? index.coach : '';
+  }
+  rememberCoach(coachName(coach));
   ready = true;
   await saveSnapshot();
   persistCursor();
@@ -3171,25 +3194,17 @@ export async function restoreWorkspace(): Promise<boolean> {
   }
   const saved = cursor();
   if (saved?.folderName) folderLabel.set(saved.folderName);
-  const local = get(workspaceSource) === 'local';
-  const wantsView = !local && target !== null && !target.settings && (target.door === '' || target.door === 'season' || target.door === 'repertoire');
+  workspaceSource.set('server');
+  try { localStorage.removeItem(SOURCE_KEY); } catch { /* ignore */ }
+  const wantsView = target !== null && !target.settings && (target.door === '' || target.door === 'season' || target.door === 'repertoire');
   const viewPromise = wantsView ? readSharedView(path) : Promise.resolve(null);
   let painted = false;
   try {
-    const handlePromise = within(idbGet<Dir>(HANDLE_KEY), 800, null);
     const view = await viewPromise;
     if (view && viewReady(target, view)) {
       applyQuickView(target, view);
       painted = true;
       restoring.set(false);
-    }
-    const handle = await handlePromise;
-    if (local && handle && await within(permitted(handle, false), 800, false)) {
-      try {
-        if (await adoptWorkspace(handle, false)) return true;
-      } catch (err) {
-        console.error(err);
-      }
     }
     const shared = await readSharedDisk();
     if (shared) {
@@ -3200,12 +3215,8 @@ export async function restoreWorkspace(): Promise<boolean> {
       return true;
     }
     if (painted) return true;
-    if (handle) {
-      root = handle;
-      folderLabel.set(saved?.folderName || handle.name);
-      needsPermission.set(true);
-    }
-    screen.set('gate');
+    workspaceError.set('Le serveur n’est pas accessible.');
+    screen.set('home');
     return false;
   } finally {
     try {

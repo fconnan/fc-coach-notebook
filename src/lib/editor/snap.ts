@@ -1,6 +1,17 @@
 /** Seuil d’aimantation, en pixels d’écran. Le même à tous les zooms. */
 export const SNAP_PX = 8;
 
+/** Pose `to` sur le rayon à 45° le plus proche depuis `from`, en gardant la distance. */
+export function snapOctant(from: { x: number; y: number }, to: { x: number; y: number }): { x: number; y: number } {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy);
+  if (!(len > 0)) return { x: to.x, y: to.y };
+  const step = Math.PI / 4;
+  const angle = Math.round(Math.atan2(dy, dx) / step) * step;
+  return { x: from.x + Math.cos(angle) * len, y: from.y + Math.sin(angle) * len };
+}
+
 export type SnapPoint = { x: number; y: number; link?: string; at?: string; owner?: string };
 
 export type SnapGuide = {

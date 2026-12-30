@@ -62,6 +62,9 @@ export const ENGINE_PATHS: EnginePath[] = [
   { category: 'display', field: 'width', internal: 'display-w', overridable: true, legacy: '' },
   { category: 'display', field: 'height', internal: 'display-h', overridable: true, legacy: '' },
   { category: 'display', field: 'numbers', internal: 'numbers', overridable: false, legacy: '' },
+  { category: 'preview', field: 'width', internal: 'preview-w', overridable: true, legacy: '' },
+  { category: 'preview', field: 'height', internal: 'preview-h', overridable: true, legacy: '' },
+  { category: 'preview', field: 'length', internal: 'preview-l', overridable: true, legacy: '' },
   { category: 'block', field: 'order', internal: 'block-order', overridable: false, legacy: '' },
   { category: 'block', field: 'group', internal: 'block-group', overridable: false, legacy: '' },
   { category: 'block', field: 'draw', internal: 'block-draw', overridable: false, legacy: '' }
@@ -232,7 +235,7 @@ function assignEngine(out: Record<string, unknown>, spec: EnginePath, value: unk
   if (spec.internal === 'pivot' && value !== 0 && value !== 270) {
     throw new SchemaLayoutError('$view.pivot vaut 0 ou 270');
   }
-  if ((spec.internal === 'display-w' || spec.internal === 'display-h') && (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)) {
+  if ((spec.internal === 'display-w' || spec.internal === 'display-h' || spec.internal === 'preview-w' || spec.internal === 'preview-h' || spec.internal === 'preview-l') && (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)) {
     throw new SchemaLayoutError(`${written} doit être un nombre positif`);
   }
   if (spec.internal === 'band' && (typeof value !== 'number' || !Number.isInteger(value))) {
@@ -382,10 +385,18 @@ function asList<T>(value: unknown, key: string): T[] | undefined {
 }
 
 /** `$catégorie.champ` et `$catégorie: { champ }` d’un appel deviennent le champ interne. */
+function normalizeItem(item: unknown): unknown {
+  return item;
+}
+
 function normalizeCallArgs(args: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const dotted: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(args)) {
+    if (key === '$at' || key === '$from' || key === '$to') {
+      out[key] = item;
+      continue;
+    }
     if (key.startsWith('$')) {
       dotted[key] = item;
       continue;

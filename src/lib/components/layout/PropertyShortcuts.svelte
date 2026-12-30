@@ -42,8 +42,7 @@
     const down = (event: PointerEvent) => {
       const node = event.target;
       if (node instanceof Node && root?.contains(node)) return;
-      const color = root?.querySelector('input[type="color"]');
-      if (color instanceof HTMLElement && document.activeElement === color) return;
+      if (node instanceof Element && node.closest('[data-color-dialog]')) return;
       open = '';
     };
     const key = (event: KeyboardEvent) => {
@@ -70,7 +69,8 @@
   /** Encre lisible sur la pastille de couleur. */
   function inkOn(color: string): string {
     const hex = color.trim().replace(/^#/, '');
-    const full = hex.length === 3 ? hex.split('').map(item => item + item).join('') : hex;
+    const rgb = hex.length === 8 ? hex.slice(0, 6) : hex;
+    const full = rgb.length === 3 ? rgb.split('').map(item => item + item).join('') : rgb;
     if (!/^[0-9a-f]{6}$/i.test(full)) return '#111827';
     const n = Number.parseInt(full, 16);
     const y = (((n >> 16) & 255) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000;

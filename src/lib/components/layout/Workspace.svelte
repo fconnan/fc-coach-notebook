@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { screen, catalogReady } from '$lib/workspace/state';
+  import { screen, catalogReady, workspaceError, workspaceOpen } from '$lib/workspace/state';
   import LoadingIcon from './LoadingIcon.svelte';
   import AppShell from './AppShell.svelte';
-  import WorkspaceGate from './WorkspaceGate.svelte';
   import WorkspaceBrowser from './WorkspaceBrowser.svelte';
   import WorkspacePath from './WorkspacePath.svelte';
   import SaveDialog from './SaveDialog.svelte';
@@ -69,9 +68,12 @@
       <LoadingIcon />
     </div>
   </AppShell>
-{:else if $screen === 'gate'}
+{:else if $workspaceError && !$workspaceOpen}
   <AppShell>
-    <WorkspaceGate />
+    {#snippet bar()}
+      <WorkspacePath />
+    {/snippet}
+    <p class="p-6 text-center text-red-600" role="alert">{$workspaceError}</p>
   </AppShell>
 {:else}
   <AppShell fill={$screen === 'exercise'}>

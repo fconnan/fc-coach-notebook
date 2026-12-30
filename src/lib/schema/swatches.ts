@@ -22,12 +22,25 @@ export const MANNEQUIN_SWATCH = '#ffff00';
 
 export const DEFAULT_SWATCHES = [...TEAM_SWATCHES, MANNEQUIN_SWATCH];
 
-export function uniqueSwatches(extra: string[] = []): string[] {
+export function uniqueColors(list: string[] = []): string[] {
   const seen = new Set<string>();
+  const out: string[] = [];
+  for (const color of list) {
+    const key = color.trim().toLowerCase();
+    if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(key) || seen.has(key)) continue;
+    seen.add(key);
+    out.push(color.trim());
+  }
+  return out;
+}
+
+export function uniqueSwatches(extra: string[] = [], hidden: string[] = []): string[] {
+  const seen = new Set<string>();
+  const skip = new Set(hidden.map(color => color.trim().toLowerCase()));
   const out: string[] = [];
   for (const color of [...DEFAULT_SWATCHES, ...extra]) {
     const key = color.trim().toLowerCase();
-    if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(key) || seen.has(key)) continue;
+    if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(key) || seen.has(key) || skip.has(key)) continue;
     seen.add(key);
     out.push(color.trim());
   }

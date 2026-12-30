@@ -222,6 +222,28 @@ function fromMaps(maps: Array<Record<string, Record<string, string>>> | undefine
   return undefined;
 }
 
+function parentParam(parents: Array<Record<string, string>> | undefined, key: string): string | undefined {
+  const direct = (parents || []).find(frame => frame[key] !== undefined);
+  if (direct) return direct[key];
+  if (key === 'post' || key === 'net') {
+    const painted = (parents || []).find(frame => frame.goal !== undefined);
+    if (painted) return painted.goal;
+  }
+  return undefined;
+}
+
+function resolvedParam(input: ResolveInput, param: ParamDecl, call: Record<string, string>, links: Record<string, string>, keys: string[]): { value: string; held: boolean } {
+  if (call[param.key] !== undefined) return { value: call[param.key], held: true };
+  if (links[param.key] !== undefined) return { value: links[param.key], held: true };
+  const parent = parentParam(input.parents, param.key);
+  if (parent !== undefined) return { value: parent, held: true };
+  const documented = fromMaps(input.docs, keys, param.key);
+  if (documented !== undefined) return { value: documented, held: true };
+  const session = fromMaps(input.session ? [input.session] : [], keys, param.key);
+  if (session !== undefined) return { value: session, held: true };
+  return { value: param.value, held: false };
+}
+
 /** Valeur retenue : appel, héritage, appels englobants, defaults, session, déclaration. */
 export function resolveParams(input: ResolveInput): Record<string, string> {
   const library = asLibrary(input.library);
@@ -230,27 +252,21 @@ export function resolveParams(input: ResolveInput): Record<string, string> {
   const call = textArgs(input.args);
   const keys = matchKeys(input.entry, input.callType, library);
   const out: Record<string, string> = {};
+  for (const param of declared) out[param.key] = resolvedParam(input, param, call, links, keys).value;
+  return out;
+}
+
+/** Paramètres posés hors déclaration. Le thème ne doit pas les recouvrir. */
+export function heldParams(input: ResolveInput): Record<string, string> {
+  const library = asLibrary(input.library);
+  const declared = declaredParams(input.entry, library);
+  const links = linkArgs(input.entry, library);
+  const call = textArgs(input.args);
+  const keys = matchKeys(input.entry, input.callType, library);
+  const out: Record<string, string> = {};
   for (const param of declared) {
-    if (call[param.key] !== undefined) {
-      out[param.key] = call[param.key];
-      continue;
-    }
-    if (links[param.key] !== undefined) {
-      out[param.key] = links[param.key];
-      continue;
-    }
-    const parent = (input.parents || []).find(frame => frame[param.key] !== undefined);
-    if (parent) {
-      out[param.key] = parent[param.key];
-      continue;
-    }
-    const documented = fromMaps(input.docs, keys, param.key);
-    if (documented !== undefined) {
-      out[param.key] = documented;
-      continue;
-    }
-    const session = fromMaps(input.session ? [input.session] : [], keys, param.key);
-    out[param.key] = session ?? param.value;
+    const next = resolvedParam(input, param, call, links, keys);
+    if (next.held) out[param.key] = next.value;
   }
   return out;
 }

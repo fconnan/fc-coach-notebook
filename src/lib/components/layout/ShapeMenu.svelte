@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { PathKind } from '$lib/editor/pathEdit';
+  import ColorPick from './ColorPick.svelte';
 
   let {
     x,
@@ -50,10 +51,6 @@
     { id: 'free', label: 'Bézier' }
   ];
 
-  function hex(value: string, fallback: string): string {
-    return /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
-  }
-
   $effect(() => {
     x;
     y;
@@ -82,16 +79,14 @@
     <button type="button" role="menuitem" disabled={!canRemove} onclick={() => onremove?.()}>{removeLabel}</button>
   {/if}
   {#if scope !== 'point'}
-  <label class="swatch">
+  <div class="swatch">
     <span>Remplissage</span>
-    <span class="chip" style:background={fill && fill !== 'none' ? fill : 'transparent'}></span>
-    <input type="color" aria-label="Remplissage" value={hex(fill, '#f59e0b')} oninput={(event) => onpaint('fill', event.currentTarget.value)} />
-  </label>
-  <label class="swatch">
+    <ColorPick value={fill && fill !== 'none' ? fill : ''} label="Remplissage" onpick={(color) => onpaint('fill', color)} />
+  </div>
+  <div class="swatch">
     <span>Contour</span>
-    <span class="chip ring" style:border-color={stroke && stroke !== 'none' ? stroke : '#111827'}></span>
-    <input type="color" aria-label="Contour" value={hex(stroke, '#b45309')} oninput={(event) => onpaint('stroke', event.currentTarget.value)} />
-  </label>
+    <ColorPick value={stroke && stroke !== 'none' ? stroke : ''} label="Contour" onpick={(color) => onpaint('stroke', color)} />
+  </div>
   <button type="button" role="menuitem" onclick={ondelete}>Supprimer</button>
   {/if}
   {#each sections.filter(section => section.names.length) as section (section.key)}

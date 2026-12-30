@@ -127,6 +127,15 @@
               "height": { "type": "number", "exclusiveMinimum": 0, "description": "Hauteur, en pixels." },
               "numbers": { "type": "boolean", "description": "false cache le numéro sur le jeton. Absent, il s'affiche. Le numéro reste l'adresse d'une passe." }
             }
+          },
+          "$preview": {
+            "type": "object",
+            "description": "Taille réelle dans la vignette, en mètres. Sur un objet, sa taille. Sur une composition ou un setup, le fond.",
+            "properties": {
+              "width": { "type": "number", "exclusiveMinimum": 0, "description": "Largeur, en mètres." },
+              "height": { "type": "number", "exclusiveMinimum": 0, "description": "Hauteur, en mètres." },
+              "length": { "type": "number", "exclusiveMinimum": 0, "description": "Longueur du fond, en mètres." }
+            }
           }
         },
         "patternProperties": {

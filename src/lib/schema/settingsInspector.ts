@@ -116,15 +116,15 @@ function pitchGroup(board: NonNullable<SettingsValues['pitch']>): InspectorGroup
   if (board.edit && selected) {
     fields.push(
       { id: 'look:around', label: 'Pourtour', kind: 'color', value: selected.around },
-      { id: 'look:stripe', label: 'Bande', kind: 'color', value: selected.stripe },
-      { id: 'look:shade', label: 'Bande alternée', kind: 'color', value: selected.shade },
+      { id: 'look:stripe', label: 'Fond', kind: 'color', value: selected.stripe },
+      { id: 'look:shade', label: 'Bande', kind: 'color', value: selected.shade },
       { id: 'look:lines', label: 'Nombre', kind: 'number', value: String(selected.lines), min: 0, step: 1 },
       { id: 'look:ink', label: 'Lignes', kind: 'color', value: selected.ink }
     );
   }
   return {
     id: 'pitches',
-    title: 'Terrains',
+    title: board.edit ? '' : 'Terrains',
     fields,
     actions: board.edit ? [
       { id: 'look:add', label: 'Ajouter' },
@@ -137,7 +137,8 @@ function pitchGroup(board: NonNullable<SettingsValues['pitch']>): InspectorGroup
 export function settingsGroups(values: SettingsValues): { params: InspectorGroup[]; speed: InspectorGroup[]; display: InspectorGroup[] } {
   const byElement = new Map<string, InspectorGroup>();
   for (const slot of values.defaults) {
-    const group = byElement.get(slot.element) || { id: `defaults-${slot.element}`, title: slot.element, fields: [] };
+    const title = slot.element === 'player' ? 'Joueur' : slot.element === 'equipement.ball' ? 'Ballon' : slot.element;
+    const group = byElement.get(slot.element) || { id: `defaults-${slot.element}`, title, fields: [] };
     group.fields.push(defaultField(slot, values.inherited));
     byElement.set(slot.element, group);
   }

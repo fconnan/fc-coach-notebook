@@ -81,6 +81,12 @@ import RowActions from './RowActions.svelte';
   let chartHome = $state(true);
   let chartPane = $state<HTMLElement | undefined>(undefined);
   let clubLogo = $state('');
+
+  function logoSrc(logo: string): string {
+    if (!logo) return '';
+    if (/^https?:\/\//i.test(logo)) return logo;
+    return '/api/settings/logo';
+  }
   let chartColumns = $state(DEFAULT_COLUMNS);
   const columnChoices = [1, 2, 3, 4];
   let bilanExport = $state<ExportMenuControl | null>(null);
@@ -633,7 +639,7 @@ async function moveSession(id: string, dir: -1 | 1) {
       if (!response.ok) return { logo: '', columns: DEFAULT_COLUMNS };
       const body = await response.json() as { settings?: { logo?: string; columns?: number } };
       return {
-        logo: body.settings?.logo || '',
+        logo: logoSrc(body.settings?.logo || ''),
         columns: body.settings?.columns || DEFAULT_COLUMNS
       };
     }).then(next => {
@@ -909,11 +915,9 @@ async function moveSession(id: string, dir: -1 | 1) {
       return;
     }
     if (dialog === 'theme') {
-      const id = entryName.trim();
       dialogError = (await createTheme(`# ${plainName || entryName}\n`)) || '';
       if (dialogError) return;
       closeDialog();
-      await openNavItem(id);
       return;
     }
     if (dialog === 'session') {

@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { hexForInput, isColorValue } from '$lib/schema/params';
+  import { joinColor, splitColor } from '$lib/schema/color';
+
   export type ChoiceTile = {
     id: string;
     label: string;
@@ -43,7 +46,7 @@
   let val = $state(0.96);
 
   function hexToHsv(hex: string): { h: number; s: number; v: number } {
-    const n = Number.parseInt(hex.slice(1), 16);
+    const n = Number.parseInt(hexForInput(hex).slice(1), 16);
     const r = ((n >> 16) & 255) / 255;
     const g = ((n >> 8) & 255) / 255;
     const b = (n & 255) / 255;
@@ -80,7 +83,7 @@
 
   $effect(() => {
     const next = color;
-    if (!open || picking || !next || !/^#[0-9a-fA-F]{6}$/.test(next)) return;
+    if (!open || picking || !next || !isColorValue(next)) return;
     const hsv = hexToHsv(next);
     if (hsv.s > 0.01) hue = hsv.h;
     sat = hsv.s;
@@ -88,7 +91,7 @@
   });
 
   function paintColor() {
-    oncolor?.(hsvToHex(hue, sat, val));
+    oncolor?.(joinColor(hsvToHex(hue, sat, val), color ? splitColor(color).alpha : 1));
   }
 
   function clamp01(n: number): number {

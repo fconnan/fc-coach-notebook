@@ -26,6 +26,8 @@ assert.equal(next.includes('object:'), false);
 
 const painted = paintShape(next, 'items/1/$draw/0/circle', 'fill', '#112233');
 assert.equal(shapeColor(painted, 'items/1/$draw/0/circle', 'fill'), '#112233');
+const fadedPaint = paintShape(painted, 'items/1/$draw/0/circle', 'fill', '#11223380');
+assert.equal(shapeColor(fadedPaint, 'items/1/$draw/0/circle', 'fill'), '#11223380');
 assert.match(painted, /ball: \{ x: 0, y: 0 \}/);
 assert.equal(paintShape(painted, 'items/0/equipement/0/ball', 'fill', '#112233'), painted);
 

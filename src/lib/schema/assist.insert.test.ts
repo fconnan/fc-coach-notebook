@@ -160,17 +160,16 @@ const gate: LibraryEntry = {
   type: 'setup',
   dir: 'elements/setups',
   file: 'gate.yaml',
-  doc: { fill: 'parent', units: 'relative', insert: 'group' },
+  doc: { insert: 'path', 'insert-length': '8%' },
   svgs: []
 };
 const placedGate = parse(insertElement(source, gate, [], { x: 4, y: 6, span: 10 })) as {
-  items: Array<{ setup: Array<{ gate: { x: number; y: number; w: number; h: number; unit: string } }> }>;
+  items: Array<{ setup: Array<{ gate: { p: { x: number; y: number }; to: { x: number; y: number } } }> }>;
 };
-assert.equal(placedGate.items[0].setup[0].gate.x, 4);
-assert.equal(placedGate.items[0].setup[0].gate.y, 6);
-assert.equal(placedGate.items[0].setup[0].gate.w, 1.2);
-assert.equal(placedGate.items[0].setup[0].gate.h, 0.84);
-assert.equal(placedGate.items[0].setup[0].gate.unit, 'meters');
+assert.equal(placedGate.items[0].setup[0].gate.p.x, 4);
+assert.equal(placedGate.items[0].setup[0].gate.p.y, 6);
+assert.equal(placedGate.items[0].setup[0].gate.to.x, 7);
+assert.equal(placedGate.items[0].setup[0].gate.to.y, 6);
 
 const loose: LibraryEntry = { ...gate, id: 'setup.note', doc: { insert: 'group' } };
 const plain = parse(insertElement(source, loose, [])) as { items: Array<{ setup: string[] }> };

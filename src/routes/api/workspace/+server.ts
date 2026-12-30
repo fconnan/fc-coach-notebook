@@ -19,9 +19,11 @@ import {
   requireAdmin,
   requireEdit,
   profileNames,
+  readUserIndex,
   sharedRoot,
   userRoot,
-  withProfile
+  withProfile,
+  writeUserIndex
 } from '$lib/server/profiles';
 import { migrateDataRoot } from '$lib/workspace/migrate';
 import { applyExerciseDocument, folderSlug, isUuidFolder, markdownTitle, orderByIds, orderSessionIndex, orderThemeIndex, splitExerciseRecord } from '$lib/workspace/exerciseFile';
@@ -33,18 +35,14 @@ import { matchNamed, matchStoredPlayer, playerIndex, type StoredPlayer } from '$
 
 function root() { return contentRoot(); }
 function shared() { return sharedRoot(); }
-function indexFile() { return path.join(root(), 'index.json'); }
 function themesRoot() { return path.join(root(), THEMES_DIR); }
 function categoriesRoot() { return path.join(themesRoot(), 'categories'); }
 function seasonRoot() { return path.join(root(), SEASONS_DIR); }
 function libraryRoot() { return path.join(shared(), 'components'); }
 
 async function readIndex(): Promise<Record<string, unknown>> {
-  try {
-    return JSON.parse(await readFile(indexFile(), 'utf8')) as Record<string, unknown>;
-  } catch {
-    return { type: 'fccn-workspace:1' };
-  }
+  const current = await readUserIndex(root());
+  return { version: 'fccn-user:1', ...(current.coach ? { coach: current.coach } : {}) };
 }
 
 const FORBIDDEN_DIR = /[<>:"/\\|?*\u0000-\u001f]/;
@@ -1355,13 +1353,7 @@ const postWorkspace: RequestHandler = async ({ request, cookies, url }) => {
   }
   if (body.type === 'coach') {
     const name = String(body.name || '').trim();
-    const index = await readIndex();
-    const { type, coach: _coach, ...rest } = index;
-    await writeFile(indexFile(), JSON.stringify({
-      type: typeof type === 'string' && type ? type : 'fccn-workspace:1',
-      coach: name,
-      ...rest
-    }, null, 2) + '\n');
+    await writeUserIndex(root(), name);
     return json({ ok: true });
   }
   if (body.type === 'rename-player') {
@@ -1585,9 +1577,6 @@ const postWorkspace: RequestHandler = async ({ request, cookies, url }) => {
 export const PUT: RequestHandler = async () => {
   const current = await readIndex();
   const coach = coachName(current.coach);
-  const { type: _type, coach: _coach, ...rest } = current;
-  const next = { type: 'fccn-workspace:1', ...(coach ? { coach } : {}), ...rest };
-  await mkdir(root(), { recursive: true });
-  await writeFile(indexFile(), JSON.stringify(next, null, 2) + '\n');
-  return json({ ...next, folder: path.basename(root()), categories: await readCategories() });
+  await writeUserIndex(root(), coach);
+  return json({ version: 'fccn-user:1', ...(coach ? { coach } : {}), folder: path.basename(root()), categories: await readCategories() });
 };

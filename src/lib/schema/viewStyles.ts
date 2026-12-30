@@ -7,6 +7,7 @@ import { DEFAULT_DISPLAY, type DisplaySize } from './size';
 import type { LibraryEntry, SchemaDoc } from './types';
 
 const KEY = 'fccn-settings';
+export const SETTINGS_VERSION = 'fccn-settings:1';
 const LEGACY = 'fccn-view-params';
 const ID = /^[\w.-]+$/;
 const ARG_KEY = /^[\w-]+$/;
@@ -32,8 +33,7 @@ export const DEFAULT_TOOLBAR: ToolbarCategory[] = [
   { name: 'Terrains', prefix: 'pitch', items: [] },
   { name: 'Joueurs', prefix: 'player', vary: ['team'], items: [] },
   { name: 'Dispositifs', prefix: 'setup', items: [] },
-  { name: 'Zones', prefix: 'zone', items: [] },
-  { name: 'Exemples', prefix: 'sample', items: [] }
+  { name: 'Zones', prefix: 'zone', items: [] }
 ];
 
 /** Couleurs d'un terrain. `lines` à 0 ou 1 donne un sol uni, de la couleur de `stripe`. */
@@ -44,16 +44,21 @@ export interface PitchStyle {
   shade: string;
   lines: number;
   ink: string;
+  foot8: boolean;
+  trace: string;
+  goal: string;
+  buts: boolean;
 }
 
 export const DEFAULT_PITCH = 'tactical-board';
+export const DEFAULT_TRACE = '#1e3a8a';
 
 export const DEFAULT_PITCHES: PitchStyle[] = [
-  { name: 'tactical-board', around: '#6d7e50', stripe: '#72a653', shade: '#5e9d44', lines: 12, ink: '#ffffff' },
-  { name: 'tacti.app', around: '#d5ecc4', stripe: '#9ed67a', shade: '#86c765', lines: 10, ink: '#ffffff' },
-  { name: 'touchtight', around: '#0e3a22', stripe: '#1c7a40', shade: '#145c30', lines: 12, ink: '#ffffff' },
-  { name: 'bmf', around: '#157a32', stripe: '#3caf4a', shade: '#1e8c36', lines: 16, ink: '#ffffff' },
-  { name: 'chatgpt', around: '#d9f3e6', stripe: '#c4ead5', shade: '#b3e1c6', lines: 10, ink: '#243128' }
+  { name: 'tactical-board', around: '#6d7e50', stripe: '#72a653', shade: '#5e9d44', lines: 12, ink: '#ffffff', foot8: false, trace: DEFAULT_TRACE, goal: '#ffffff', buts: true },
+  { name: 'tacti.app', around: '#d5ecc4', stripe: '#9ed67a', shade: '#86c765', lines: 10, ink: '#ffffff', foot8: false, trace: DEFAULT_TRACE, goal: '#ffffff', buts: true },
+  { name: 'touchtight', around: '#0e3a22', stripe: '#1c7a40', shade: '#145c30', lines: 12, ink: '#ffffff', foot8: false, trace: DEFAULT_TRACE, goal: '#ffffff', buts: true },
+  { name: 'bmf', around: '#157a32', stripe: '#3caf4a', shade: '#1e8c36', lines: 16, ink: '#ffffff', foot8: false, trace: DEFAULT_TRACE, goal: '#ffffff', buts: true },
+  { name: 'chatgpt', around: '#d9f3e6', stripe: '#c4ead5', shade: '#b3e1c6', lines: 10, ink: '#243128', foot8: false, trace: DEFAULT_TRACE, goal: '#243128', buts: true }
 ];
 
 export function pitchArgs(style: PitchStyle): Record<string, string | number> {
@@ -65,6 +70,12 @@ export function pitchArgs(style: PitchStyle): Record<string, string | number> {
     shade: style.shade,
     ink: style.ink,
     around: style.around,
+    foot8: style.foot8 ? 'true' : 'false',
+    trace: style.trace,
+    buts: style.buts ? 'true' : 'false',
+    goal: style.goal,
+    post: style.goal,
+    net: style.goal,
     styled: 1
   };
 }
@@ -101,11 +112,10 @@ export const DEFAULT_SHORTCUTS: PropertyShortcut[] = [
 
 /** Disposition du fond d'un schéma quand le fichier n'en écrit pas. */
 export const DEFAULT_PROPERTIES: PropertyTab[] = [
-  { name: 'Paramètres', blocks: [{ id: 'actions' }, { id: 'numbers' }, { id: 'author' }, { id: 'view' }] },
+  { name: 'Paramètres', blocks: [{ id: 'actions' }, { id: 'numbers' }, { id: 'author' }] },
   { name: 'Défauts', blocks: [{ id: 'pitch' }, { id: 'player', title: 'Joueur' }, { id: 'equipement.ball', title: 'Ballon' }] },
   { name: 'Vitesses', blocks: [{ id: 'speed' }] },
   { name: 'Affichage', blocks: [{ id: 'display' }] },
-  { name: 'Moteur', blocks: ['insert', 'size', 'real', 'drawing', 'field', 'layout', 'layer', 'render', 'action', 'display'].map(id => ({ id })) },
   { name: 'Disposition', blocks: [{ id: 'place' }] }
 ];
 
@@ -137,6 +147,8 @@ export interface AppSettings {
   columns: number;
   /** Couleurs ajoutées à la palette, en plus des équipes et du mannequin. */
   colors: string[];
+  /** Couleurs de la palette par défaut retirées par le coach. */
+  hiddenColors: string[];
 }
 
 function copyPitches(list: PitchStyle[]): PitchStyle[] {
@@ -158,7 +170,8 @@ const EMPTY: AppSettings = {
   shortcuts: copyShortcuts(DEFAULT_SHORTCUTS),
   logo: '',
   columns: DEFAULT_COLUMNS,
-  colors: []
+  colors: [],
+  hiddenColors: []
 };
 
 const SPEED_KEYS = ['run', 'dribble', 'pass', 'shoot'] as const;
@@ -355,8 +368,8 @@ export function formatPalette(categories: ToolbarCategory[]): string {
 }
 
 function readColor(value: unknown): string | null {
-  if (typeof value !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(value)) return null;
-  return value.toLowerCase();
+  if (typeof value !== 'string' || !/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(value.trim())) return null;
+  return value.trim().toLowerCase();
 }
 
 function readStyles(value: unknown): ShapeStyle[] | null {
@@ -383,7 +396,7 @@ function readStyles(value: unknown): ShapeStyle[] | null {
   return styles;
 }
 
-const PITCH_KEYS = new Set(['name', 'around', 'stripe', 'shade', 'lines', 'ink']);
+const PITCH_KEYS = new Set(['name', 'around', 'stripe', 'shade', 'lines', 'ink', 'foot8', 'trace', 'goal', 'buts']);
 
 function readPitches(value: unknown): PitchStyle[] | null {
   if (value === undefined) return copyPitches(DEFAULT_PITCHES);
@@ -401,8 +414,14 @@ function readPitches(value: unknown): PitchStyle[] | null {
     const ink = readColor(raw.ink);
     if (!around || !stripe || !shade || !ink) return null;
     if (typeof raw.lines !== 'number' || !Number.isInteger(raw.lines) || raw.lines < 0) return null;
+    if (raw.foot8 !== undefined && raw.foot8 !== true && raw.foot8 !== false) return null;
+    if (raw.buts !== undefined && raw.buts !== true && raw.buts !== false) return null;
+    const trace = raw.trace === undefined ? DEFAULT_TRACE : readColor(raw.trace);
+    if (!trace) return null;
+    const goal = raw.goal === undefined ? ink : readColor(raw.goal);
+    if (!goal) return null;
     seen.add(raw.name);
-    styles.push({ name: raw.name, around, stripe, shade, ink, lines: raw.lines });
+    styles.push({ name: raw.name, around, stripe, shade, ink, lines: raw.lines, foot8: raw.foot8 === true, trace, goal, buts: raw.buts !== false });
   }
   return styles;
 }
@@ -543,7 +562,8 @@ function readPitchName(value: unknown, styles: PitchStyle[]): string | null {
 export function readSettings(value: unknown): AppSettings | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  if (Object.keys(raw).some(key => key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'display' && key !== 'pitch' && key !== 'pitches' && key !== 'properties' && key !== 'shortcuts' && key !== 'logo' && key !== 'columns' && key !== 'colors')) return null;
+  if (raw.version !== undefined && raw.version !== SETTINGS_VERSION) return null;
+  if (Object.keys(raw).some(key => key !== 'version' && key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'display' && key !== 'pitch' && key !== 'pitches' && key !== 'properties' && key !== 'shortcuts' && key !== 'logo' && key !== 'columns' && key !== 'colors' && key !== 'hiddenColors')) return null;
   const logo = readLogo(raw.logo);
   if (logo === null) return null;
   const columns = readColumns(raw.columns);
@@ -580,7 +600,9 @@ export function readSettings(value: unknown): AppSettings | null {
   if (shortcuts === null) return null;
   const colors = readColors(raw.colors);
   if (colors === null) return null;
-  return { params, toolbar, styles, pitch, pitches, speed, display, properties, shortcuts, logo, columns, colors };
+  const hiddenColors = readColors(raw.hiddenColors);
+  if (hiddenColors === null) return null;
+  return { params, toolbar, styles, pitch, pitches, speed, display, properties, shortcuts, logo, columns, colors, hiddenColors };
 }
 
 function readColumns(value: unknown): number | null {
@@ -613,8 +635,22 @@ export function styledSession(settings: AppSettings, doc?: SchemaDoc | null): Pa
   if (!pitch.shade) pitch.shade = style.shade;
   if (!pitch.ink) pitch.ink = style.ink;
   if (!pitch.around) pitch.around = style.around;
+  if (!pitch.foot8) pitch.foot8 = style.foot8 ? 'true' : 'false';
+  if (!pitch.trace) pitch.trace = style.trace;
+  if (!pitch.buts) pitch.buts = style.buts ? 'true' : 'false';
+  if (!pitch.goal) pitch.goal = style.goal;
+  if (!pitch.post) pitch.post = style.goal;
+  if (!pitch.net) pitch.net = style.goal;
   pitch.styled = '1';
   session.pitch = pitch;
+  const goal = { ...(session.goal || {}) };
+  const named = { ...(session['equipement.goal'] || {}) };
+  if (!goal.post) goal.post = style.goal;
+  if (!goal.net) goal.net = style.goal;
+  if (!named.post) named.post = style.goal;
+  if (!named.net) named.net = style.goal;
+  session.goal = goal;
+  session['equipement.goal'] = named;
   return session;
 }
 
@@ -622,6 +658,7 @@ export function styledSession(settings: AppSettings, doc?: SchemaDoc | null): Pa
 export function formatSettings(settings: AppSettings): string {
   const doc = new Document();
   const root = new YAMLMap();
+  root.set('version', SETTINGS_VERSION);
   root.set('params', settings.params);
   const speed = new YAMLMap();
   speed.set('run', settings.speed.run);
@@ -644,6 +681,10 @@ export function formatSettings(settings: AppSettings): string {
     node.set('shade', style.shade);
     node.set('lines', style.lines);
     node.set('ink', style.ink);
+    node.set('foot8', style.foot8);
+    node.set('trace', style.trace);
+    node.set('goal', style.goal);
+    node.set('buts', style.buts);
     node.flow = true;
     pitches.add(node);
   }
@@ -670,6 +711,7 @@ export function formatSettings(settings: AppSettings): string {
   if (settings.logo) root.set('logo', settings.logo);
   if (settings.columns && settings.columns !== DEFAULT_COLUMNS) root.set('columns', settings.columns);
   if (settings.colors?.length) root.set('colors', settings.colors);
+  if (settings.hiddenColors?.length) root.set('hiddenColors', settings.hiddenColors);
   doc.contents = root;
   let next = doc.toString({ lineWidth: 0 });
   if (!next.endsWith('\n')) next += '\n';
@@ -716,7 +758,8 @@ function copySettings(value: AppSettings): AppSettings {
     shortcuts: copyShortcuts(value.shortcuts ?? DEFAULT_SHORTCUTS),
     logo: value.logo || '',
     columns: value.columns || DEFAULT_COLUMNS,
-    colors: [...(value.colors || [])]
+    colors: [...(value.colors || [])],
+    hiddenColors: [...(value.hiddenColors || [])]
   };
 }
 
@@ -730,7 +773,7 @@ function loadSettings(): AppSettings {
       const legacy = readLegacy(JSON.parse(sessionStorage.getItem(LEGACY) || 'null'));
       if (Object.keys(legacy).length) {
         sessionStorage.removeItem(LEGACY);
-        return copySettings({ params: legacy, toolbar: [], styles: [], pitch: EMPTY.pitch, pitches: copyPitches(EMPTY.pitches), speed: { ...ACTION_SPEED }, display: { ...DEFAULT_DISPLAY }, properties: copyProperties(DEFAULT_PROPERTIES), shortcuts: copyShortcuts(DEFAULT_SHORTCUTS), logo: '', columns: DEFAULT_COLUMNS, colors: [] });
+        return copySettings({ params: legacy, toolbar: [], styles: [], pitch: EMPTY.pitch, pitches: copyPitches(EMPTY.pitches), speed: { ...ACTION_SPEED }, display: { ...DEFAULT_DISPLAY }, properties: copyProperties(DEFAULT_PROPERTIES), shortcuts: copyShortcuts(DEFAULT_SHORTCUTS), logo: '', columns: DEFAULT_COLUMNS, colors: [], hiddenColors: [] });
       }
     }
     return current;

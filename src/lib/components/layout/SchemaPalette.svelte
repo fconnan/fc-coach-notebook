@@ -103,7 +103,7 @@
         </section>
       {/each}
     {:else if !drawOnly}
-      <button type="button" class="settings" onclick={onsettings}>Réglages</button>
+      <button type="button" class="settings" onclick={onsettings}>Paramètres</button>
     {/if}
     <section>
       <button type="button" class="group" aria-expanded={!shut('dessin')} onclick={() => toggle('dessin')}>

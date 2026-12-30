@@ -4,7 +4,7 @@
   import { get } from 'svelte/store';
   import { readSchema } from '$lib/schema/layout';
   import { insertElement, insertShape, nextPlayer, pitchOfSource } from '$lib/schema/assist';
-  import { actionAimsPlayer, addAction, addVia, appendBody, blankCopiedPlayer, clearArg, cloneItem, ensureId, groupBlocksUngroup, groupChildRefs, groupHasBox, groupItems, groupSchema, inlineGroup, itemAnchor, itemAt, itemBody, itemOffset, moveKnot, movePoint, passAimsAt, raiseFront, readArg, readKnotTitle, readTitleAt, recenter, rekind, relocate, removeAction, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, retargetPass, seatBeside, seatFree, seatShift, setAngle, setArg, setSize, setTravel, shiftEnd, shiftItem, unbindEnd, ungroupItems, writeArg, writeArgToken, writeArrowStyle, writeEngine, writeKnotTitle, writeShape, writeStyle, writeTitle, type KnotRole } from '$lib/schema/edit';
+  import { actionAimsPlayer, addAction, addVia, appendBody, blankCopiedPlayer, clearArg, cloneItem, ensureId, groupBlocksUngroup, groupChildRefs, groupHasBox, groupItems, groupSchema, inlineGroup, itemAnchor, itemAt, itemBody, itemOffset, moveKnot, movePoint, passAimsAt, raiseFront, readArg, readKnotTitle, readTitleAt, rekind, relocate, removeAction, removeItems, removeVia, renameCall, replaceGroup, resizeJoined, retagShape, retargetPass, seatBeside, seatFree, seatShift, setAngle, setArg, setSize, setTravel, shiftEnd, shiftItem, unbindEnd, ungroupItems, writeArg, writeArgToken, writeArrowStyle, writeEngine, writeKnotTitle, writeShape, writeStyle, writeTitle, type KnotRole } from '$lib/schema/edit';
   import { genreHits } from '$lib/schema/items';
   import { refreshLibrary } from '$lib/schema/preview';
   import { directoryNameIssue } from '$lib/workspace/model';
@@ -20,8 +20,9 @@
   import { argsAt, callAt, genreOf, listHome, styleArgs } from '$lib/schema/items';
   import { engineField } from '$lib/schema/engineFields';
   import { buildInspector, factorControl, pickShortcuts, toolbarPicks, type InspectorParam } from '$lib/schema/inspectorBuild';
+  import type { PitchFormHeld, PitchFormKey, PitchFormModel } from './pitchForm';
   import { namedEntry, toolbarOf } from '$lib/schema/family';
-  import { callPreview, frameSize, libraryFor, paramChoicePreview, recenterFrame, seatedPitchBoxes } from '$lib/schema/scene';
+  import { callPreview, frameSize, libraryFor, paramChoicePreview } from '$lib/schema/scene';
   import ChoiceDialog, { type ChoiceTile } from './ChoiceDialog.svelte';
   import DrawTools from './DrawTools.svelte';
   import type { ObjectTools } from './objectTools';
@@ -120,11 +121,29 @@
 
   const saveEnabled = $derived(canSave === undefined ? unsaved : canSave);
 
-  let viewPick = $state<'raw' | 'schema' | 'both' | null>(null);
+  const VIEW_KEY = 'fctactics.schema.view';
+
+  function storedView(): 'raw' | 'schema' | 'both' | null {
+    if (!browser) return null;
+    try {
+      const value = sessionStorage.getItem(VIEW_KEY);
+      return value === 'raw' || value === 'schema' || value === 'both' ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  let viewPick = $state<'raw' | 'schema' | 'both' | null>(storedView());
   const shown = $derived(viewPick ?? pane);
+  $effect(() => {
+    if (!browser || viewPick !== null) return;
+    const saved = storedView();
+    if (saved) viewPick = saved;
+  });
 
   function show(next: 'raw' | 'schema' | 'both') {
     viewPick = next;
+    try { sessionStorage.setItem(VIEW_KEY, next); } catch { /* quota */ }
     onpane?.(next);
   }
 
@@ -145,13 +164,13 @@
   let knot = $state<{ ref: string; role: 'start' | 'via' | 'end'; index: number } | null>(null);
   let chosen = $state<string[]>([]);
   let previewApi = $state<{ ungroupFrame: (ref: string) => { group: { x: number; y: number; w: number; h: number }; parent: { x: number; y: number; w: number; h: number } } | null } | null>(null);
-  const storedPanels = browser ? readPanels() : { leftWidth: 240, rightWidth: 256 };
+  const storedPanels = browser ? readPanels() : { left: false, right: false, leftWidth: 240, rightWidth: 256 };
   /** Largeur du schéma en dessous de laquelle les barres latérales se réduisent. */
   const STAGE_MIN = 385;
   const SIDE_MIN = 160;
   let phone = $state(browser && window.matchMedia('(max-width: 639px)').matches);
-  let leftFold = $state(true);
-  let rightFold = $state(true);
+  let leftFold = $state(storedPanels.left);
+  let rightFold = $state(storedPanels.right);
   let leftPref = $state(storedPanels.leftWidth);
   let rightPref = $state(storedPanels.rightWidth);
   let leftWidth = $state(storedPanels.leftWidth);
@@ -385,8 +404,8 @@
     animation = bar;
   }
 
-  function readPanels(): { leftWidth: number; rightWidth: number } {
-    const fallback = { leftWidth: 240, rightWidth: 256 };
+  function readPanels(): { left: boolean; right: boolean; leftWidth: number; rightWidth: number } {
+    const fallback = { left: false, right: false, leftWidth: 240, rightWidth: 256 };
     try {
       const raw = JSON.parse(sessionStorage.getItem('fctactics.schema.panels') || '');
       const width = (value: unknown, base: number) => {
@@ -394,6 +413,8 @@
         return Number.isFinite(next) && next >= 160 ? next : base;
       };
       return {
+        left: raw?.left === true,
+        right: raw?.right === true,
         leftWidth: width(raw?.leftWidth, fallback.leftWidth),
         rightWidth: width(raw?.rightWidth, fallback.rightWidth)
       };
@@ -533,7 +554,7 @@
   const selection = $derived(selectionKind(picked));
   function gestureOf(ref: string, text: string) {
     const leaf = ref.split('/').pop();
-    const actionKind = leaf === 'run' || leaf === 'dribble' || leaf === 'pass' || leaf === 'shoot' ? leaf : '';
+    const actionKind = leaf === 'run' || leaf === 'dribble' || leaf === 'pass' || leaf === 'shoot' ? leaf : '' as const;
     const aimsPlayer = Boolean(actionKind && actionAimsPlayer(text, ref));
     const meet = (actionKind === 'run' || actionKind === 'dribble') && passAimsAt(text, ref)
       ? readArg(text, ref, 'meet') === 'hold'
@@ -559,6 +580,47 @@
   });
   const canUngroupNow = $derived(chosen.length === 1 && callAt(chosen[0])?.family === '$group' && !callAt(chosen[0])?.name && !groupHasBox(source, chosen[0]));
   const ungroupHint = $derived(chosen.length === 1 && groupBlocksUngroup(source, chosen[0]) ? 'le groupe parent a déjà un terrain' : '');
+
+  function schemaPitchLook() {
+    if (selection.id !== 'pitch' || !picked) return undefined;
+    const chosenName = callDefaults(parsedDoc).look?.pitch || get(settings).pitch;
+    const styles = get(settings).pitches;
+    const style = styles.find(item => item.name === chosenName) || styles[0];
+    if (!style) return undefined;
+    const sections = objectTools?.sections || [];
+    const held: PitchFormHeld = {};
+    const written = (key: string) => readArg(source, picked, key);
+    const resolved = (key: string, fallback: string) => sections.find(item => item.key === key)?.current || fallback;
+    const color = (key: PitchFormKey, fallback: string) => {
+      const raw = written(key);
+      held[key] = raw == null || raw === '';
+      return raw || resolved(key, fallback);
+    };
+    const linesRaw = written('lines');
+    held.lines = linesRaw == null || linesRaw === '';
+    const shownLines = Number(held.lines ? resolved('lines', String(style.lines)) : linesRaw);
+    const flag = (key: 'buts' | 'foot8', fallback: boolean) => {
+      const raw = written(key);
+      held[key] = raw == null || raw === '';
+      if (raw === 'true' || raw === 'false') return raw === 'true';
+      return resolved(key, fallback ? 'true' : 'false') !== 'false';
+    };
+    const aroundRaw = parsedDoc?.around || '';
+    held.around = !aroundRaw;
+    const value: PitchFormModel = {
+      stripe: color('stripe', style.stripe),
+      around: aroundRaw || style.around,
+      ink: color('ink', style.ink),
+      shade: color('shade', style.shade),
+      lines: shownLines > 0 ? shownLines : 12,
+      buts: flag('buts', style.buts),
+      goal: color('goal', style.goal),
+      foot8: flag('foot8', style.foot8),
+      trace: color('trace', style.trace)
+    };
+    return { value, bands: shownLines > 0, held };
+  }
+
   const inspector = $derived.by(() => {
     const page = !picked;
     const knotOnly = selection.id === 'knot';
@@ -576,9 +638,14 @@
       head: 'Tête',
       flag: 'Drapeau',
       pole: 'Mât',
-      band: 'Couleur'
+      band: 'Couleur',
+      stripe: 'Fond',
+      shade: 'Bande',
+      trace: 'Couleur du tracé'
     };
-    const boolLabel: Record<string, string> = { captain: 'Brassard' };
+    const boolLabel: Record<string, string> = { captain: 'Brassard', foot8: 'Foot à 8', buts: 'Buts' };
+    const numberLabel: Record<string, string> = { lines: 'Bandes' };
+    const writtenOf = (key: string) => readArg(source, picked, key);
     if (!page && !knotOnly && picked) {
       if (objectTools?.shape?.kind) {
         const names = [
@@ -594,23 +661,53 @@
         });
       }
       for (const section of objectTools?.sections || []) {
+        const written = writtenOf(section.key);
+        const inherited = written == null;
         if (section.bool) {
-          params.push({ key: section.key, names: [], current: section.current, label: boolLabel[section.key] || section.key });
+          params.push({
+            key: section.key,
+            names: [],
+            current: inherited ? '' : (written === 'true' || written === 'false' ? written : section.current),
+            resolved: section.current,
+            inherited,
+            label: boolLabel[section.key] || section.key
+          });
           continue;
         }
         if (section.color) {
-          params.push({ key: section.key, names: [], current: section.current, label: colorLabel[section.key] || section.key });
+          params.push({
+            key: section.key,
+            names: [],
+            current: inherited ? '' : (written || section.current),
+            resolved: section.current,
+            inherited,
+            label: colorLabel[section.key] || section.key
+          });
           continue;
         }
         if (section.list) {
           params.push({ key: section.key, names: [], current: section.current, list: true, columns: section.columns, rows: section.rows });
           continue;
         }
+        if (section.number) {
+          params.push({
+            key: section.key,
+            names: [],
+            current: inherited ? '' : (written || section.current),
+            resolved: section.current,
+            inherited,
+            label: numberLabel[section.key] || section.key,
+            number: true
+          });
+          continue;
+        }
         const names = section.current && !section.names.includes(section.current) ? [section.current, ...section.names] : section.names;
         params.push({
           key: section.key,
           names,
-          current: section.current,
+          current: inherited ? '' : (written || section.current),
+          resolved: section.current,
+          inherited,
           options: [
             { value: '', label: 'Défaut', preview: paramChoicePreview(source, map, picked, section.key, '') },
             ...names.map(name => ({ value: name, label: name, preview: paramChoicePreview(source, map, picked, section.key, name) }))
@@ -674,6 +771,7 @@
       })) : [],
       appSpeed: $settings.speed,
       appParams: $settings.params,
+      pitchLook: page || selection.id !== 'pitch' ? undefined : schemaPitchLook(),
       pitch: page ? {
         styles: $settings.pitches,
         current: fileSelected.look?.pitch || '',
@@ -692,6 +790,7 @@
       style: knotOnly ? null : objectTools?.style || null,
       styles: $settings.styles || [],
       properties: $settings.properties,
+      admin: $accountAdmin,
       arrow: knotOnly || page ? null : objectTools?.arrowStyle || null,
       canAdd: Boolean(objectTools?.shape?.canAdd || objectTools?.arrow?.canAdd),
       canRemove: Boolean(objectTools?.shape?.canRemove || objectTools?.arrow?.canRemove),
@@ -833,42 +932,6 @@
 
   function writeYaml(next: string) {
     commitYaml(next);
-  }
-
-  /** Centre le terrain, ou l’emprise des objets, puis cadre le dessin à 100 %. */
-  async function recenterPage() {
-    const current = yamlEditor?.getValue() || source;
-    let aim: { x: number; y: number } | null = null;
-    let frameOrigin: { x: number; y: number } | null = null;
-    try {
-      const doc = readSchema(current);
-      const library = libraryFor('', shownLibrary);
-      const frame = recenterFrame(doc, library);
-      if (frame) {
-        aim = { x: frame.x + frame.width / 2, y: frame.y + frame.length / 2 };
-        frameOrigin = { x: frame.width / 2, y: frame.length / 2 };
-      } else {
-        const seats = seatedPitchBoxes(doc, library);
-        if (seats.length) {
-          let minX = Infinity;
-          let minY = Infinity;
-          let maxX = -Infinity;
-          let maxY = -Infinity;
-          for (const seat of seats) {
-            minX = Math.min(minX, seat.x);
-            minY = Math.min(minY, seat.y);
-            maxX = Math.max(maxX, seat.x + seat.width);
-            maxY = Math.max(maxY, seat.y + seat.length);
-          }
-          aim = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
-        } else {
-          aim = objectCenter?.() ?? null;
-        }
-      }
-    } catch { /* le fichier reste recentré sur ses objets */ }
-    writeYaml(recenter(current, aim, frameOrigin));
-    await tick();
-    requestAnimationFrame(() => fitZoom?.());
   }
 
   function revealItem(ref: string, focus: boolean) {
@@ -1375,14 +1438,51 @@
       commitYaml(writeDisplayFactor(current, id.slice(7), value), field);
       return;
     }
+    if (id.startsWith('pitch:') && picked) {
+      const look = schemaPitchLook();
+      if (!look) return;
+      if (id === 'pitch:bands') {
+        const next = value === '1' ? String(look.value.lines > 0 ? look.value.lines : 12) : '0';
+        paramItem(picked, 'lines', next);
+        return;
+      }
+      if (id.startsWith('pitch:hold:')) {
+        const key = id.slice(11);
+        const hold = value === '1';
+        if (key === 'around') {
+          commitYaml(writeEngine(current, 'field.around', hold ? null : look.value.around), field);
+          return;
+        }
+        if (hold) {
+          paramItem(picked, key, '');
+          return;
+        }
+        const written = key === 'buts' || key === 'foot8'
+          ? (look.value[key] ? 'true' : 'false')
+          : key === 'lines'
+            ? String(look.bands ? look.value.lines : 0)
+            : String(look.value[key as PitchFormKey] ?? '');
+        paramItem(picked, key, written);
+        return;
+      }
+      const key = id.slice(6);
+      if (key === 'around') {
+        commitYaml(writeEngine(current, 'field.around', value || null), field);
+        return;
+      }
+      paramItem(picked, key, value);
+      return;
+    }
     if (id.startsWith('param:')) {
       const key = id.slice(6);
       if (key === 'curve' && (value === 'smooth' || value === 'line' || value === 'free')) {
         objectTools?.setKind(value);
         return;
       }
-      if (objectTools) objectTools.setParam(key, value);
-      else if (picked) paramItem(picked, key, value);
+      const written = key === 'lines' ? value.replace(',', '.') : value;
+      if (key === 'lines' && written !== '' && !/^\d+$/.test(written)) return;
+      if (objectTools) objectTools.setParam(key, written);
+      else if (picked) paramItem(picked, key, written);
       return;
     }
     if (id === 'name' && picked) {
@@ -1456,7 +1556,6 @@
   function onInspectorAction(id: string) {
     if (id === 'group') groupSelection();
     else if (id === 'ungroup') ungroupSelection();
-    else if (id === 'recenter') void recenterPage();
     else if (id === 'edit' && picked) openEdit(picked);
     else if (id === 'add-point') objectTools?.addPoint();
     else if (id === 'remove-point') objectTools?.removePoint();
@@ -1736,12 +1835,12 @@
   function onPickerKey(event: KeyboardEvent) {
     const own = root?.closest('dialog') ?? null;
     const open = [...document.querySelectorAll('dialog[open]')];
-    const top = event.target instanceof Node ? open.filter(node => node.contains(event.target)).at(-1) ?? null : null;
+    const target = event.target;
+    const top = target instanceof Node ? open.filter(node => node.contains(target)).at(-1) ?? null : null;
     if (own) {
       if (top !== own) return;
     } else if (open.length || [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].length) return;
     if (event.key === 'Escape') picker = null;
-    const target = event.target;
     if (!(target instanceof Element) || !yamlEditor) return;
     if (target.closest('input, textarea, select, [contenteditable="true"], .monaco-editor')) return;
     const mod = event.ctrlKey || event.metaKey;
@@ -1818,7 +1917,7 @@
 {/snippet}
 {#snippet board()}
   {#if loaded}
-    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:this={previewApi} bind:knot bind:chosen bind:fitHome bind:fitZoom bind:scaleTo bind:displayPpm bind:objectCenter pageTilt={pageTilt} bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onrecenter={recenterPage} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onstamp={stampDrawn} onparam={paramItem} onact={actItem} onrekind={rekindItem} onunbind={unbindItem} onball={ballItem} onmeet={meetItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} ontitle={titleItem} />
+    <SchemaPreview {at} {exerciseId} {element} {elementId} {source} library={shownLibrary} editable selected={picked} bind:this={previewApi} bind:knot bind:chosen bind:fitHome bind:fitZoom bind:scaleTo bind:displayPpm bind:objectCenter pageTilt={pageTilt} bind:objectTools {choicesOf} onpick={pickItem} onmove={moveItemAt} onmoves={moveMany} onknot={knotItem} onvia={viaItem} ontune={tuneItem} onrotate={turnItem} onresize={resizeItem} onlook={(point) => look = point} onfooter={takeAnimation} onshape={reshape} onstyle={applyStyle} onforget={forgetDrawn} onclone={cloneDrawn} onclones={cloneRefs} onstamp={stampDrawn} onparam={paramItem} onact={actItem} onrekind={rekindItem} onunbind={unbindItem} onball={ballItem} onmeet={meetItem} ongroup={groupDrawn} onungroup={ungroupDrawn} onlock={lockItem} ontitle={titleItem} />
   {:else}
     <div class="flex h-full items-center justify-center text-body"><LoadingIcon /></div>
   {/if}

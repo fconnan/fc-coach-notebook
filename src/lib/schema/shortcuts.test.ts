@@ -49,6 +49,12 @@ function ids(kind: string, patch: Partial<InspectorInput>): string[] {
 
 assert.deepEqual(ids('page', { page: true, label: 'Fond' }), ['engine:display.numbers']);
 assert.deepEqual(ids('pitch', { label: 'Terrain', fieldPitch: true, locked: true, args: { angle: 90 } }), ['place:angle']);
+const pitchLayout = buildInspector(input({ label: 'Terrain', fieldPitch: true, locked: true, args: { angle: 90, x: 1, y: 2 } })).tabs.find(tab => tab.label === 'Disposition');
+assert.deepEqual(pitchLayout?.groups[0]?.fields.map(field => field.id), ['place:angle', 'place:lock']);
+assert.deepEqual(pitchLayout?.groups[0]?.actions || [], []);
+const actorLayout = buildInspector(input({ label: 'Joueur', args: { x: 1, y: 2 } })).tabs.find(tab => tab.label === 'Disposition');
+assert.equal(actorLayout?.groups[0]?.actions?.some(action => action.id === 'remove'), false);
+assert.equal(actorLayout?.groups[0]?.fields.some(field => field.id === 'place:x'), true);
 assert.deepEqual(ids('actor', {
   label: 'Joueur',
   params: [{ key: 'team', names: ['blue', 'red'], current: 'blue' }]

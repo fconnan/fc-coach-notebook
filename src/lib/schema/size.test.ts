@@ -21,6 +21,10 @@ assert.ok(Math.abs(tall.h - 2) < 1e-9);
 assert.ok(Math.abs(tall.w - 4) < 1e-9);
 const realOnly = realExtent({ realW: 0.8 }, { w: 2.8, h: 2.8 }, 10);
 assert.ok(Math.abs(realOnly.w - 0.8) < 1e-9);
+const thumbPreview = realExtent({ realW: 0.8, displayW: 32, previewW: 0.42 }, { w: 2.8, h: 2.8 }, 10, true);
+assert.ok(Math.abs(thumbPreview.w - 0.42) < 1e-9);
+const thumbReal = realExtent({ realW: 0.8, displayW: 32 }, { w: 2.8, h: 2.8 }, 10, true);
+assert.ok(Math.abs(thumbReal.w - 0.8) < 1e-9);
 
 const page = resolveDisplay({ width: 1000, height: 700 }, { width: 800 }, { height: 500 });
 assert.deepEqual(page, { width: 800, height: 500 });

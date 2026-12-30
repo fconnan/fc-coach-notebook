@@ -8,6 +8,15 @@ for (const dash of dashes) {
   assert.equal(dashOf(dashArray(dash, 0.2), 0.2), dash);
 }
 
+const faded = `version: fccn-schema:1
+items:
+  - $draw:
+    - rect: { x: 0, y: 0, width: 4, height: 2, fill: "#ff000080", stroke: "#00ff00cc" }
+`;
+const fadedStyle = readStyle(faded, 'items/0/$draw/0/rect');
+assert.equal(fadedStyle?.fill, '#ff000080');
+assert.equal(fadedStyle?.stroke, '#00ff00cc');
+
 const rect = `version: fccn-schema:1
 items:
   - rect: { x: 0, y: 0, width: 4, height: 2, fill: "#ff0000", fill-opacity: 0.5, stroke: "#00ff00", stroke-width: 0.2, stroke-dasharray: "0.2 0.3" }

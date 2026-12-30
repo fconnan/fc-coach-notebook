@@ -7,6 +7,7 @@ import { mapPath } from './svgGeometry';
 import { moveShapeKnot, shapeKnots } from '$lib/editor/shapeModel';
 import { isSvgTag, svgAttrsFromYaml, yamlAttrsFromSvg } from './svgShape';
 import { formatSchema } from './format';
+import { canonicalColor } from './color';
 import type { CallArgs, LibraryEntry } from './types';
 import { isPlayerTarget, playerKey, receptionHosts, type PlayAction, type PlayPlayer, type PlayTarget } from './play';
 import { readTitle, type TitleValue } from './title';
@@ -1459,8 +1460,9 @@ export function writeStyle(source: string, ref: string, entries: { key: string; 
 /** Pose le remplissage ou le contour d’un tracé SVG. */
 export function paintShape(source: string, ref: string, name: 'fill' | 'stroke', value: string): string {
   const tag = ref.split('/').filter(Boolean).pop() || '';
-  if (!isSvgTag(tag) || !/^#[0-9a-fA-F]{6}$/.test(value)) return source;
-  return writeToken(source, ref, name, JSON.stringify(value.toLowerCase()));
+  const color = canonicalColor(value);
+  if (!isSvgTag(tag) || !color) return source;
+  return writeToken(source, ref, name, JSON.stringify(color));
 }
 
 function refIndex(ref: string): number {

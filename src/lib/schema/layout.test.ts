@@ -35,6 +35,12 @@ const barePitch = behaviorOf({ type: 'pitch', id: 'pitch.rect' }, new Map());
 assert.equal(barePitch.frame, false);
 assert.equal(flat['real-w'], 0.8);
 assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $display.width: 18\n')['display-w'], 18);
+assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $preview.width: 0.42\n')['preview-w'], 0.42);
+assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $preview: { width: 12, length: 16 }\n')['preview-l'], 16);
+assert.equal(
+  (readSchema('version: fccn-schema:1\nitems:\n  - equipement:\n      - plot: { $at: p, fixed: true }\n').items?.[0] as { 'equipement.plot': { $at: string } })['equipement.plot'].$at,
+  'p'
+);
 assert.throws(() => readSchema('version: fccn-schema:1\nparams:\n  - $display.height: 0\n'), SchemaLayoutError);
 assert.equal(flat.parameters?.find(item => 'surface.x' in item)?.['surface.x'], -20.16);
 assert.equal(flat.parameters?.find(item => 'penalty.y' in item)?.['penalty.y'], 11);

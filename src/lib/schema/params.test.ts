@@ -13,8 +13,10 @@ assert.equal(applyParams('{{title}}', { title: 'A & B' }), 'A &amp; B');
 assert.equal(applyParams('{{title|zone}}', {}), 'zone');
 
 assert.equal(isColorValue('#2563eb'), true);
+assert.equal(isColorValue('#2563eb80'), true);
 assert.equal(isColorValue('8'), false);
 assert.equal(hexForInput('#abc'), '#aabbcc');
 assert.equal(hexForInput('#2563eb'), '#2563eb');
+assert.equal(hexForInput('#2563eb80'), '#2563eb');
 
 console.log('params ok');

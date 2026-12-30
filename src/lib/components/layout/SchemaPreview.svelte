@@ -4,8 +4,9 @@
   import SelectionActions from './SelectionActions.svelte';
   import { coverScale, fileFrame, perspectiveDepth, schemaFrame, spanCamera, unprojectView, worldOnPlane, type Camera, type Frame } from '$lib/editor/board';
   import { insertAnchor, nearestSegment, pathAnchors, pathHint, pathKind, removeAnchor, setPathKind, stampPath } from '$lib/editor/pathEdit';
-  import { SNAP_PX, boxPoints, snapShift, type SnapGuide, type SnapPoint } from '$lib/editor/snap';
-  import { bindShapeControls, holdRotateCursor, openStroke, pointerAngle, shapeAngle } from '$lib/editor/shapeHandles';
+  import { nearerStroke } from '$lib/editor/hit';
+  import { SNAP_PX, boxPoints, snapOctant, snapShift, type SnapGuide, type SnapPoint } from '$lib/editor/snap';
+  import { bindShapeControls, holdRotateCursor, pointerAngle, shapeAngle } from '$lib/editor/shapeHandles';
   import { fitShape, moveShapeKnot, rotateShape, shapeCenter, shapeKnots, translateShape, type FittedShape, type ShapeAttrs } from '$lib/editor/shapeModel';
   import { ratioBox, squareBox, type FitMode } from '$lib/schema/fit';
   import { passAimsAt, readArg, readShape } from '$lib/schema/edit';
@@ -64,7 +65,6 @@
     onshape = undefined as ((ref: string, attrs: Record<string, string>, tag?: string) => void) | undefined,
     onstyle = undefined as ((ref: string, style: ShapeStyle) => void) | undefined,
     onstyles = undefined as (() => void) | undefined,
-    onrecenter = undefined as (() => void) | undefined,
     library = [] as LibraryEntry[],
     onforget = undefined as ((ref: string | string[]) => void) | undefined,
     onclone = undefined as ((ref: string) => void) | undefined,
@@ -120,8 +120,6 @@
     onstyle?: (ref: string, style: ShapeStyle) => void;
     /** Clic droit sur le fond : styles écrits dans le schéma. */
     onstyles?: () => void;
-    /** Clic droit sur le fond : ramène le dessin à l’origine et zoome à 100 %. */
-    onrecenter?: () => void;
     library?: LibraryEntry[];
     onforget?: (ref: string | string[]) => void;
     onclone?: (ref: string) => void;
@@ -439,9 +437,24 @@
     return null;
   }
 
+  function fitKnots() {
+    const root = sheetEl?.querySelector('svg');
+    if (!(root instanceof SVGSVGElement)) return;
+    const scale = Math.abs(root.getScreenCTM()?.a || 0) || 1;
+    const radius = KNOT_PX / scale;
+    const stroke = KNOT_STROKE_PX / scale;
+    for (const node of root.querySelectorAll('[data-knot="1"]')) {
+      if (!(node instanceof SVGCircleElement)) continue;
+      if (!(Number(node.getAttribute('r')) > 0)) continue;
+      node.setAttribute('r', String(radius));
+      node.setAttribute('stroke-width', String(stroke));
+    }
+  }
+
   function refreshInk() {
     const root = sheetEl?.querySelector('svg');
     if (root instanceof SVGSVGElement) crispStrokes(root);
+    fitKnots();
     if (marks.length >= 1) placeSelection();
   }
 
@@ -830,6 +843,17 @@
     return sheetEl?.querySelector(`[data-knots="${CSS.escape(ref)}"]`) ?? null;
   }
 
+  /** Point fixe du segment dont on déplace l’extrémité. */
+  function knotAnchor(ref: string, role: string): Point | null {
+    const group = knotGroup(ref);
+    if (!group) return null;
+    const points = knotPoints(group);
+    if (points.length < 2) return null;
+    if (role === 'start') return points[1] ?? null;
+    if (role === 'end') return points[points.length - 2] ?? null;
+    return null;
+  }
+
   function knotPoints(group: Element): Point[] {
     const nodes = [...group.querySelectorAll('[data-role]')];
     const start = nodes.find(node => node.getAttribute('data-role') === 'start');
@@ -1026,6 +1050,42 @@
     return found;
   }
 
+  function arrowGap(node: Element, world: Point): number | null {
+    if (node.getAttribute('data-kind') !== 'arrow' || node.closest('[data-locked]')) return null;
+    const path = node.querySelector('[data-line]');
+    if (path instanceof SVGGeometryElement) {
+      try {
+        const length = path.getTotalLength();
+        if (length > 0) {
+          const steps = Math.max(8, Math.ceil(length / 0.35));
+          let best = Infinity;
+          for (let i = 0; i <= steps; i += 1) {
+            const point = path.getPointAtLength((length * i) / steps);
+            best = Math.min(best, Math.hypot(point.x - world.x, point.y - world.y));
+          }
+          return best;
+        }
+      } catch {
+        /* le tracé n’est pas mesurable */
+      }
+    }
+    const x1 = Number(node.getAttribute('data-x1'));
+    const y1 = Number(node.getAttribute('data-y1'));
+    const x2 = Number(node.getAttribute('data-x2'));
+    const y2 = Number(node.getAttribute('data-y2'));
+    if (![x1, y1, x2, y2].every(Number.isFinite)) return null;
+    return pointSegment(world, { x: x1, y: y1 }, { x: x2, y: y2 });
+  }
+
+  function aimedHits(event: { clientX: number; clientY: number }): { ref: string; node: Element; z: number }[] {
+    const hits = objectHits(event);
+    const world = worldAt(event);
+    if (!world || hits.length < 2) return hits;
+    const top = hits.find(hit => !hit.node.closest('[data-locked]'));
+    if (!top) return hits;
+    return nearerStroke(hits, top.ref, hit => arrowGap(hit.node, world));
+  }
+
   function focusBoard() {
     const board = sheetEl;
     if (!board || document.activeElement === board) return;
@@ -1188,10 +1248,14 @@
     knot = null;
     if (target?.closest('[data-selection]') && marks.length) {
       const near = knotNear(event.clientX, event.clientY);
-      if (!near || !beginKnot(event, near)) startBlock(event);
-      return;
+      if (near && beginKnot(event, near)) return;
+      const other = aimedHits(event).find(hit => !hit.node.closest('[data-locked]') && !marks.includes(hit.ref) && !marks.includes(outerGroup(hit.ref)));
+      if (!other) {
+        startBlock(event);
+        return;
+      }
     }
-    let hits = objectHits(event);
+    let hits = aimedHits(event);
     if (event.pointerType === 'touch') {
       const player = playerNear(event.clientX, event.clientY, 22);
       const pref = player?.getAttribute('data-pick') || '';
@@ -1343,8 +1407,9 @@
     }
     const arrowHost = sheetEl?.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(ref)}"]`);
     if (arrowHost instanceof Element && !rotating && !resizing && !(marks.includes(ref) && marks.length > 1)) {
-      drag.canMove = false;
-      drag.members = [];
+      const member = memberOf(ref);
+      drag.canMove = Boolean(member) && !selectionLocked(ref);
+      drag.members = member ? [member] : [];
       drag.shapes = [];
       primary = ref;
       marks = [ref];
@@ -1441,11 +1506,10 @@
       const node = root?.querySelector(`[data-kind="svg"][data-pick="${CSS.escape(id)}"]`);
       if (node instanceof SVGGraphicsElement) {
         const shape = readShape(text, id);
-        if (!shape || openStroke(shape.tag, shape.attrs.fill || '')) continue;
+        if (!shape) continue;
         shapes.push({ ref: id, tag: shape.tag, node, attrs: { ...shape.attrs } });
         continue;
       }
-      if (root?.querySelector(`[data-kind="arrow"][data-pick="${CSS.escape(id)}"]`)) continue;
       const member = memberOf(id);
       if (member) members.push(member);
     }
@@ -1562,6 +1626,8 @@
 
   const HANDLE_PX = 8;
   const HANDLE_HIT_PX = 22;
+  const KNOT_PX = 6;
+  const KNOT_STROKE_PX = 1.5;
   const KNOB_PX = 14;
   const KNOB_HIT_PX = 28;
   /** Écart minimal entre le bouton et le milieu du côté, pour un objet très plat. */
@@ -2944,13 +3010,16 @@
         current.moved = true;
         grabbing = true;
       }
-      const aimed = event.altKey ? null : passAim(event, current.ref);
-      const pointer = aimed ? event : current.snap ? snapPointer(event, current) : event;
+      const aimed = event.altKey || event.shiftKey ? null : passAim(event, current.ref);
+      const pointer = aimed || event.shiftKey ? event : current.snap ? snapPointer(event, current) : event;
       const world = worldAt(pointer);
       if (!world) return;
-      current.knotLink = event.altKey ? null : aimed ?? magnet(pointer, current.snap?.targets || []);
+      current.knotLink = event.altKey || event.shiftKey ? null : aimed ?? magnet(pointer, current.snap?.targets || []);
       markAim(current.knotLink);
-      paintKnot(current.ref, current.role, current.index, world);
+      const anchor = event.shiftKey && (current.role === 'start' || current.role === 'end')
+        ? knotAnchor(current.ref, current.role)
+        : null;
+      paintKnot(current.ref, current.role, current.index, anchor ? snapOctant(anchor, world) : world);
       paintArrowLive(current.ref);
       placeSelection();
       return;
@@ -3017,7 +3086,7 @@
     try {
       if (sheetEl?.hasPointerCapture(event.pointerId)) sheetEl.releasePointerCapture(event.pointerId);
     } catch { /* le pointeur n’est plus actif */ }
-    const pointer = current?.moved && current.snap ? snapPointer(event, current) : event;
+    const pointer = current?.moved && current.snap && !event.shiftKey ? snapPointer(event, current) : event;
     clearSnap();
     if (!current) return;
     if (current.mode === 'box') {
@@ -3096,7 +3165,10 @@
     const world = worldAt(pointer);
     if (current.mode === 'knot') {
       if (!world) return;
-      const stored = storedAt(current.ref, world);
+      const anchor = event.shiftKey && (current.role === 'start' || current.role === 'end')
+        ? knotAnchor(current.ref, current.role)
+        : null;
+      const stored = storedAt(current.ref, anchor ? snapOctant(anchor, world) : world);
       const hit = event.altKey ? null : current.knotLink;
       const end = current.role === 'start' || current.role === 'end';
       if (end && hit) {
@@ -3212,9 +3284,10 @@
       onvia?.(ref, 'remove', Number(knot.getAttribute('data-index') || 0));
       return;
     }
-    const arrow = target?.closest('[data-kind="arrow"]');
+    const aimed = aimedHits(event).find(hit => hit.node.getAttribute('data-kind') === 'arrow' && !hit.node.closest('[data-locked]'));
+    const arrow = aimed?.node ?? target?.closest('[data-kind="arrow"]');
     if (!arrow) return;
-    const ref = arrow.getAttribute('data-pick') || '';
+    const ref = aimed?.ref || arrow.getAttribute('data-pick') || '';
     const world = worldAt(event);
     const group = ref ? knotGroup(ref) : null;
     if (!ref || !world || !group) return;
@@ -3298,7 +3371,16 @@
 
   function elementHost(ref: string): Element | null {
     if (!sheetEl || !ref) return null;
-    const host = sheetEl.querySelector(`[data-element][data-pick="${CSS.escape(ref)}"]`);
+    const hosts = [...sheetEl.querySelectorAll(`[data-element][data-pick="${CSS.escape(ref)}"]`)];
+    const wanted = callAt(ref)?.id || '';
+    const own = wanted ? hosts.find(node => node.getAttribute('data-element') === wanted) : undefined;
+    const pitch = !own && (wanted === 'pitch' || wanted.startsWith('pitch.'))
+      ? hosts.find(node => {
+        const id = node.getAttribute('data-element') || '';
+        return id === 'pitch' || id.startsWith('pitch.');
+      })
+      : undefined;
+    const host = own || pitch || hosts[0];
     return host instanceof Element ? host : null;
   }
 
@@ -3321,7 +3403,25 @@
     const current = readParams(host);
     const choices = (choicesOf?.(element) || []).filter(section => section.names.length);
     const picked = choices.map(section => ({ key: section.key, names: section.names, current: current[section.key] || '' }));
-    return [...colorSections(element, current, choices), ...listSections(element, current), ...picked];
+    return [...colorSections(element, current, choices), ...numberSections(element, current, choices), ...listSections(element, current), ...picked];
+  }
+
+  /** Nombres déclarés, par exemple le nombre de bandes du terrain. */
+  function numberSections(element: string, current: Record<string, string>, choices: { key: string }[]): ParamSection[] {
+    if (!element) return [];
+    const entry = library.find(item => item.id === element);
+    if (!entry) return [];
+    const skip = new Set(choices.map(item => item.key));
+    const out: ParamSection[] = [];
+    for (const param of declaredParams(entry, library)) {
+      if (skip.has(param.key)) continue;
+      const raw = current[param.key] ?? param.value;
+      const shown = raw.replace(',', '.');
+      const numeric = param.key === 'lines' ? /^-?\d+$/ : /^-?\d+(?:\.\d+)?$/;
+      if (!numeric.test(param.value) && !numeric.test(shown)) continue;
+      out.push({ key: param.key, names: [], current: numeric.test(shown) ? shown : param.value, number: true });
+    }
+    return out;
   }
 
   /** Paramètres liste, avec la grille du `$repeat` qui les utilise. */
@@ -3479,12 +3579,15 @@
 
   function openItemMenu(event: MouseEvent) {
     if (!editable) return;
-    const hits = objectHits(event);
-    let ref = chooseTarget(hits.map(hit => ({ ref: hit.ref, z: hit.z })), selected || '');
+    const hits = aimedHits(event);
+    const aimed = hits.find(hit => !hit.node.closest('[data-locked]'));
+    let ref = aimed?.node.getAttribute('data-kind') === 'arrow'
+      ? aimed.ref
+      : chooseTarget(hits.map(hit => ({ ref: hit.ref, z: hit.z })), selected || '');
     if (event.detail < 2) ref = outerGroup(ref);
     event.preventDefault();
     if (!ref) {
-      itemMenu = onstyles || onrecenter
+      itemMenu = onstyles
         ? { x: event.clientX, y: event.clientY, ref: '', add: null, remove: null, arrowAdd: false, arrowRemove: false, arrowAt: null, background: true, player: null, action: false }
         : null;
       return;
@@ -3676,10 +3779,6 @@
           itemMenu = null;
           onstyles?.();
         },
-        onrecenter: () => {
-          itemMenu = null;
-          onrecenter?.();
-        },
         lockLabel: menu.background || !menu.ref ? '' : selectionLocked(menu.ref) ? 'Débloquer la sélection' : 'Bloquer la sélection',
         onlock: () => {
           const ref = menu.ref;
@@ -3788,7 +3887,7 @@
       arrowStyle,
       setParam: (key, value) => {
         const section = paramSections(ref).find(item => item.key === key);
-        if (!section || value === section.current) return;
+        if (!section) return;
         onparam?.(ref, key, value);
       },
       restyle: (next) => onstyle?.(ref, next),
@@ -4067,7 +4166,7 @@
     };
   });
 
-  type ParamSection = { key: string; names: string[]; current: string; color?: boolean; bool?: boolean; list?: boolean; columns?: number; rows?: number };
+  type ParamSection = { key: string; names: string[]; current: string; color?: boolean; bool?: boolean; number?: boolean; list?: boolean; columns?: number; rows?: number };
 
   let shownMark = '';
   let shapeEpoch = 0;
@@ -4239,6 +4338,7 @@
       node.setAttribute('pointer-events', on ? 'all' : 'none');
       node.querySelector('.fc-knob')?.setAttribute('pointer-events', on ? 'all' : 'none');
     }
+    fitKnots();
     if (editable && marks.length >= 1) placeSelection();
     else root.querySelector('#svg-selection')?.remove();
     if (!mark) {

@@ -362,9 +362,10 @@ export async function migrateIdFolders(root: string): Promise<boolean> {
 /** Copie de sauvegarde puis migration. La copie est ignorée si elle existe déjà. */
 export async function migrateDataRoot(root: string, today = ''): Promise<boolean> {
   const index = await readJson(path.join(root, 'index.json'));
-  if (!index) return false;
+  const yamlIndex = await exists(path.join(root, 'index.yaml'));
+  if (!index && !yamlIndex) return false;
   let changed = false;
-  if (index.type === 'fccn-workspace:0') {
+  if (index?.type === 'fccn-workspace:0') {
     const stamp = today || new Date().toISOString().slice(0, 10);
     const backup = `${root}.bak-${stamp}`;
     if (!(await exists(backup))) await cp(root, backup, { recursive: true });

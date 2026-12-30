@@ -1,18 +1,10 @@
 import { moveShapeKnot, rotateShape, shapeCenter, shapeKnots, translateShape, type ShapeAttrs } from './shapeModel';
+import { snapOctant } from './snap';
 
 /** Garde la flèche de rotation sous le pointeur jusqu’à la fin du geste. */
 export function holdRotateCursor(): () => void {
   document.documentElement.classList.add('fc-spinning');
   return () => document.documentElement.classList.remove('fc-spinning');
-}
-
-/** Trait ouvert : il ne se translate pas, seuls ses points bougent. */
-export function openStroke(tag: string, fill = ''): boolean {
-  const name = tag.toLowerCase();
-  if (name === 'line' || name === 'polyline') return true;
-  if (name !== 'path') return false;
-  const ink = fill.trim().toLowerCase();
-  return !ink || ink === 'none' || ink === 'transparent';
 }
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -231,7 +223,7 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
 
   const gesture = (
     event: PointerEvent,
-    update: (pointer: { clientX: number; clientY: number }) => ShapeAttrs | null,
+    update: (pointer: { clientX: number; clientY: number; altKey?: boolean; shiftKey?: boolean }) => ShapeAttrs | null,
     magnet: { x: number; y: number }[] | null,
     settle?: (latest: ShapeAttrs, moved: boolean) => 'commit' | 'keep' | 'back'
   ) => {
@@ -245,9 +237,9 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
     const move = (pointer: PointerEvent) => {
       if (!moved && Math.hypot(pointer.clientX - event.clientX, pointer.clientY - event.clientY) < 3) return;
       moved = true;
-      const shifted = magnet && binding.snap ? binding.snap(pointer, event, magnet) : pointer;
+      const shifted = magnet && binding.snap && !pointer.shiftKey ? binding.snap(pointer, event, magnet) : pointer;
       // clientX n’est pas copiable par Object.assign : c’est un accesseur du PointerEvent.
-      const next = update({ clientX: shifted.clientX, clientY: shifted.clientY, altKey: pointer.altKey });
+      const next = update({ clientX: shifted.clientX, clientY: shifted.clientY, altKey: pointer.altKey, shiftKey: pointer.shiftKey });
       if (next) {
         latest = next;
         preview(next);
@@ -314,6 +306,15 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
       if (!matrix) return null;
       const local = localPoint(node, matrix, pointer);
       if (!local) return null;
+      if (pointer.shiftKey && end) {
+        const now = shapeKnots(tag, attrs);
+        const anchors = now.map((item, at) => ({ item, at })).filter(entry => entry.item.role === 'anchor');
+        const neighbor = end === 'start' ? anchors[1]?.item : anchors[anchors.length - 2]?.item;
+        if (neighbor) {
+          const snapped = snapOctant(neighbor, local);
+          return moveShapeKnot(tag, attrs, index, snapped.x, snapped.y);
+        }
+      }
       return moveShapeKnot(tag, attrs, index, local.x, local.y);
     }, screen ? [{ x: screen.x, y: screen.y }] : [], end ? (_latest, moved) => {
       if (!moved) return 'back';
@@ -348,10 +349,6 @@ export function bindShapeControls(binding: ShapeBinding): ShapeControls {
     if (event.button !== 0) return;
     const target = event.target;
     if (target instanceof Element && target.closest('[data-shape-ui]')) return;
-    if (openStroke(tag, attrs.fill || node.getAttribute('fill') || '')) {
-      onSelect?.();
-      return;
-    }
     translateBy(event);
   }
 

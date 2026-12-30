@@ -3,18 +3,21 @@ import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/pro
 import path from 'node:path';
 import { parse, stringify } from 'yaml';
 import { dataRoot } from '$lib/server/dataRoot';
+import { formatSettings, readSettings } from '$lib/schema/viewStyles';
 import { hashProfilePassword, profilePassword, PROFILE_COOKIE, sameSecret } from '$lib/server/auth';
 
 export { PROFILE_COOKIE };
 export const DEFAULT_PROFILE = 'ia';
 export const USERS_DIR = 'users';
+export const USER_INDEX = 'index.yaml';
+export const USER_VERSION = 'fccn-user:1';
 
 const RESERVED = new Set(['components', 'templates', 'styles', 'avatars', 'users', 'profiles.json', 'profiles.yaml']);
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 type Card = { admin?: boolean; passwordHash?: string; color?: string; name?: string };
 
-const COLOR = /^#[0-9a-fA-F]{6}$/;
+const COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 
 const profileStore = new AsyncLocalStorage<string>();
 
@@ -61,6 +64,56 @@ function cardsFile(): string {
 
 function legacyCardsFile(): string {
   return path.join(sharedRoot(), 'profiles.json');
+}
+
+export function formatUserIndex(coach: string): string {
+  const name = coach.trim();
+  return name ? `version: ${USER_VERSION}\ncoach: ${JSON.stringify(name)}\n` : `version: ${USER_VERSION}\n`;
+}
+
+export async function readUserIndex(home: string): Promise<{ coach: string }> {
+  try {
+    const raw = parse(await readFile(path.join(home, USER_INDEX), 'utf8')) as { coach?: unknown } | null;
+    return { coach: typeof raw?.coach === 'string' ? raw.coach.trim() : '' };
+  } catch { /* yaml absent */ }
+  try {
+    const raw = JSON.parse(await readFile(path.join(home, 'index.json'), 'utf8')) as { coach?: unknown };
+    return { coach: typeof raw.coach === 'string' ? raw.coach.trim() : '' };
+  } catch {
+    return { coach: '' };
+  }
+}
+
+export async function writeUserIndex(home: string, coach: string): Promise<void> {
+  await mkdir(home, { recursive: true });
+  await writeFile(path.join(home, USER_INDEX), formatUserIndex(coach));
+  try { await rm(path.join(home, 'index.json')); } catch { /* ancien index déjà retiré */ }
+}
+
+export async function migrateUserHome(home: string): Promise<void> {
+  const yamlFile = path.join(home, USER_INDEX);
+  const jsonFile = path.join(home, 'index.json');
+  if (await exists(yamlFile)) {
+    if (await exists(jsonFile)) {
+      try { await rm(jsonFile); } catch { /* lecture seule */ }
+    }
+    return;
+  }
+  const current = await readUserIndex(home);
+  if (!(await exists(jsonFile)) && !current.coach) return;
+  await writeUserIndex(home, current.coach);
+}
+
+async function migrateSettingsHome(home: string): Promise<void> {
+  const file = path.join(home, 'settings.yaml');
+  try {
+    const source = await readFile(file, 'utf8');
+    const parsed = parse(source);
+    const settings = readSettings(parsed);
+    if (!settings) return;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && (parsed as { version?: unknown }).version === 'fccn-settings:1' && source.startsWith('version:')) return;
+    await writeFile(file, formatSettings(settings));
+  } catch { /* pas de réglages */ }
 }
 
 async function exists(target: string): Promise<boolean> {
@@ -205,10 +258,7 @@ export async function directoryEntries(): Promise<Array<{ id: string; name: stri
   for (const id of orderedIds(names, cards)) {
     let display = cards[id]?.name?.trim() || '';
     if (!display) {
-      try {
-        const index = JSON.parse(await readFile(path.join(userRoot(id), 'index.json'), 'utf8')) as { coach?: string };
-        display = typeof index.coach === 'string' ? index.coach.trim() : '';
-      } catch { /* sans index */ }
+      display = (await readUserIndex(userRoot(id))).coach;
     }
     const color = cards[id]?.color;
     out.push({
@@ -244,10 +294,7 @@ export async function updateProfile(id: string, patch: { name?: string; color?: 
   await writeCards(next);
   if (!display) return;
   try {
-    const file = path.join(userRoot(slug), 'index.json');
-    const index = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
-    index.coach = display;
-    await writeFile(file, `${JSON.stringify(index, null, 2)}\n`);
+    await writeUserIndex(userRoot(slug), display);
   } catch { /* index absent */ }
 }
 
@@ -266,7 +313,8 @@ export async function ensureProfilesMigrated(): Promise<void> {
     if (await exists(to)) continue;
     const coachLike = (await exists(path.join(from, 'library')))
       || (await exists(path.join(from, 'seasons')))
-      || (await exists(path.join(from, 'index.json')));
+      || (await exists(path.join(from, 'index.json')))
+      || (await exists(path.join(from, USER_INDEX)));
     if (coachLike) await movePath(from, to);
   }
 
@@ -276,7 +324,7 @@ export async function ensureProfilesMigrated(): Promise<void> {
   const hasLegacy = (await exists(legacyLibrary)) || (await exists(legacySeasons));
   if (hasLegacy && !(await exists(path.join(home, 'library'))) && !(await exists(path.join(home, 'seasons')))) {
     await mkdir(home, { recursive: true });
-    for (const name of ['library', 'seasons', 'index.json', 'coach.jpg', 'settings.yaml']) {
+    for (const name of ['library', 'seasons', 'index.json', 'index.yaml', 'coach.jpg', 'settings.yaml']) {
       const from = path.join(root, name);
       const to = path.join(home, name);
       if (await exists(from) && !(await exists(to))) await movePath(from, to);
@@ -285,9 +333,13 @@ export async function ensureProfilesMigrated(): Promise<void> {
   const names = await profileNames();
   if (!names.length && !(await exists(home))) {
     await mkdir(home, { recursive: true });
-    await writeFile(path.join(home, 'index.json'), `${JSON.stringify({ type: 'fccn-workspace:1', coach: 'Coach', style: 'default' }, null, 2)}\n`);
+    await writeUserIndex(home, 'Coach');
     await mkdir(path.join(home, 'library'), { recursive: true });
     await mkdir(path.join(home, 'seasons'), { recursive: true });
+  }
+  for (const name of await profileNames()) {
+    await migrateUserHome(userRoot(name));
+    await migrateSettingsHome(userRoot(name));
   }
   const present = await profileNames();
   const cards = await readCards();
@@ -309,7 +361,7 @@ export async function createProfile(slug: string, displayName: string): Promise<
   await mkdir(path.join(home, 'library'), { recursive: true });
   await mkdir(path.join(home, 'seasons'), { recursive: true });
   const name = displayName.trim() || id;
-  await writeFile(path.join(home, 'index.json'), `${JSON.stringify({ type: 'fccn-workspace:1', coach: name, style: 'default' }, null, 2)}\n`);
+  await writeUserIndex(home, name);
   const cards = await readCards();
   await writeCards(placeCard(cards, id, { admin: false, name }));
   return id;
@@ -327,10 +379,7 @@ export async function renameProfile(from: string, to: string, displayName = ''):
   await writeCards(placeCard(cards, id, { ...prev, name: displayName.trim() || prev.name || id }, src));
   if (displayName.trim()) {
     try {
-      const file = path.join(userRoot(id), 'index.json');
-      const index = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
-      index.coach = displayName.trim();
-      await writeFile(file, `${JSON.stringify(index, null, 2)}\n`);
+      await writeUserIndex(userRoot(id), displayName.trim());
     } catch { /* index absent */ }
   }
   return id;

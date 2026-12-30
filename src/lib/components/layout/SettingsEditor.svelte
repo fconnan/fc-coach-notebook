@@ -2,35 +2,36 @@
   import { browser } from '$app/environment';
   import { onMount, untrack } from 'svelte';
   import { parse } from 'yaml';
-  import { declaredParams } from '$lib/schema/parameters';
+  import { declaredParams, paramChoices } from '$lib/schema/parameters';
+  import type { LibraryEntry } from '$lib/schema/types';
   import { callPreview, libraryFor } from '$lib/schema/scene';
   import { settingsGroups } from '$lib/schema/settingsInspector';
   import type { ShapeStyle } from '$lib/schema/shapeStyle';
   import {
     DEFAULT_PITCHES,
+    DEFAULT_TRACE,
     elementCatalog,
     formatSettings,
     paramCatalog,
     pitchArgs,
-    palette,
+    publishSettings,
     readSettings,
     replaceSettings,
-    storePalette,
     type AppSettings,
-    type PitchStyle,
-    type ToolbarCategory
+    type PitchStyle
   } from '$lib/schema/viewStyles';
   import { attachViewChrome, detachViewChrome, setViewFill, uiDark } from '$lib/schema/chrome';
-import EditorFrame from './EditorFrame.svelte';
-import ElementGallery from './ElementGallery.svelte';
+  import EditorFrame from './EditorFrame.svelte';
+  import ElementGallery from './ElementGallery.svelte';
 import { registerEditorGate, confirmLeaveEditors, confirmRefreshLoss, editorsDirty, permitUnload, type EditorGate } from '$lib/workspace/editorLeave';
 import { elementRel, familyLabel, type LibraryItem } from '$lib/workspace/catalog';
-import { chooseWorkspaceSource, folderLabel, hideSettings, libraryItems, openDoor, openNavItem, pickWorkspace, refreshWorkspace, workspaceSource } from '$lib/workspace/state';
+import { hideSettings, jpegBytes, libraryItems, openDoor, openNavItem, refreshWorkspace } from '$lib/workspace/state';
 import { accountAdmin, avatarInk, canEdit, coachInitial, createCoach, DEFAULT_AVATAR_COLOR, deleteCoach, directory, updateCoach, type CoachCard } from '$lib/workspace/profiles';
 import { Alert, Button, Helper, Input, Label, Modal, P, Table, TableBody, TableBodyCell, TableBodyRow, TableHead, TableHeadCell, TabItem, Tabs } from 'flowbite-svelte';
-import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline, LayersOutline, PlusOutline, TrashBinOutline, UsersGroupOutline } from 'flowbite-svelte-icons';
+import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, LayersOutline, PlusOutline, TrashBinOutline, UsersGroupOutline } from 'flowbite-svelte-icons';
+  import ColorPick from './ColorPick.svelte';
+  import PitchForm from './PitchForm.svelte';
   import SchemaInspector from './SchemaInspector.svelte';
-  import ToolbarPane from './ToolbarPane.svelte';
   import CoachMenu from './CoachMenu.svelte';
 
   let yaml = $state('');
@@ -106,17 +107,16 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
   let deleteOpen = $state(false);
   let deleteTarget = $state<CoachCard | null>(null);
   let deleteError = $state('');
-
-  async function reloadWorkspace() {
-    const dirtyEditors = editorsDirty();
-    if (dirtyEditors && !(await confirmRefreshLoss())) return;
-    if (dirtyEditors) {
-      permitUnload();
-      location.reload();
-      return;
-    }
-    await refreshWorkspace();
-  }
+  let pitchOpen = $state(false);
+  let pitchEdit = $state('');
+  let pitchDraft = $state<PitchStyle>({ name: '', around: '#6d7e50', stripe: '#72a653', shade: '#5e9d44', lines: 12, ink: '#ffffff', foot8: false, trace: DEFAULT_TRACE, goal: '#ffffff', buts: true });
+  let pitchBands = $state(true);
+  let pitchError = $state('');
+  let previewZoom = $state(1);
+  let previewX = $state(0);
+  let previewY = $state(0);
+  let previewDrag = $state<{ x: number; y: number; ox: number; oy: number } | null>(null);
+  const previewView = { zoom: 1, x: 0, y: 0 };
 
   function openCreateCoach() {
     coachSlug = '';
@@ -247,10 +247,10 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     try {
       const value = parse(text);
       if (readSettings(value)) return '';
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return 'Réglages illisibles : le fichier n’est pas un objet YAML.';
-      return 'Réglages illisibles : une clé ou une valeur n’est pas reconnue.';
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return 'Paramètres illisibles : le fichier n’est pas un objet YAML.';
+      return 'Paramètres illisibles : une clé ou une valeur n’est pas reconnue.';
     } catch (error) {
-      return `Réglages illisibles : ${error instanceof Error ? error.message : 'YAML invalide'}.`;
+      return `Paramètres illisibles : ${error instanceof Error ? error.message : 'YAML invalide'}.`;
     }
   }
 
@@ -297,22 +297,31 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     });
   });
 
-  const pitchBoard = $derived.by(() => {
-    if (!model) return undefined;
+  const pitchPreview = $derived.by(() => {
+    if (!pitchOpen || !model) return '';
+    const map = libraryFor('', $elementCatalog);
+    const mode = $uiDark ? 'dark' : 'light';
+    return callPreview('pitch.full', pitchArgs({ ...pitchDraft, lines: pitchBands ? pitchDraft.lines : 0 }), map, mode, model.display, false);
+  });
+
+  const pitchPane = $derived.by(() => {
+    if (!model) return [];
     const map = libraryFor('', $elementCatalog);
     const mode = $uiDark ? 'dark' : 'light';
     const view = model.display;
-    return {
-      styles: model.pitches,
-      current: model.pitch,
-      edit: true,
-      fallback: model.pitch,
-      options: model.pitches.map(style => ({
-        value: style.name,
-        label: style.name,
-        preview: callPreview('pitch.rect', pitchArgs(style), map, mode, view)
-      }))
-    };
+    const pitchPreviews: Record<string, string> = {};
+    for (const style of model.pitches) {
+      pitchPreviews[style.name] = callPreview('pitch.full', pitchArgs(style), map, mode, view);
+    }
+    return [{
+      id: 'pitches',
+      title: '',
+      fields: [],
+      pane: 'pitches' as const,
+      pitches: model.pitches,
+      pitch: model.pitch,
+      pitchPreviews
+    }];
   });
 
   const tabs = $derived.by(() => {
@@ -321,22 +330,23 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
       defaults: slots,
       speed: model.speed,
       display: model.display,
-      inherited: null,
-      pitch: pitchBoard
+      inherited: null
     });
+    const defaults = shared.params;
     const list = [
       { id: 'club' as const, label: 'Club', groups: [{
         id: 'club',
         title: 'Club',
-        fields: [{ id: 'club:logo', label: 'Logo', kind: 'text' as const, value: model.logo, wide: true, placeholder: 'Adresse de l’image' }]
+        fields: [],
+        pane: 'logo' as const,
+        logo: model.logo
       }] },
-      { id: 'params' as const, label: 'Paramètres', groups: shared.params },
+      { id: 'params' as const, label: 'Terrain', groups: pitchPane },
       { id: 'speed' as const, label: 'Vitesses', groups: shared.speed },
-      { id: 'display' as const, label: 'Affichage', groups: shared.display },
-      { id: 'styles' as const, label: 'Styles', groups: [{ id: 'styles', title: 'Styles', fields: [], pane: 'styles' as const, styles: model.styles }] },
-      { id: 'toolbar' as const, label: 'Barre d’éléments', groups: [{ id: 'toolbar', title: 'Barre', fields: [], pane: undefined }] }
+      { id: 'display' as const, label: 'Affichage', groups: [...shared.display, ...defaults] },
+      { id: 'styles' as const, label: 'Styles', groups: [{ id: 'styles', title: 'Styles', fields: [], pane: 'styles' as const, styles: model.styles }] }
     ];
-    return list.filter(tab => tab.id === 'toolbar' || tab.id === 'club' || tab.groups.some(group => group.fields.length > 0 || group.pane));
+    return list.filter(tab => tab.id === 'club' || tab.groups.some(group => group.fields.length > 0 || group.pane));
   });
 
   function freshName(styles: PitchStyle[], name: string): string {
@@ -351,39 +361,194 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
   }
 
   function onlook(id: string, value: string) {
-    if (!model) return;
+    const current = model;
+    if (!current) return;
     if (id === 'look:pitch') {
-      patch({ ...model, pitch: value });
+      patch({ ...current, pitch: value });
       return;
     }
     const key = id.slice(5);
     if (key !== 'around' && key !== 'stripe' && key !== 'shade' && key !== 'ink' && key !== 'lines') return;
     if (key !== 'lines' && !value) return;
-    const pitches = model.pitches.map(style => {
-      if (style.name !== model.pitch) return style;
+    const pitches = current.pitches.map(style => {
+      if (style.name !== current.pitch) return style;
       if (key === 'lines') {
-        const lines = Math.round(Number(value));
-        if (!Number.isFinite(lines) || lines < 0) return style;
+        const lines = Number(value);
+        if (!Number.isInteger(lines) || lines < 0) return style;
         return { ...style, lines };
       }
       return { ...style, [key]: value };
     });
-    patch({ ...model, pitches });
+    patch({ ...current, pitches });
   }
 
   function onaction(id: string) {
-    if (!model) return;
+    const current = model;
+    if (!current) return;
     if (id === 'look:add') {
-      const current = model.pitches.find(style => style.name === model.pitch) || model.pitches[0] || DEFAULT_PITCHES[0];
-      const name = freshName(model.pitches, current.name);
-      patch({ ...model, pitch: name, pitches: [...model.pitches, { ...current, name }] });
+      const style = current.pitches.find(item => item.name === current.pitch) || current.pitches[0] || DEFAULT_PITCHES[0];
+      const name = freshName(current.pitches, style.name);
+      patch({ ...current, pitch: name, pitches: [...current.pitches, { ...style, name }] });
       return;
     }
     if (id === 'look:remove') {
-      const pitches = model.pitches.filter(style => style.name !== model.pitch);
+      const pitches = current.pitches.filter(style => style.name !== current.pitch);
       const pitch = pitches[0]?.name || '';
-      patch({ ...model, pitch, pitches });
+      patch({ ...current, pitch, pitches });
     }
+  }
+
+  function blankPitch(base?: PitchStyle): PitchStyle {
+    const style = base || DEFAULT_PITCHES[0];
+    return { ...style, name: freshName(model?.pitches || [], style.name) };
+  }
+
+  function fitPitchPreview() {
+    previewView.zoom = 1;
+    previewView.x = 0;
+    previewView.y = 0;
+    previewZoom = 1;
+    previewX = 0;
+    previewY = 0;
+    previewDrag = null;
+  }
+
+  function sizePitchDialog() {
+    if (!browser) return;
+    const dialog = document.querySelector('dialog.pitch-modal');
+    if (!(dialog instanceof HTMLDialogElement) || !dialog.open) return;
+    const width = Math.min(window.innerWidth - 24, 720);
+    const height = Math.min(window.innerHeight - 24, 680);
+    if (dialog.getBoundingClientRect().width + 1 < width) dialog.style.width = `${width}px`;
+    if (dialog.getBoundingClientRect().height + 1 < height) dialog.style.height = `${height}px`;
+    dialog.style.maxWidth = 'none';
+    dialog.style.maxHeight = 'none';
+  }
+
+  function previewWheel(node: HTMLDivElement) {
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      if (event.ctrlKey || event.metaKey) {
+        const rect = node.getBoundingClientRect();
+        const cx = event.clientX - rect.left - rect.width / 2;
+        const cy = event.clientY - rect.top - rect.height / 2;
+        const next = Math.min(8, Math.max(1, previewView.zoom * (event.deltaY < 0 ? 1.12 : 1 / 1.12)));
+        const scale = next / previewView.zoom;
+        previewView.x = cx - (cx - previewView.x) * scale;
+        previewView.y = cy - (cy - previewView.y) * scale;
+        previewView.zoom = next;
+        if (next === 1) {
+          previewView.x = 0;
+          previewView.y = 0;
+        }
+      } else if (previewView.zoom > 1) {
+        let dx = event.deltaX;
+        let dy = event.deltaY;
+        if (event.deltaMode === 1) {
+          dx *= 16;
+          dy *= 16;
+        } else if (event.deltaMode === 2) {
+          dx *= node.clientWidth;
+          dy *= node.clientHeight;
+        }
+        if (event.shiftKey && dx === 0) {
+          dx = dy;
+          dy = 0;
+        }
+        previewView.x -= dx;
+        previewView.y -= dy;
+      }
+      previewZoom = previewView.zoom;
+      previewX = previewView.x;
+      previewY = previewView.y;
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return {
+      destroy() { node.removeEventListener('wheel', onWheel); }
+    };
+  }
+
+  function startPreviewDrag(event: PointerEvent) {
+    if (event.target instanceof Element && event.target.closest('.pitch-fit')) return;
+    if (previewView.zoom <= 1 || event.button !== 0) return;
+    previewDrag = { x: event.clientX, y: event.clientY, ox: previewView.x, oy: previewView.y };
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  }
+
+  function movePreviewDrag(event: PointerEvent) {
+    if (!previewDrag) return;
+    previewView.x = previewDrag.ox + event.clientX - previewDrag.x;
+    previewView.y = previewDrag.oy + event.clientY - previewDrag.y;
+    previewX = previewView.x;
+    previewY = previewView.y;
+  }
+
+  function endPreviewDrag() {
+    previewDrag = null;
+  }
+
+  function openPitchAdd() {
+    const current = model;
+    if (!current) return;
+    const style = current.pitches.find(item => item.name === current.pitch) || current.pitches[0];
+    pitchEdit = '';
+    pitchDraft = blankPitch(style);
+    pitchBands = pitchDraft.lines > 0;
+    if (!pitchBands) pitchDraft = { ...pitchDraft, lines: 12 };
+    pitchError = '';
+    fitPitchPreview();
+    pitchOpen = true;
+    requestAnimationFrame(() => sizePitchDialog());
+  }
+
+  function openPitchEdit(name: string) {
+    const style = model?.pitches.find(item => item.name === name);
+    if (!style) return;
+    pitchEdit = name;
+    pitchDraft = { ...style, lines: style.lines > 0 ? style.lines : 12 };
+    pitchBands = style.lines > 0;
+    pitchError = '';
+    fitPitchPreview();
+    pitchOpen = true;
+    requestAnimationFrame(() => sizePitchDialog());
+  }
+
+  function savePitch() {
+    const current = model;
+    if (!current) return;
+    const name = pitchDraft.name.trim();
+    if (!/^[\w.-]+$/.test(name)) {
+      pitchError = 'Le nom accepte lettres, chiffres, point et tiret.';
+      return;
+    }
+    if (current.pitches.some(item => item.name === name && item.name !== pitchEdit)) {
+      pitchError = 'Ce nom existe déjà.';
+      return;
+    }
+    const lines = pitchBands ? Number(pitchDraft.lines) : 0;
+    if (pitchBands && (!Number.isInteger(lines) || lines < 1)) {
+      pitchError = 'Le nombre de bandes est un entier positif.';
+      return;
+    }
+    const next = { ...pitchDraft, name, lines };
+    const pitches = pitchEdit
+      ? current.pitches.map(item => item.name === pitchEdit ? next : item)
+      : [...current.pitches, next];
+    const pitch = !pitchEdit || current.pitch === pitchEdit ? name : current.pitch;
+    patch({ ...current, pitch, pitches });
+    pitchOpen = false;
+  }
+
+  function selectPitch(name: string) {
+    if (!model) return;
+    patch({ ...model, pitch: name });
+  }
+
+  function removePitch(name: string) {
+    if (!model) return;
+    const pitches = model.pitches.filter(style => style.name !== name);
+    const pitch = model.pitch === name ? (pitches[0]?.name || '') : model.pitch;
+    patch({ ...model, pitch, pitches });
   }
 
   function onfield(id: string, value: string) {
@@ -430,10 +595,36 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     patch({ ...model, styles });
   }
 
-  async function setToolbar(toolbar: ToolbarCategory[]) {
-    const ok = await storePalette(toolbar);
-    if (!ok) fault = 'Palette commune illisible.';
-    else if (fault === 'Palette commune illisible.') fault = '';
+  function setLogo(value: string) {
+    if (!model) return;
+    patch({ ...model, logo: value.trim() });
+  }
+
+  async function saveLogo(file: File) {
+    if (!model) return;
+    if (!file.type.startsWith('image/')) {
+      fault = 'Choisis une image.';
+      return;
+    }
+    const bytes = await jpegBytes(file);
+    if (!bytes || bytes.length > 2 * 1024 * 1024) {
+      fault = bytes ? 'Image trop lourde.' : 'Image impossible à enregistrer.';
+      return;
+    }
+    try {
+      const response = await fetch('/api/settings/logo', {
+        method: 'PUT',
+        headers: { 'content-type': 'image/jpeg' },
+        body: new Blob([bytes], { type: 'image/jpeg' })
+      });
+      if (!response.ok) {
+        fault = 'Image impossible à enregistrer.';
+        return;
+      }
+      patch({ ...model, logo: 'club-logo.jpg' });
+    } catch {
+      fault = 'Image impossible à enregistrer.';
+    }
   }
 
   async function save(): Promise<boolean> {
@@ -445,7 +636,7 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     }
     saving = true;
     fault = '';
-    const body = yaml.endsWith('\n') ? yaml : `${yaml}\n`;
+    const body = formatSettings(parsed);
     try {
       const response = await fetch('/api/settings', {
         method: 'PUT',
@@ -488,11 +679,26 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
         const response = await fetch('/api/settings?raw=1');
         if (cancel) return;
         if (!response.ok) {
-          fault = 'Pas de fichier de réglages.';
+          fault = 'Pas de fichier de paramètres.';
           return;
         }
         yamlDisk = await response.text();
         adopt(yamlDisk);
+        const libraryResponse = await fetch('/api/schema?part=library', { cache: 'no-store' });
+        if (!cancel && libraryResponse.ok) {
+          const body = await libraryResponse.json() as { library?: LibraryEntry[] };
+          const library = Array.isArray(body.library) ? body.library : [];
+          const choices = library.flatMap(entry => {
+            const own = (entry.doc.parameters || []).some(item => item && typeof item === 'object' && !Array.isArray(item) && Object.keys(item).length > 0);
+            if (!own) return [];
+            const rows = paramChoices(entry, library).filter(choice => choice.key !== 'team').map(choice => ({ element: entry.id, key: choice.key, names: choice.names }));
+            if (entry.id === 'equipement.ball' && !rows.some(item => item.key === 'color') && declaredParams(entry, library).some(item => item.key === 'color')) {
+              rows.push({ element: entry.id, key: 'color', names: [] });
+            }
+            return rows;
+          });
+          publishSettings(choices, library);
+        }
         loaded = true;
       } catch {
         if (!cancel) fault = 'Lecture impossible.';
@@ -557,7 +763,7 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
       {/snippet}
   <div class="h-full min-h-0">
   <EditorFrame
-    caption="Réglages"
+    caption="Paramètres"
     unsaved={dirty}
     status={fault}
     alarm={Boolean(fault)}
@@ -584,34 +790,25 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
     {#snippet right()}
       {#if model}
         <SchemaInspector
-          title="Réglages"
+          title=""
           {tabs}
           focus="settings"
           onfield={(id, value) => onfield(id, value)}
           onaction={onaction}
           onstyles={onstyles}
-        >
-          {#snippet toolbar()}
-            <p class="mb-3 text-sm text-gray-500 dark:text-gray-400">Palette commune à tous les coaches.</p>
-            <ToolbarPane categories={$palette} library={$elementCatalog} onchange={setToolbar} />
-          {/snippet}
-        </SchemaInspector>
+          onlogo={setLogo}
+          onlogofile={saveLogo}
+          onpitch={selectPitch}
+          onpitchedit={openPitchEdit}
+          onpitchadd={openPitchAdd}
+          onpitchremove={removePitch}
+        />
       {/if}
     {/snippet}
   </EditorFrame>
   </div>
     </TabItem>
-    <TabItem>
-      {#snippet titleSlot()}
-        <span class="inline-flex items-center gap-2"><FolderOutline class="h-4 w-4" />Répertoire</span>
-      {/snippet}
-      <P size="sm">Source actuelle : {$workspaceSource === 'local' ? `dossier local ${$folderLabel}` : 'serveur'}.</P>
-      <div class="mt-4 flex flex-wrap gap-2">
-        <Button color="alternative" onclick={() => { chooseWorkspaceSource('server'); void reloadWorkspace(); }}>Serveur</Button>
-        <Button color="alternative" onclick={() => { void pickWorkspace(false); }}>Choisir un dossier</Button>
-        <Button color="alternative" onclick={() => { void reloadWorkspace(); }}>Actualiser</Button>
-      </div>
-    </TabItem>
+    {#if $accountAdmin}
     <TabItem>
       {#snippet titleSlot()}
         <span class="inline-flex items-center gap-2"><LayersOutline class="h-4 w-4" />Composants</span>
@@ -626,6 +823,7 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
       </div>
       <ElementGallery items={(family ? componentItems() : $libraryItems.filter(item => item.kind === 'folder' && item.path.split('/').length === 2)).map(item => ({ ...item, name: family ? item.name : familyLabel(item.name) }))} onopen={openComponent} />
     </TabItem>
+    {/if}
     {#if $accountAdmin}
       <TabItem>
         {#snippet titleSlot()}
@@ -663,6 +861,57 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
   </Tabs>
 </div>
 
+<Modal bind:open={pitchOpen} title={pitchEdit ? 'Modifier le style' : 'Ajouter un style'} size="md" class="pitch-modal" classes={{ close: 'hidden' }}>
+  <div class="pitch-edit">
+    <div class="pitch-form">
+      <label class="pitch-row">
+        <span>Nom</span>
+        <Input class="pitch-name" autocomplete="off" spellcheck="false" bind:value={pitchDraft.name} />
+      </label>
+      <PitchForm
+        value={pitchDraft}
+        bands={pitchBands}
+        onchange={(patch) => { pitchDraft = { ...pitchDraft, ...patch }; }}
+        onbands={(on) => {
+          pitchBands = on;
+          if (on && !(pitchDraft.lines > 0)) pitchDraft = { ...pitchDraft, lines: 12 };
+        }}
+      />
+      {#if pitchError}<Alert color="red" class="mt-3">{pitchError}</Alert>{/if}
+    </div>
+    <div
+      class="pitch-preview"
+      role="img"
+      aria-label="Aperçu du terrain"
+      style:background={pitchDraft.around}
+      use:previewWheel
+      onpointerdown={startPreviewDrag}
+      onpointermove={movePreviewDrag}
+      onpointerup={endPreviewDrag}
+      onpointercancel={endPreviewDrag}
+    >
+      <div class="pitch-stage" style:transform={`translate(${previewX}px, ${previewY}px) scale(${previewZoom})`}>
+        {#if pitchPreview}{@html pitchPreview}{/if}
+      </div>
+      <button
+        type="button"
+        class="pitch-fit"
+        aria-pressed={previewZoom === 1 && previewX === 0 && previewY === 0}
+        title="Voir tout le terrain"
+        aria-label="Fit"
+        onpointerdown={(event) => event.stopPropagation()}
+        onclick={fitPitchPreview}
+      >Fit</button>
+    </div>
+  </div>
+  {#snippet footer()}
+    <div class="pitch-footer">
+      <Button class="bar-icon" color="alternative" title="Annuler" aria-label="Annuler" onclick={() => { pitchOpen = false; }}><CloseOutline class="h-4 w-4" /></Button>
+      <Button class="bar-icon" title="Enregistrer" aria-label="Enregistrer" onclick={savePitch}><CheckOutline class="h-4 w-4" /></Button>
+    </div>
+  {/snippet}
+</Modal>
+
 <Modal bind:open={coachOpen} title="Nouveau coach" size="md" outsideclose>
   <Label>Identifiant
     <Input class="mt-1" autocomplete="off" bind:value={coachSlug} placeholder="ex. marie" />
@@ -692,7 +941,9 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
   <div class="mt-4 flex items-center gap-3">
     <span class="inline-flex h-10 w-10 items-center justify-center rounded-full text-sm font-semibold" style:background-color={editColor} style:color={avatarInk(editColor)}>{coachInitial(editName)}</span>
     <Label>Couleur
-      <input class="mt-1 block h-9 w-14 cursor-pointer bg-transparent p-0" type="color" bind:value={editColor} aria-label="Couleur de l’icône" />
+      <span class="mt-1 inline-flex">
+        <ColorPick value={editColor} label="Couleur de l’icône" onpick={(color) => { editColor = color || DEFAULT_AVATAR_COLOR; }} />
+      </span>
     </Label>
   </div>
   <Helper class="mt-2">La couleur s’affiche sur l’icône de connexion.</Helper>
@@ -719,4 +970,119 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, FolderOutline
 <style>
   .desk { height: 100%; min-height: 0; }
   .monaco { height: 100%; min-width: 0; min-height: 0; }
+  :global(.pitch-modal) { max-width: none; }
+  :global(.pitch-modal [data-part="body"]) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  :global(.pitch-modal [data-part="close"]),
+  :global(.pitch-modal .fc-dialog-max) { display: none; }
+  :global(.pitch-modal [data-part="footer"]) {
+    margin: 0;
+    padding: 0.75rem 1rem 0.9rem;
+    border-top: 1px solid var(--color-default);
+  }
+  .pitch-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    width: 100%;
+  }
+  .pitch-edit {
+    display: grid;
+    grid-template-columns: minmax(12.5rem, 15rem) minmax(0, 1fr);
+    gap: 0.85rem;
+    align-items: stretch;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+  .pitch-form { min-width: 0; }
+  .pitch-row, .pitch-check {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    margin-top: 0.5rem;
+    font-size: 0.85rem;
+  }
+  .pitch-check {
+    justify-content: flex-start;
+    margin-top: 0.9rem;
+  }
+  .pitch-form :global(.pitch-name) { width: 8.4rem; }
+  .pitch-form :global(.pitch-count) { width: 4.2rem; }
+  .pitch-group {
+    margin: 0.3rem 0 0.15rem 0.7rem;
+    padding: 0.15rem 0.55rem 0.45rem;
+    border: 1px solid var(--color-default);
+    border-radius: 8px;
+    background: var(--color-neutral-primary-soft);
+  }
+  .pitch-preview {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-width: 18rem;
+    min-height: 0;
+    height: 100%;
+    padding: 0.9rem 1.7rem;
+    border: 1px solid var(--color-default);
+    border-radius: 8px;
+    overflow: hidden;
+    touch-action: none;
+  }
+  .pitch-stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    transform-origin: center center;
+  }
+  .pitch-preview :global(svg) {
+    display: block;
+    width: auto;
+    height: 100%;
+    max-width: 100%;
+  }
+  .pitch-fit {
+    position: absolute;
+    top: 0.45rem;
+    right: 0.45rem;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 1.9rem;
+    border: 1px solid color-mix(in srgb, var(--color-heading) 12%, transparent);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.94);
+    padding: 0 0.8rem;
+    color: #14532d;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    line-height: 1;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    cursor: pointer;
+    transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+  }
+  .pitch-fit:hover {
+    border-color: #166534;
+    box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12);
+    transform: translateY(-1px);
+  }
+  .pitch-fit[aria-pressed='true'] {
+    border-color: #166534;
+    background: #dcfce7;
+  }
+  @media (max-width: 720px) {
+    .pitch-edit { grid-template-columns: 1fr; }
+    .pitch-preview { width: 100%; height: 22rem; min-height: 22rem; min-width: 0; }
+  }
 </style>

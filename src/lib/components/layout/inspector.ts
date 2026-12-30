@@ -1,4 +1,6 @@
 import type { ShapeStyle } from '$lib/schema/shapeStyle';
+import type { PitchStyle } from '$lib/schema/viewStyles';
+import type { PitchFormHeld, PitchFormModel } from './pitchForm';
 
 /** Identifiant d'onglet. Le fond d'un schéma reprend le nom écrit dans les réglages. */
 export type InspectorTabId = string;
@@ -46,10 +48,15 @@ export interface InspectorGroup {
   title: string;
   fields: InspectorField[];
   actions?: InspectorAction[];
-  /** `style` : le tracé. `styles` : la liste seule. */
-  pane?: 'style' | 'styles';
+  /** `style` : le tracé. `styles` : la liste seule. `logo` : l’image du club. `pitches` : les styles de terrain. `pitch` : le formulaire du terrain. */
+  pane?: 'style' | 'styles' | 'logo' | 'pitches' | 'pitch';
+  pitchLook?: { value: PitchFormModel; bands: boolean; held: PitchFormHeld };
+  logo?: string;
   style?: ShapeStyle;
   styles?: ShapeStyle[];
+  pitches?: PitchStyle[];
+  pitch?: string;
+  pitchPreviews?: Record<string, string>;
 }
 
 export interface InspectorTab {

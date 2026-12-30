@@ -3,6 +3,7 @@
 import { parse } from 'yaml';
 import { callOf, genreOf } from './items';
 import { paramsOf } from './params';
+import { canonicalColor } from './color';
 import { readArg, readShape } from './edit';
 import { isSvgTag } from './svgShape';
 import type { CallArgs } from './types';
@@ -87,8 +88,7 @@ function strokeOf(value: string | undefined, fallback: string): string | null {
 }
 
 function hex(value: string | undefined, fallback: string): string {
-  const color = value?.trim() || '';
-  return /^#[0-9a-fA-F]{6}$/.test(color) ? color.toLowerCase() : fallback;
+  return canonicalColor(value?.trim() || '') ?? fallback;
 }
 
 function amount(value: string | undefined, fallback: number): number {

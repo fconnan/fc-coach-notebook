@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { boxPoints, snapShift } from './snap';
+import { boxPoints, snapOctant, snapShift } from './snap';
 
 const box = boxPoints(0, 0, 10, 4);
 assert.equal(box.length, 9);
@@ -41,5 +41,17 @@ assert.equal(across.dx, 4);
 assert.equal(across.dy, 0);
 assert.equal(across.guides.length, 1);
 assert.equal(across.guides[0].axis, 'x');
+
+const flat = snapOctant({ x: 0, y: 0 }, { x: 10, y: 1 });
+assert.ok(Math.abs(flat.y) < 1e-9);
+assert.ok(Math.abs(Math.hypot(flat.x, flat.y) - Math.hypot(10, 1)) < 1e-9);
+
+const diagonal = snapOctant({ x: 2, y: 3 }, { x: 12, y: 12 });
+assert.ok(Math.abs((diagonal.x - 2) - (diagonal.y - 3)) < 1e-9);
+assert.ok(Math.abs(Math.hypot(diagonal.x - 2, diagonal.y - 3) - Math.hypot(10, 9)) < 1e-9);
+
+const upright = snapOctant({ x: 4, y: 4 }, { x: 4.4, y: 14 });
+assert.ok(Math.abs(upright.x - 4) < 1e-9);
+assert.ok(upright.y > 4);
 
 console.log('snap ok');

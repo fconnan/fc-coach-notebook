@@ -28,7 +28,7 @@ interface RawElement {
 const SKIP_PARAM = new Set([
   'path', 'name', 'title', 'x', 'y', 'w', 'h', 'p', 's', 'r', 'c',
   'unit', 'angle', 'player', 'width', 'length', 'margin', 'padding', 'mirror', 'rotate', 'fit', 'fixed',
-  'min', 'real-w', 'real-h', 'display-w', 'display-h', 'stretch-x', 'stretch-y', 'upright', 'unique',
+  'min', 'real-w', 'real-h', 'display-w', 'display-h', 'preview-w', 'preview-h', 'preview-l', 'stretch-x', 'stretch-y', 'upright', 'unique',
   'frame', 'fill', 'box', 'inherit-origin', 'around', 'wash', 'actor', 'insert', 'trace', 'trajectory', 'id', 'head', 'curve', 'motif',
   'style', 'mode', 'insert-length',
   'items', 'shape', 'formation', 'zone', 'boundary', 'pitch'
@@ -41,8 +41,10 @@ function sizeOf(doc: Partial<SchemaDoc>): SizeSpec | undefined {
   const realH = numberOf(doc['real-h']);
   const displayW = numberOf(doc['display-w']);
   const displayH = numberOf(doc['display-h']);
-  if (realW === undefined && realH === undefined && displayW === undefined && displayH === undefined) return undefined;
-  return { realW, realH, displayW, displayH };
+  const previewW = numberOf(doc['preview-w']);
+  const previewH = numberOf(doc['preview-h']);
+  if (realW === undefined && realH === undefined && displayW === undefined && displayH === undefined && previewW === undefined && previewH === undefined) return undefined;
+  return { realW, realH, displayW, displayH, previewW, previewH };
 }
 
 export function propsOf(doc: Partial<SchemaDoc>): ElementProps {
@@ -66,8 +68,10 @@ function cascade(base: ElementProps, extra: ElementProps): ElementProps {
   const realH = extra.size?.realH ?? base.size?.realH;
   const displayW = extra.size?.displayW ?? base.size?.displayW;
   const displayH = extra.size?.displayH ?? base.size?.displayH;
-  const size = realW !== undefined || realH !== undefined || displayW !== undefined || displayH !== undefined
-    ? { realW, realH, displayW, displayH }
+  const previewW = extra.size?.previewW ?? base.size?.previewW;
+  const previewH = extra.size?.previewH ?? base.size?.previewH;
+  const size = realW !== undefined || realH !== undefined || displayW !== undefined || displayH !== undefined || previewW !== undefined || previewH !== undefined
+    ? { realW, realH, displayW, displayH, previewW, previewH }
     : undefined;
   return {
     stretch: x || y ? { x, y } : undefined,

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MinimizeOutline, PaletteOutline } from 'flowbite-svelte-icons';
+  import { PaletteOutline } from 'flowbite-svelte-icons';
   import ActionIcon from './ActionIcon.svelte';
 
   let {
@@ -31,8 +31,7 @@
     ongroup,
     onungroup,
     onlock,
-    onstyles,
-    onrecenter
+    onstyles
   }: {
     x: number;
     y: number;
@@ -44,7 +43,7 @@
     canClone?: boolean;
     ungroupTitle?: string;
     lockLabel?: string;
-    /** Clic sur le fond : styles du schéma et recentrage. */
+    /** Clic sur le fond : styles du schéma. */
     background?: boolean;
     /** Joueur du fichier. `owns` dit s'il a le ballon à la fin de sa séquence. */
     player?: { owns: boolean; ball: boolean } | null;
@@ -71,7 +70,6 @@
     onungroup: () => void;
     onlock?: () => void;
     onstyles?: () => void;
-    onrecenter?: () => void;
   } = $props();
 
   let node = $state<HTMLDivElement | null>(null);
@@ -100,12 +98,6 @@
 
 <div class="menu" style:left="{(left ?? x)}px" style:top="{(top ?? y)}px" bind:this={node} role="menu" tabindex="-1" onpointerdown={(event) => event.stopPropagation()} oncontextmenu={(event) => event.preventDefault()}>
   {#if background}
-    {#if onrecenter}
-      <button type="button" role="menuitem" onclick={onrecenter}>
-        <MinimizeOutline />
-        <span class="label">Recentrer</span>
-      </button>
-    {/if}
     {#if onstyles}
       <button type="button" role="menuitem" onclick={onstyles}>
         <PaletteOutline />

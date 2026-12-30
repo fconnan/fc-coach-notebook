@@ -44,6 +44,15 @@ const full = pitch('pitch.full', {
   items: [{ 'pitch.half': { x: 0, y: 0 } }]
 });
 
+const attack = pitch('pitch.attack', {
+  frame: true,
+  box: 'full',
+  insert: 'field',
+  width: 68,
+  length: 52.5,
+  items: [{ 'pitch.half': { mirror: true } }]
+});
+
 function draw(id: string, entry: LibraryEntry, extra: LibraryEntry[] = []): string {
   return elementScene(
     { id: 'sample', type: 'sample', items: [id] } as SchemaDoc,
@@ -51,9 +60,17 @@ function draw(id: string, entry: LibraryEntry, extra: LibraryEntry[] = []): stri
   );
 }
 
+function stripes(svg: string): Array<{ y: number; h: number; fill: string }> {
+  return [...svg.matchAll(/data-stripe="1"[^>]*y="([^"]+)"[^>]*height="([^"]+)"[^>]*fill="([^"]+)"/g)].map(match => ({
+    y: Number(match[1]),
+    h: Number(match[2]),
+    fill: match[3]
+  }));
+}
+
 const bands = draw('pitch.half', half);
-const fills = [...bands.matchAll(/data-stripe="1"[^>]*fill="(#[0-9a-fA-F]+)"/g)].map(match => match[1]);
-assert.deepEqual(fills, ['#111111', '#222222', '#111111', '#222222', '#111111', '#222222', '#111111', '#222222']);
+const fills = stripes(bands).map(item => item.fill);
+assert.deepEqual(fills, ['#111111', '#222222', '#111111', '#222222']);
 assert.match(bands, /fill="none"/);
 assert.match(bands, /stroke="#ffffff"/);
 assert.match(bands, /data-ground="#111111"/);
@@ -84,10 +101,71 @@ assert.match(once, /fill="#5e9d44"/);
 assert.match(once, /data-ground="#72a653"/);
 assert.doesNotMatch(once, /fill="#111111"/);
 
+const ranked = elementScene(
+  { id: 'sample', type: 'sample', items: [{ 'pitch.full': { 'z-index': 1 } }] } as SchemaDoc,
+  new Map([[full.id, full], [half.id, half]])
+);
+assert.ok(ranked.indexOf('stroke="#ffffff"') > ranked.indexOf('data-stripes'), 'les lignes du demi-terrain restent au-dessus des bandes');
+
 const alone = elementScene(half.doc, new Map([[half.id, half]]));
 assert.match(alone, /data-stripe="1"/);
 
-const tinted = callPreview('pitch.half', { lines: 2, stripe: '#abcdef', shade: '#123456' }, new Map([[half.id, half]]));
+const half13 = pitch('pitch.half', {
+  ...half.doc,
+  parameters: [{ lines: 13 }, { stripe: '#111111' }, { shade: '#222222' }]
+}, grass);
+const partial = draw('pitch.half', half13);
+const partialRects = stripes(partial);
+assert.equal(partialRects.length, 7);
+assert.ok(Math.abs(partialRects[0].h - 105 / 13) < 0.02, `bande pleine ${partialRects[0].h}`);
+assert.ok(Math.abs(partialRects[6].h - 105 / 26) < 0.02, `demi-bande ${partialRects[6].h}`);
+assert.equal(partialRects[0].fill, '#111111');
+assert.ok(partialRects[6].y < partialRects[0].y, 'la demi-bande est côté ligne médiane');
+
+const attack13 = pitch('pitch.attack', {
+  ...attack.doc,
+  parameters: [{ lines: 13 }, { stripe: '#111111' }, { shade: '#222222' }]
+});
+const attackPartial = stripes(draw('pitch.attack', attack13, [half13]));
+assert.equal(attackPartial.length, 7);
+assert.ok(Math.abs(attackPartial[0].h - 105 / 26) < 0.02, `demi-bande attaque ${attackPartial[0].h}`);
+assert.ok(Math.abs(attackPartial[6].h - 105 / 13) < 0.02, `bande pleine attaque ${attackPartial[6].h}`);
+assert.equal(attackPartial[6].fill, '#111111', 'le but attaque a la même couleur que le but défense avec 13');
+assert.ok(attackPartial[0].y > attackPartial[6].y, 'la demi-bande attaque est côté ligne médiane');
+
+const half12 = pitch('pitch.half', {
+  ...half.doc,
+  parameters: [{ lines: 12 }, { stripe: '#111111' }, { shade: '#222222' }]
+}, grass);
+const attack12 = pitch('pitch.attack', {
+  ...attack.doc,
+  parameters: [{ lines: 12 }, { stripe: '#111111' }, { shade: '#222222' }]
+});
+const defense12 = stripes(draw('pitch.half', half12));
+const attackBands12 = stripes(draw('pitch.attack', attack12, [half12]));
+assert.equal(defense12.length, 6);
+assert.equal(attackBands12.length, 6);
+assert.equal(defense12[0].fill, '#111111');
+assert.equal(attackBands12[5].fill, '#222222');
+assert.notEqual(defense12[0].fill, attackBands12[5].fill);
+
+const full13 = pitch('pitch.full', {
+  ...full.doc,
+  parameters: [{ lines: 13 }, { stripe: '#72a653' }, { shade: '#5e9d44' }]
+});
+const full13Rects = stripes(draw('pitch.full', full13, [half]));
+assert.equal(full13Rects.length, 13);
+assert.equal(full13Rects[0].fill, full13Rects[12].fill);
+
+const full12 = pitch('pitch.full', {
+  ...full.doc,
+  parameters: [{ lines: 12 }, { stripe: '#72a653' }, { shade: '#5e9d44' }]
+});
+const full12Rects = stripes(draw('pitch.full', full12, [half]));
+assert.equal(full12Rects.length, 12);
+assert.notEqual(full12Rects[0].fill, full12Rects[11].fill);
+
+const tinted = callPreview('pitch.half', { lines: 4, stripe: '#abcdef', shade: '#123456' }, new Map([[half.id, half]]));
 assert.match(tinted, /#abcdef/);
 assert.match(tinted, /#123456/);
 
@@ -111,6 +189,18 @@ const kept = elementScene(
   { pitch: { styled: '1', around: '#d5ecc4', stripe: '#9ed67a', shade: '#86c765', lines: '4', ink: '#ffffff' } }
 );
 assert.match(kept, /data-ground="#112233"/);
+
+const fromSettings = pitch('pitch.half', {
+  ...half.doc,
+  parameters: [{ lines: 8 }, { stripe: '#111111' }, { shade: '#222222' }]
+}, grass);
+const settingsBands = stripes(elementScene(
+  { id: 'sample', type: 'sample', items: ['pitch.half'] } as SchemaDoc,
+  new Map([[fromSettings.id, fromSettings]]),
+  0, 0, false,
+  { pitch: { styled: '1', around: '#6d7e50', stripe: '#111111', shade: '#222222', lines: '12', ink: '#ffffff' } }
+));
+assert.equal(settingsBands.length, 6);
 
 const board = elementScene(
   { ...coat.doc, around: '#6d7e50' },

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { hexForInput } from '$lib/schema/params';
   import type { TrajectoryDraft } from '$lib/schema/arrowDraft';
+  import ColorPick from './ColorPick.svelte';
 
   let {
     value,
@@ -42,14 +42,11 @@
 <div class="params">
   <label class="param" title="Encre du trait">
     <span>ink</span>
-    <span class="swatch">
-      <span class="chip" style:background={hexForInput(value.ink)}></span>
-      <input type="color" aria-label="ink" value={hexForInput(value.ink)} oninput={(event) => set('ink', event.currentTarget.value)} />
-    </span>
+    <ColorPick value={value.ink} label="ink" onpick={(color) => onchange({ ...value, ink: color })} />
   </label>
   <label class="param" title="Épaisseur du trait, en mètres">
     <span>width</span>
-    <input type="range" min="0.04" max="0.4" step="0.01" value={value.width} aria-label="width" oninput={(event) => set('width', num(event))} />
+    <input type="text" inputmode="decimal" value={value.width} aria-label="width" onchange={(event) => set('width', num(event))} />
   </label>
   <label class="param" title="Pointillés, ou none">
     <span>dash</span>
@@ -66,15 +63,15 @@
   {#if wavy}
     <label class="param" title="Longueur d'onde, en mètres">
       <span>wave</span>
-      <input type="range" min="0.3" max="3" step="0.05" value={value.wave} aria-label="wave" oninput={(event) => set('wave', num(event))} />
+      <input type="text" inputmode="decimal" value={value.wave} aria-label="wave" onchange={(event) => set('wave', num(event))} />
     </label>
     <label class="param" title="Amplitude, en mètres">
       <span>amp</span>
-      <input type="range" min="0" max="1.5" step="0.05" value={value.amp} aria-label="amp" oninput={(event) => set('amp', num(event))} />
+      <input type="text" inputmode="decimal" value={value.amp} aria-label="amp" onchange={(event) => set('amp', num(event))} />
     </label>
     <label class="param" title="Décalage de phase, en radians">
       <span>phase</span>
-      <input type="range" min="0" max="6.3" step="0.05" value={value.phase} aria-label="phase" oninput={(event) => set('phase', num(event))} />
+      <input type="text" inputmode="decimal" value={value.phase} aria-label="phase" onchange={(event) => set('phase', num(event))} />
     </label>
     <label class="param" title="Côté du motif : 1 vers la gauche du déplacement">
       <span>side</span>
@@ -85,7 +82,7 @@
     </label>
     <label class="param" title="Adoucissement aux extrémités, en mètres">
       <span>taper</span>
-      <input type="range" min="0" max="2" step="0.05" value={value.taper} aria-label="taper" oninput={(event) => set('taper', num(event))} />
+      <input type="text" inputmode="decimal" value={value.taper} aria-label="taper" onchange={(event) => set('taper', num(event))} />
     </label>
   {/if}
   <button type="button" class="reset" disabled={!dirty} onclick={onreset}>Reset</button>

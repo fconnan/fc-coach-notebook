@@ -70,7 +70,9 @@ const stored = readSettings(parse(formatSettings({
   properties: DEFAULT_PROPERTIES,
   shortcuts: [],
   logo: '',
-  columns: 3
+  columns: 3,
+  colors: [],
+  hiddenColors: []
 })));
 assert.equal(stored?.display.width, DEFAULT_DISPLAY.width);
 assert.equal(stored?.display.height, DEFAULT_DISPLAY.height);
@@ -108,18 +110,15 @@ const blank = {
 };
 const page = buildInspector(blank);
 const params = page.tabs.find(tab => tab.label === 'Paramètres');
-assert.deepEqual(params?.groups.map(group => group.id), ['actions', 'numbers', 'engine-view']);
+assert.deepEqual(params?.groups.map(group => group.id), ['actions', 'numbers']);
 assert.equal(params?.groups[0]?.fields[0]?.id, 'engine:action.past');
 assert.equal(params?.groups[0]?.fields[0]?.value, 'false');
 assert.equal(params?.groups[1]?.fields[0]?.id, 'engine:display.numbers');
 assert.equal(params?.groups[1]?.fields[0]?.value, 'true');
 assert.equal(params?.groups[1]?.title, 'Joueurs');
-assert.equal(params?.groups[2]?.title, 'Vue');
 assert.equal(page.tabs.some(tab => tab.label === 'Défauts'), false);
 assert.ok(page.tabs.some(tab => tab.label === 'Vitesses'));
-assert.ok(page.tabs.some(tab => tab.label === 'Affichage'));
-const engine = page.tabs.find(tab => tab.label === 'Moteur');
-assert.equal(engine?.groups.some(group => group.id === 'engine-view' || group.id === 'engine-visibility' || group.fields.some(field => field.id === 'engine:action.speed' || field.id === 'engine:action.past')), false);
+assert.equal(page.tabs.some(tab => tab.label === 'Moteur'), false);
 
 const named = buildInspector({
   ...blank,
