@@ -32,6 +32,7 @@ import { movePrincipleDir } from '$lib/workspace/principleOps';
 import { fillTemplate, TEMPLATE_NAMES, type TemplateName } from '$lib/workspace/templates';
 import { coachName, EVALUATIONS_DIR, PLAYERS_DIR, pruneSlots, renameSeasonPlayer, REPERTOIRE_TYPE, seasonPlayerNames, SEASONS_DIR, sharedElementPrefix, THEMES_DIR, themeKey, type SeasonPlayer } from '$lib/workspace/catalog';
 import { matchNamed, matchStoredPlayer, playerIndex, type StoredPlayer } from '$lib/workspace/idFolders';
+import { createComponentCategory, createComponentObject, deleteComponentCategory, duplicateComponentObject, moveComponentObject } from '$lib/server/componentFiles';
 
 function root() { return contentRoot(); }
 function shared() { return sharedRoot(); }
@@ -987,6 +988,8 @@ const postWorkspace: RequestHandler = async ({ request, cookies, url }) => {
     password?: string;
     admin?: boolean;
     ids?: string[];
+    prefix?: string;
+    folder?: string;
   };
 
   if (body.type === 'use') {
@@ -1116,7 +1119,7 @@ const postWorkspace: RequestHandler = async ({ request, cookies, url }) => {
     }
   }
 
-  const LIBRARY_TYPES = new Set(['library', 'delete-library']);
+  const LIBRARY_TYPES = new Set(['library', 'delete-library', 'component-category', 'delete-component-category', 'component-object', 'duplicate-component', 'move-component']);
   if (LIBRARY_TYPES.has(String(body.type || ''))) {
     try { await requireAdmin(cookies.get(ACCOUNT_COOKIE)); }
     catch (error) {
@@ -1535,6 +1538,31 @@ const postWorkspace: RequestHandler = async ({ request, cookies, url }) => {
       if (error instanceof Error && error.message === 'absent') return json({ error: 'Cet exercice n’existe pas.' }, { status: 404 });
       return json({ error: 'Déplacement impossible.' }, { status: 500 });
     }
+  }
+  if (body.type === 'component-category') {
+    const created = await createComponentCategory(String(body.folder || body.name || ''), String(body.name || ''), String(body.prefix || ''));
+    if ('error' in created) return json({ error: created.error }, { status: created.status });
+    return json(created);
+  }
+  if (body.type === 'delete-component-category') {
+    const removed = await deleteComponentCategory(String(body.folder || body.name || ''));
+    if ('error' in removed) return json({ error: removed.error }, { status: removed.status });
+    return json(removed);
+  }
+  if (body.type === 'component-object') {
+    const created = await createComponentObject(String(body.folder || ''), String(body.name || ''));
+    if ('error' in created) return json({ error: created.error }, { status: created.status });
+    return json(created);
+  }
+  if (body.type === 'duplicate-component') {
+    const copied = await duplicateComponentObject(String(body.file || ''));
+    if ('error' in copied) return json({ error: copied.error }, { status: copied.status });
+    return json(copied);
+  }
+  if (body.type === 'move-component') {
+    const moved = await moveComponentObject(String(body.file || ''), String(body.folder || body.to || ''));
+    if ('error' in moved) return json({ error: moved.error }, { status: moved.status });
+    return json(moved);
   }
   if (body.type === 'library') {
     const kind = String(body.kind || '').trim();

@@ -5,9 +5,7 @@ import { onMount, tick } from 'svelte';
   import { schemaFill } from '$lib/schema/chrome';
   import SeanceBoard from './SeanceBoard.svelte';
   import ExerciseEditor from './ExerciseEditor.svelte';
-  import ElementYamlEditor from './ElementYamlEditor.svelte';
-  import ElementGallery from './ElementGallery.svelte';
-  import SvgEditor from './SvgEditor.svelte';
+  import ComponentBoard from './ComponentBoard.svelte';
   import SettingsEditor from './SettingsEditor.svelte';
   import { DEFAULT_COLUMNS, settingsPage } from '$lib/schema/viewStyles';
   import { RowDrag } from '$lib/utils/rowDrag.svelte';
@@ -15,15 +13,15 @@ import { onMount, tick } from 'svelte';
   import SearchTable from './SearchTable.svelte';
   import { currentPage } from '$lib/stores/workspace';
   import {
-    seasons, themes, libraryItems, libraryDraft, screen,
+    seasons, themes, libraryDraft, screen,
     exercisePaths,
-    navCoach, navDoor, navArea, navItem, navChild, navLeaf, navPlayer, missingPage,
+    catalogReady, navCoach, navDoor, navArea, navItem, navChild, navLeaf, navPlayer, missingPage,
     showHome, createCategory, openCoach, openDoor, openArea, openNavItem, openNavChild, openEvaluation, openSeasonDate, createSeance,
     createSeason, createSeasonCategory, createSlot, createTheme, createThemeSession, createLibraryFolder, createLibraryItem,
     reorderThemes, reorderThemeSessions,
     commitCoachName, refreshPortrait, savePortrait, portraitUrl, trainer,
     renamePlayer, loadEvaluation, saveEvaluation, saveSeasonMarkdown, saveCategoryMarkdown, saveThemeMarkdown, loadFolderMarkdown,
-    deleteSeason, deleteTheme, deleteThemeSession, deleteLibraryItem, saveSessionMarkdown,
+    deleteSeason, deleteTheme, deleteThemeSession, saveSessionMarkdown,
     playerPortraitUrl, savePlayerPortrait
   } from '$lib/workspace/state';
   import EvaluationCharts from './EvaluationCharts.svelte';
@@ -44,7 +42,7 @@ import RowActions from './RowActions.svelte';
   import { ArrowRightOutline, CloseOutline, FileExportOutline, FloppyDiskOutline, PenOutline, PlusOutline, PrinterOutline } from 'flowbite-svelte-icons';
   import {
     THEMES_DIR, WORKSPACE_DOORS, elementRel, findCategory,
-    type LibraryItem, type SeasonInfo, type ThemeInfo, type ThemeSessionInfo, type WorkspaceArea, type WorkspaceDoor
+    type SeasonInfo, type ThemeInfo, type ThemeSessionInfo, type WorkspaceArea, type WorkspaceDoor
   } from '$lib/workspace/catalog';
   import { WEEKDAYS, longFrenchDate, monthGrid, monthLabel, shiftMonth, todayParts } from '$lib/workspace/calendar';
   import { parseEvaluation, sheetLead, skillsMarkerFrom, splitSkills, withoutSkillsMarker, type SkillsMarker } from '$lib/workspace/evaluation';
@@ -347,21 +345,6 @@ async function moveSession(id: string, dir: -1 | 1) {
     };
   }
 
-  function askDeleteFile(item: LibraryItem) {
-    const folder = item.kind === 'folder';
-    const inside = folder
-      ? $libraryItems.filter(entry => entry.kind !== 'folder' && entry.path.startsWith(`${item.path}/`)).length
-      : 0;
-    deleteRequest = {
-      title: folder ? 'Supprimer le dossier' : 'Supprimer le fichier',
-      subject: folder ? 'Le dossier' : 'Le fichier',
-      name: item.name,
-      deleted: 'supprimé',
-      items: folder ? [plural(inside, 'fichier', 'fichiers')] : undefined,
-      run: () => deleteLibraryItem(item.path)
-    };
-  }
-
   let seasonEditing = $state(false);
   let seasonDraft = $state('');
   let seasonError = $state('');
@@ -410,22 +393,6 @@ async function moveSession(id: string, dir: -1 | 1) {
   const openedSeason = $derived($seasons.find(season => season.id === $navItem) ?? null);
   const openedCategory = $derived(findCategory(openedSeason, $navChild));
   const openedTheme = $derived($themes.find(theme => theme.id === $navItem) ?? null);
-  const elementHere = $derived.by(() => {
-    const found = $libraryItems.find(item => elementRel(item.path) === $navItem);
-    if (found) return found;
-    const draft = $libraryDraft;
-    if (!draft || elementRel(draft.path) !== $navItem) return null;
-    const base = draft.path.split('/').pop() || '';
-    return { path: draft.path, name: base, kind: draft.kind };
-  });
-  const elementRows = $derived($libraryItems.filter(item => {
-    const rel = elementRel(item.path);
-    const parent = rel.split('/').slice(0, -1).join('/');
-    return parent === $navItem;
-  }).sort((a, b) => {
-    if ((a.kind === 'folder') !== (b.kind === 'folder')) return a.kind === 'folder' ? -1 : 1;
-    return a.name.localeCompare(b.name, 'fr');
-  }));
   const sessionChoices = $derived($themes.flatMap(theme => theme.sessions.map(session => ({
     id: session.id,
     label: `${theme.name} — ${session.name || session.folder}`
@@ -947,6 +914,11 @@ async function moveSession(id: string, dir: -1 | 1) {
   });
 
   $effect(() => {
+    if (!$catalogReady || $navArea !== 'elements' || $accountAdmin) return;
+    void showHome().then(() => missingPage.set('Réservé à l’administrateur.'));
+  });
+
+  $effect(() => {
     void [$navArea, $navItem, $navChild];
     query = '';
   });
@@ -1032,7 +1004,7 @@ async function moveSession(id: string, dir: -1 | 1) {
     <PortraitCard class="mb-6" heading="Coach" photo={$portraitUrl} name={$trainer.name} editable={$canEdit} onphoto={onCoachPhoto} onname={commitCoachName} onerror={reportPhoto} />
     {@render photoBanner('mb-6')}
     <div class="mb-6 grid gap-3 sm:grid-cols-2">
-      {#each WORKSPACE_DOORS as item (item.id)}
+      {#each WORKSPACE_DOORS.filter(item => item.id !== 'elements' || $accountAdmin) as item (item.id)}
         <div class="flex min-w-0 flex-col">
           {@render panelTitle(item.id === 'season' ? 'Saisons' : item.label)}
           <Card size="xl" class="flex flex-1 cursor-pointer flex-col overflow-hidden p-0" onclick={() => openDoor(item.id)}>
@@ -1407,25 +1379,8 @@ async function moveSession(id: string, dir: -1 | 1) {
         </TableBody>
       </SearchTable>
     </Card>
-  {:else if $navArea === 'elements' && (elementHere?.kind === 'yaml' || elementHere?.kind === 'svg')}
-    <div class="element-editor">
-      {#key elementHere.path}
-        {#if elementHere.kind === 'yaml'}
-          <ElementYamlEditor file={elementHere.path} />
-        {:else}
-          <SvgEditor file={elementHere.path} />
-        {/if}
-      {/key}
-    </div>
-  {:else if $navArea === 'elements'}
-    {@render panelTitle($navItem ? ($navItem.split('/').pop() || 'Éléments') : 'Éléments', $accountAdmin ? () => openDialog('library') : undefined, 'Ajouter')}
-    <Card size="xl" class="p-6">
-      <ElementGallery
-        items={elementRows}
-        onopen={(item) => openNavItem(elementRel(item.path))}
-        ondelete={$accountAdmin ? askDeleteFile : undefined}
-      />
-    </Card>
+  {:else if $navArea === 'elements' && $accountAdmin}
+    <ComponentBoard item={$navItem} />
   {/if}
   </div>
   {#if $settingsPage}

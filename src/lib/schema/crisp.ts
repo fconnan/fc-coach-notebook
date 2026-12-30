@@ -157,12 +157,19 @@ function rewritePath(d: string, snapAt: (value: number, axis: 'x' | 'y') => numb
   return out.join(' ');
 }
 
+function skipCrisp(node: Element): boolean {
+  if (node.closest('[data-zone], [data-handle], [data-rotate], [data-resize], [data-mold], #svg-edit, #svg-selection')) return true;
+  const picked = node.closest('[data-pick]');
+  if (!picked) return false;
+  return !node.closest('svg[data-element^="pitch."]');
+}
+
 export function crispStrokes(svg: SVGSVGElement) {
   if (svg.getBoundingClientRect().width < 2) return;
   const dpr = window.devicePixelRatio || 1;
   for (const node of svg.querySelectorAll('line, rect, path')) {
     if (!(node instanceof SVGGeometryElement)) continue;
-    if (node.closest('[data-pick], [data-zone], [data-handle], [data-rotate], [data-resize], [data-mold], #svg-edit, #svg-selection')) continue;
+    if (skipCrisp(node)) continue;
     const stroke = paintedWidth(node);
     const ctm = node.getScreenCTM();
     if (!stroke || !ctm || !axisAligned(ctm)) continue;
@@ -170,4 +177,30 @@ export function crispStrokes(svg: SVGSVGElement) {
     else if (node instanceof SVGRectElement) crispRect(node, ctm, stroke, dpr);
     else if (node instanceof SVGPathElement) crispPath(node, ctm, stroke, dpr);
   }
+}
+
+/** Recale les SVG d’un hôte, y compris après un `{@html}`. */
+export function crisp(node: Element) {
+  let frame = 0;
+  const run = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      if (node instanceof SVGSVGElement) crispStrokes(node);
+      for (const svg of node.querySelectorAll('svg')) {
+        if (svg instanceof SVGSVGElement) crispStrokes(svg);
+      }
+    });
+  };
+  run();
+  const resize = new ResizeObserver(run);
+  resize.observe(node);
+  const mutation = new MutationObserver(run);
+  mutation.observe(node, { childList: true, subtree: true });
+  return {
+    destroy() {
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      mutation.disconnect();
+    }
+  };
 }

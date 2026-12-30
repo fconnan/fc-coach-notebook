@@ -54,10 +54,15 @@ items:
 assert.deepEqual(svgFiles(player.items, 'components/players/player.yaml'), [
   'components/players/token.svg',
   'components/players/arms.svg',
-  'components/players/marks/star.svg'
+  'components/players/marks/star.svg',
+  'components/secret.svg'
 ]);
+assert.deepEqual(svgFiles([{ svg: { path: '../../secret.svg' } }], 'components/players/player.yaml'), []);
 
 const joueur = readSchema(readFileSync(new URL('../../../data/components/players/player.yaml', import.meta.url), 'utf8'));
+assert.deepEqual(svgFiles([{ svg: { path: '../players/token.svg' } }], 'components/equipment/ball.yaml'), [
+  'components/players/token.svg'
+]);
 assert.deepEqual(svgFiles(joueur.items, 'components/players/player.yaml'), [
   'components/players/token.svg',
   'components/players/token-arrow.svg',

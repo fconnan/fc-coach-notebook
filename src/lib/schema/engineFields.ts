@@ -37,6 +37,7 @@ const META: Record<string, { label: string; kind: EngineKind; options?: string[]
   'insert.kind': { label: 'Genre', kind: 'choice', options: ['field', 'group', 'number', 'path', 'point'] },
   'insert.length': { label: 'Longueur', kind: 'share' },
   'insert.unique': { label: 'Unique', kind: 'bool' },
+  'insert.by-value': { label: 'Copier les joueurs', kind: 'bool' },
   'size.width': { label: 'Largeur', kind: 'number' },
   'size.length': { label: 'Longueur', kind: 'number' },
   'size.fit': { label: 'Ajustement', kind: 'choice', options: ['none', 'ratio', 'free'] },
@@ -72,7 +73,9 @@ const META: Record<string, { label: string; kind: EngineKind; options?: string[]
   'display.numbers': { label: 'Numéros', kind: 'bool' },
   'preview.width': { label: 'Largeur (m)', kind: 'number' },
   'preview.height': { label: 'Hauteur (m)', kind: 'number' },
-  'preview.length': { label: 'Longueur (m)', kind: 'number' },
+  'preview.p': { label: 'Départ', kind: 'object' },
+  'preview.to': { label: 'Arrivée', kind: 'object' },
+  'preview.scale': { label: 'Échelle', kind: 'number' },
   'block.order': { label: 'Ordre', kind: 'number' },
   'block.group': { label: 'Groupe', kind: 'number' },
   'block.draw': { label: 'Dessin', kind: 'number' }

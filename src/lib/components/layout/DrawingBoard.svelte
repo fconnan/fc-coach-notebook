@@ -2,7 +2,10 @@
   import { tick, untrack, type Snippet } from 'svelte';
   import { uiDark } from '$lib/schema/chrome';
   import {
+    canonicalPoint,
     coverScale,
+    displayPoint,
+    fieldLength,
     fitCamera,
     fitView,
     formatMeter,
@@ -11,6 +14,7 @@
     perspectiveDepth,
     planeOnLens,
     projectView,
+    reframeCamera,
     rulerStep,
     unprojectView,
     viewOf,
@@ -19,6 +23,7 @@
     worldPoint,
     zoomAbout,
     type Camera,
+    type FieldAxes,
     type Frame,
     type Solid,
     type ViewPose
@@ -33,6 +38,7 @@
     grabbing = false,
     resetKey = '',
     frameOf,
+    axesOf = undefined as ((root: SVGSVGElement) => FieldAxes | null) | undefined,
     preset = undefined as ((root: SVGSVGElement, lensW: number, lensH: number) => Camera | null) | undefined,
     onlook = undefined as ((point: { x: number; y: number; ppm?: number }) => void) | undefined,
     onview = undefined as (() => void) | undefined,
@@ -61,6 +67,8 @@
     grabbing?: boolean;
     resetKey?: string;
     frameOf: (root: SVGSVGElement) => Frame | null;
+    /** Axes d'un schéma : publics en mètres canoniques, caméra et règles en mètres affichés. */
+    axesOf?: (root: SVGSVGElement) => FieldAxes | null;
     preset?: (root: SVGSVGElement, lensW: number, lensH: number) => Camera | null;
     onlook?: (point: { x: number; y: number; ppm?: number }) => void;
     onview?: () => void;
@@ -100,6 +108,8 @@
   let basePpm: number | null = null;
   let seenKey = '';
   let seenSpan = 0;
+  let seenFrame = '';
+  let seenAxes: FieldAxes | null = null;
   let told = '';
   let cursor: { x: number; y: number } | null = null;
 
@@ -130,14 +140,15 @@
     return { x: box.x, y: box.y, width: box.width, height: box.height };
   }
 
-  function publishLook() {
+  function publishLook(root: SVGSVGElement) {
     const cam = camera;
     const tell = untrack(() => onlook);
     if (!cam || !tell || !(cam.ppm > 0)) return;
     const ppm = cam.ppm;
     const near = (value: number) => (Math.abs(value) * ppm < 1.5 ? 0 : Math.round(value * 100) / 100);
-    const x = near(cam.worldX);
-    const y = near(cam.worldY);
+    const center = canonicalPoint(axesOf?.(root) ?? null, { x: cam.worldX, y: cam.worldY });
+    const x = near(center.x);
+    const y = near(center.y);
     const key = `${x},${y},${Math.round(ppm * 1000)}`;
     if (key === told) return;
     told = key;
@@ -155,7 +166,7 @@
     const box = viewOf(frame, cam, width * scale, height * scale);
     root.setAttribute('preserveAspectRatio', 'none');
     root.setAttribute('viewBox', `${box.x} ${box.y} ${box.width} ${box.height}`);
-    publishLook();
+    publishLook(root);
   }
 
   function adoptCamera(root: SVGSVGElement, host: HTMLElement, frame: Frame) {
@@ -168,7 +179,7 @@
     basePpm = chosen.ppm;
   }
 
-  /** Pixel du contenu de l’objectif, et pixels par mètre. Hors du transform de la vue. */
+  /** Position dans l'objectif d'un point canonique, et pixels par mètre. */
   export function project(worldX: number, worldY: number): { x: number; y: number; ppm: number } | null {
     const host = lens;
     const root = rootOf();
@@ -177,7 +188,8 @@
     if (!host || !root || !cam || !frame || !(cam.ppm > 0)) return null;
     const pose = poseOf();
     const scale = coverScale(host.clientWidth, host.clientHeight, pose);
-    const pre = planeOnLens(frame, liveBox(root), host.clientWidth, host.clientHeight, worldX, worldY, scale);
+    const shown = displayPoint(axesOf?.(root) ?? null, { x: worldX, y: worldY });
+    const pre = planeOnLens(frame, liveBox(root), host.clientWidth, host.clientHeight, shown.x, shown.y, scale);
     const at = projectView(pre.x, pre.y, host.clientWidth, host.clientHeight, pose);
     return { x: at.x + host.scrollLeft, y: at.y + host.scrollTop, ppm: cam.ppm };
   }
@@ -191,7 +203,8 @@
     const box = liveBox(root);
     const pose = poseOf();
     const scale = coverScale(host.clientWidth, host.clientHeight, pose);
-    const pre = planeOnLens(frame, box, host.clientWidth, host.clientHeight, mark.worldX, mark.worldY, scale);
+    const shown = displayPoint(axesOf?.(root) ?? null, { x: mark.worldX, y: mark.worldY });
+    const pre = planeOnLens(frame, box, host.clientWidth, host.clientHeight, shown.x, shown.y, scale);
     const at = projectView(pre.x, pre.y, host.clientWidth, host.clientHeight, poseOf());
     const dx = at.x - mark.lx;
     const dy = at.y - mark.ly;
@@ -210,6 +223,8 @@
       camera = null;
       basePpm = null;
       seenSpan = 0;
+      seenFrame = '';
+      seenAxes = null;
       told = '';
       zoom = 1;
       fitted = null;
@@ -229,11 +244,20 @@
       if (retry) requestAnimationFrame(() => settle(false));
       return;
     }
-    const span = Number(root.dataset.length || 0);
-    if (seenSpan > 0 && span > 0 && (span >= seenSpan * 2 || seenSpan >= span * 2)) {
+    const axes = axesOf?.(root) ?? null;
+    const turned = seenFrame !== '' && (seenAxes?.turn ?? 0) !== (axes?.turn ?? 0);
+    const originShifted = seenAxes?.turn === 90 && axes?.turn === 90 && seenAxes.length !== axes.length;
+    const span = axes ? fieldLength(axes) : Number(root.dataset.length || 0);
+    const nextFrame = `${root.dataset.left ?? ''}|${root.dataset.top ?? ''}|${root.dataset.width ?? ''}|${root.dataset.length ?? ''}`;
+    const frameMoved = seenFrame !== '' && nextFrame !== seenFrame;
+    seenFrame = nextFrame;
+    if (((frameMoved || turned) && home) || (seenSpan > 0 && span > 0 && (span >= seenSpan * 2 || seenSpan >= span * 2))) {
       camera = null;
       basePpm = null;
+    } else if (camera && (turned || originShifted)) {
+      camera = reframeCamera(camera, seenAxes, axes);
     }
+    seenAxes = axes;
     if (span > 0) seenSpan = span;
     if (!camera && root.querySelector('[data-fixed]')) fitObjects();
     if (!camera) adoptCamera(root, host, frame);
@@ -428,7 +452,8 @@
   function objectExtent(root: SVGSVGElement, frame: Frame): { minX: number; minY: number; maxX: number; maxY: number } | null {
     const into = root.getScreenCTM()?.inverse();
     if (!into) return null;
-    const limit = Math.max(Number(root.dataset.length || 0), 1) * 4;
+    const axes = axesOf?.(root);
+    const limit = Math.max(axes ? fieldLength(axes) : Number(root.dataset.length || 0), 1) * 4;
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -473,7 +498,7 @@
     if (!root || !frame) return null;
     const extent = objectExtent(root, frame);
     if (!extent) return null;
-    return { x: (extent.minX + extent.maxX) / 2, y: (extent.minY + extent.maxY) / 2 };
+    return canonicalPoint(axesOf?.(root) ?? null, { x: (extent.minX + extent.maxX) / 2, y: (extent.minY + extent.maxY) / 2 });
   }
 
   export function fitObjects() {
@@ -563,6 +588,7 @@
   function contentSolids(root: SVGSVGElement, frame: Frame): Solid[] {
     const into = root.getScreenCTM()?.inverse();
     if (!into) return [];
+    const turned = axesOf?.(root)?.turn === 90;
     const solids: Solid[] = [];
     for (const node of contentNodes(root)) {
       const from = node.getScreenCTM();
@@ -583,8 +609,8 @@
           kind: 'disk',
           cx: center.x,
           cy: center.y,
-          rx: Math.hypot(east.x - center.x, east.y - center.y),
-          ry: Math.hypot(north.x - center.x, north.y - center.y)
+          rx: turned ? Math.hypot(east.x - center.x, north.x - center.x) : Math.hypot(east.x - center.x, east.y - center.y),
+          ry: turned ? Math.hypot(east.y - center.y, north.y - center.y) : Math.hypot(north.x - center.x, north.y - center.y)
         });
         continue;
       }

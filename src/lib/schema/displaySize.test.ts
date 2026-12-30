@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readSchema } from './layout';
 import { loadLibrary } from './library';
-import { callDefaults, displayCategories, displayFactor, writeDisplayFactor } from './parameters';
+import { callDefaults, displayCategories, displayFactor, schemaFactor, writeDisplayFactor, writeSchemaFactor } from './parameters';
 import { buildScene, libraryFor } from './scene';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -47,5 +47,14 @@ const width = (players: typeof before, name: string) => players.find(item => ite
 assert.ok(Math.abs(width(after, '1') / width(before, '1') - 1.5) < 0.02);
 assert.equal(width(before, '6'), width(after, '6'));
 assert.equal(width(before, '3'), width(after, '3'));
+
+const scaled = writeSchemaFactor(source, '1.5');
+assert.match(scaled, /\$display\.factor: 1\.5/);
+const scaledDoc = readSchema(scaled);
+assert.equal(schemaFactor(scaledDoc), 1.5);
+const scaledPlayers = buildScene(scaledDoc, library).players;
+assert.ok(Math.abs(width(scaledPlayers, '1') / width(before, '1') - 1.5) < 0.02);
+assert.ok(Math.abs(width(scaledPlayers, '6') / width(before, '6') - 1.5) < 0.02);
+assert.equal(writeSchemaFactor(scaled, '1'), source);
 
 console.log('display size ok');

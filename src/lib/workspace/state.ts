@@ -63,7 +63,7 @@ import {
 import { settingsPage } from '$lib/schema/viewStyles';
 import { armAddress, bindAddress, currentAddress, followAddress, parseAddress, publishAddress, type AddressTarget } from './address';
 import { confirmLeaveEditors } from './editorLeave';
-import { account, accountThemes, applyProfilePayload, canEdit, selectViewedProfile, viewedProfile } from './profiles';
+import { account, accountAdmin, accountThemes, applyProfilePayload, canEdit, selectViewedProfile, viewedProfile } from './profiles';
 import type { CoachCard } from './profiles';
 import { newUuid } from '$lib/utils/uuid';
 
@@ -1733,6 +1733,7 @@ export async function showCoachHome() {
 }
 
 export async function openDoor(door: WorkspaceDoor) {
+  if (door === 'elements' && !get(accountAdmin)) return;
   if (!(await releaseExercise())) return;
   navDoor.set(door);
   navItem.set('');
@@ -2360,6 +2361,13 @@ export async function deleteExercise(id: string): Promise<string | null> {
   await reloadBrowse();
   await saveSnapshot();
   return null;
+}
+
+export async function postComponent(body: Record<string, unknown>): Promise<{ data?: Record<string, unknown>; error?: string }> {
+  const sent = await postJson<Record<string, unknown>>(body);
+  if (sent.error) return { error: sent.error };
+  await reloadBrowse();
+  return { data: sent.data };
 }
 
 export async function deleteLibraryItem(file: string): Promise<string | null> {
@@ -3352,10 +3360,19 @@ function resolveChild(area: WorkspaceArea | '', item: string, token: string): st
   return token;
 }
 
+function libraryHit(item: string): boolean {
+  if (!item) return false;
+  const want = item.replace(/\.(ya?ml|svg)$/i, '');
+  return get(libraryItems).some(entry => {
+    const rel = elementRel(entry.path);
+    return rel === item || rel.replace(/\.(ya?ml|svg)$/i, '') === want;
+  });
+}
+
 function missingItem(area: WorkspaceArea | '', item: string): string {
   if (area === 'themes' && !get(themes).some(theme => theme.id === item)) return 'Cette phase n’existe plus.';
   if (area === 'seasons' && !get(seasons).some(season => season.id === item)) return 'Cette saison n’existe plus.';
-  if (area === 'elements' && item && !get(libraryItems).some(entry => elementRel(entry.path) === item) && elementRel(get(libraryDraft)?.path || '') !== item) return 'Cet élément n’existe plus.';
+  if (area === 'elements' && item && !libraryHit(item) && !libraryHit(elementRel(get(libraryDraft)?.path || ''))) return 'Cet élément n’existe plus.';
   return '';
 }
 
@@ -3410,6 +3427,10 @@ async function goToAddress(target: AddressTarget) {
     }
     if (!target.door) {
       if (get(navCoach) || get(navDoor) || get(screen) !== 'home') await showHome();
+      return;
+    }
+    if (target.door === 'elements' && !get(accountAdmin)) {
+      await failAddress('Réservé à l’administrateur.');
       return;
     }
     if (target.area === 'categories') {

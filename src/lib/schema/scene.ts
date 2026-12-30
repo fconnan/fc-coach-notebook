@@ -3,7 +3,7 @@ import { callAt } from './blocks';
 import { paintArrow } from './arrowPaint';
 import { fitMode } from './fit';
 import { behaviorOf, frameCall, frameCalls, frameSeat, guideCall, layoutFrame, resolveCall } from './behavior';
-import { bandOf, baseId, inheritedValue, namedEntry } from './family';
+import { bandOf, baseChain, baseId, inheritedValue, namedEntry } from './family';
 import { callOf, genreHits, genreOf, hitsByGenre, plainItems, GENRES, type Genre } from './items';
 import { instanceSetting, normalizeSchema, readSchema, SchemaLayoutError } from './layout';
 import { ballBeside, ballMarkup, ballOnPlayer, ballRadius, playerTokenRadius } from './ball';
@@ -12,8 +12,8 @@ import { applyStyle, partValues, type PaintMode } from './partStyle';
 
 export type { PaintMode };
 import { dashArray, type LineDash } from './shapeStyle';
-import { displayScale, hasDeclaredSize, parseShare, realExtent, resolveDisplay, type DisplaySize, type SceneDisplay } from './size';
-import { callDefaults, declaredParams, displayFactor, heldParams, instanceDisplayCategory, leafOf, paramText, paramValues, pickAsset, resolveParams, snapAngle, testOf, type ParamSession } from './parameters';
+import { displayScale, hasDeclaredSize, realExtent, resolveDisplay, type DisplaySize, type SceneDisplay } from './size';
+import { callDefaults, declaredParams, displayFactor, heldParams, instanceDisplayCategory, leafOf, paramText, paramValues, pickAsset, resolveParams, schemaFactor, snapAngle, testOf, type ParamSession } from './parameters';
 import { expandRepeats, hasRepeat } from './repeat';
 import { pathAnchors, setPathKind } from '$lib/editor/pathEdit';
 import { drawSvg, isSvgTag, type InkBox } from './svgShape';
@@ -355,7 +355,7 @@ function halfTurn(value: unknown): boolean {
 }
 
 function turnOf(args: CallArgs): Xform {
-  return { mirror: args.mirror === true, rotate: halfTurn(args.rotate) };
+  return { mirror: false, rotate: halfTurn(args.rotate) };
 }
 
 function compose(outer: Xform, inner: Xform): Xform {
@@ -366,9 +366,14 @@ function compose(outer: Xform, inner: Xform): Xform {
 function facingOf(doc: SchemaDoc | undefined, library: Map<string, LibraryEntry>, depth = 0): Xform {
   if (!doc || depth > 6) return IDENTITY;
   const frame = layoutFrame(doc, library);
-  if (!frame) return IDENTITY;
-  const base = resolveElement(library, frame.id);
-  return compose(turnOf(frame.args), base ? facingOf(base.doc, library, depth + 1) : IDENTITY);
+  const base = frame ? resolveElement(library, frame.id) : undefined;
+  const turned = frame ? compose(turnOf(frame.args), base ? facingOf(base.doc, library, depth + 1) : IDENTITY) : IDENTITY;
+  const origin = declaredOrigin(doc, library);
+  const size = sizeOf(doc, library, 0);
+  if (origin && size && origin.y > size.length * 0.75 && !turned.mirror && !turned.rotate) {
+    return { mirror: true, rotate: false };
+  }
+  return turned;
 }
 
 function callPitchId(args: CallArgs, doc: SchemaDoc | undefined, library: Map<string, LibraryEntry>): string {
@@ -389,28 +394,123 @@ function pitchSlot(bag: PlaceBag, doc: SchemaDoc | undefined, args: CallArgs, pa
   if (typeof args.w === 'number' && typeof args.h === 'number') return null;
   if (!bag.host || bag.frame[2] <= 0 || bag.frame[3] <= 0 || !sameBox(parent, bag.frame)) return null;
   const targetId = callPitchId(args, doc, bag.library);
-  if (!targetId) return null;
-  const hostId = layoutFrame(bag.host, bag.library)?.id || '';
+  const slot = namedPitchSlot(bag.host, bag.frame, doc, targetId, bag.library, args.rotate !== undefined);
+  const half = halfSide(layoutFrame(bag.host, bag.library)?.id);
+  return slot ?? (half && halfSide(targetId) && half !== halfSide(targetId) && args.rotate === undefined
+    ? { x: 0, y: 0, w: parent[2], h: parent[3], turn: true }
+    : null);
+}
+
+function namedPitchSlot(hostDoc: SchemaDoc, frame: Box, doc: SchemaDoc | undefined, targetId: string, library: Map<string, LibraryEntry>, written = false) {
+  const hostId = layoutFrame(hostDoc, library)?.id || '';
   if (!hostId || hostId === targetId) return null;
-  const hostPitch = resolveElement(bag.library, hostId)?.doc;
-  const seat = frameSeat(hostPitch, bag.library, targetId);
+  const hostPitch = resolveElement(library, hostId)?.doc;
+  const seat = frameSeat(hostPitch, library, targetId);
   if (!hostPitch || !seat) return null;
-  const target = resolveElement(bag.library, targetId)?.doc;
-  const size = target ? sizeOf(target, bag.library, 0) : null;
-  if (!target || !size) return null;
-  const written = args.rotate !== undefined || args.mirror !== undefined;
-  const from = facingOf(doc, bag.library);
-  const to = facingOf(target, bag.library);
+  const target = resolveElement(library, targetId)?.doc;
+  const size = target ? sizeOf(target, library, 0) : null;
+  const hostSize = sizeOf(hostPitch, library, 0);
+  if (!target || !size || !hostSize) return null;
+  const from = facingOf(doc, library);
+  const to = facingOf(target, library);
   const rel = fractional((seat.unit || 'meters') as Unit);
-  const host = pitchOrigin(hostPitch, bag.library);
-  const own = turnSpot(pitchOrigin(target, bag.library), turnOf(seat), size.width, size.length);
+  const host = pitchOrigin(hostPitch, library);
+  const own = turnSpot(pitchOrigin(target, library), turnOf(seat), size.width, size.length);
+  const sx = frame[2] / hostSize.width;
+  const sy = frame[3] / hostSize.length;
   return {
-    x: num(seat.x) * (rel ? bag.frame[2] : 1) + host.x - own.x,
-    y: num(seat.y) * (rel ? bag.frame[3] : 1) + host.y - own.y,
-    w: size.width,
-    h: size.length,
+    x: (num(seat.x) * (rel ? hostSize.width : 1) + host.x - own.x) * sx,
+    y: (num(seat.y) * (rel ? hostSize.length : 1) + host.y - own.y) * sy,
+    w: size.width * sx,
+    h: size.length * sy,
     turn: !written && (from.mirror !== to.mirror || from.rotate !== to.rotate)
   };
+}
+
+export type FormationSide = 'defense' | 'attack';
+
+function halfSide(id: string | undefined): FormationSide | undefined {
+  if (id === 'pitch.half-defense') return 'defense';
+  if (id === 'pitch.half-attack') return 'attack';
+}
+
+function formationDoc(entry: LibraryEntry, library: Map<string, LibraryEntry>): SchemaDoc {
+  return {
+    ...entry.doc,
+    guide: inheritedValue(entry, library, 'guide'),
+    units: inheritedValue(entry, library, 'units'),
+    origin: inheritedValue(entry, library, 'origin')
+  };
+}
+
+/** Un choix n’est proposé que si le terrain contient les deux moitiés. */
+export function formationSides(host: SchemaDoc, entry: LibraryEntry, library: Map<string, LibraryEntry>): { preferred: FormationSide; choices: FormationSide[] } {
+  const hostFrame = layoutFrame(host, library);
+  const pitch = hostFrame && resolveElement(library, hostFrame.id);
+  const half = halfSide(hostFrame?.id);
+  const guide = halfSide(layoutFrame(formationDoc(entry, library), library)?.id) ?? 'defense';
+  const choices = (['attack', 'defense'] as const).filter(side => frameSeat(pitch?.doc, library, `pitch.half-${side}`));
+  return { preferred: half ?? (choices.length && !choices.includes(guide) ? choices[0] : guide), choices };
+}
+
+/** Snapshot des joueurs, dans le repère d’écriture du terrain hôte. */
+export function formationPlayers(host: SchemaDoc, entry: LibraryEntry, library: Map<string, LibraryEntry>, side?: FormationSide, overrides: Record<string, string | number> = {}): { id: string; args: CallArgs }[] {
+  const doc = formationDoc(entry, library);
+  const { preferred, choices } = formationSides(host, entry, library);
+  const chosen = side ?? preferred;
+  if (side && !(choices.length ? choices.includes(side) : side === preferred)) {
+    throw new SchemaLayoutError('Ce côté n’est pas disponible sur le terrain.');
+  }
+  const frame = frameSize(host, library);
+  const origin = pitchOrigin(host, library);
+  const field: Box = [-origin.x, -origin.y, frame.width, frame.length];
+  const targetId = `pitch.half-${chosen}`;
+  const slot = namedPitchSlot(host, field, doc, targetId, library);
+  const guideSide = halfSide(layoutFrame(doc, library)?.id);
+  const hostSide = halfSide(layoutFrame(host, library)?.id);
+  const turn = slot?.turn ?? Boolean(guideSide && hostSide && guideSide !== hostSide);
+  const box: Box = slot ? [field[0] + slot.x, field[1] + slot.y, slot.w, slot.h] : field;
+  const xform = { mirror: false, rotate: turn, lift: liftOf(doc, library) };
+  const [dx, dy] = liftAt({ ...IDENTITY, lift: liftOf(host, library) }, field, false);
+  const defaults = baseChain(entry, library).reverse().reduce<Record<string, Record<string, string>>>((all, base) => {
+    for (const [id, args] of Object.entries(callDefaults(base.doc))) all[id] = { ...all[id], ...args };
+    return all;
+  }, {});
+  const players: { id: string; args: CallArgs }[] = [];
+  for (const item of plainItems(itemsOf(doc, library))) {
+    const call = callOf(item);
+    if (!call || genreOf(call.type, library) !== 'player') continue;
+    const id = callId(call.type, library);
+    const args = { ...defaults.player, ...defaults[id], ...overrides, ...call.args } as CallArgs & { pos?: unknown; at?: unknown };
+    const relative = fractional(args.unit || inheritedUnit(doc));
+    const map = (at: [number, number]) => {
+      const [x, y] = mapLocal(at, box, relative, xform);
+      return { x: Number((x - field[0] - dx).toFixed(6)), y: Number((y - field[1] - dy).toFixed(6)) };
+    };
+    const { x, y, pos, at, $at, unit, ...body } = args;
+    const placed = map(pointOf($at) ?? placedAt(args) ?? [0, 0]);
+    if (relative) {
+      if (typeof body.w === 'number') body.w *= box[2];
+      if (typeof body.h === 'number') body.h *= box[3];
+    }
+    if (turn) body.angle = (num(body.angle) + 180) % 360;
+    if (Array.isArray(body.actions)) {
+      body.actions = body.actions.map(action => {
+        const key = (['run', 'dribble', 'pass', 'shoot'] as const).find(kind => action[kind]);
+        const step = key && action[key];
+        if (!key || !step) return action;
+        const to = pointOf(step.to);
+        const via = viaOf(step.via);
+        return { ...action, [key]: {
+          ...step,
+          ...(to ? { to: map(to) } : {}),
+          ...(via?.length ? { via: via.map(point => map([point.x, point.y])) } : {})
+        } };
+      });
+    }
+    players.push({ id, args: { ...body, ...placed, ...(fractional(inheritedUnit(host)) ? { unit: 'meters' as const } : {}) } });
+  }
+  return players;
 }
 
 /** Le miroir échange les extrémités. Le demi-tour échange aussi les côtés. Le demi-tour est appliqué d’abord. Les deux tournent autour du centre du viewBox. */
@@ -630,16 +730,9 @@ function pitchQuarter(value: unknown): 0 | 90 {
   throw new SchemaLayoutError('l’angle du terrain vaut 0 ou 90');
 }
 
-/** Point du terrain qui doit coïncider avec l’origine du document. À 90°, une origine écrite suit le terrain. */
+/** Point du terrain qui coïncide avec l’origine du document, avant la projection. */
 function pitchOrigin(doc: SchemaDoc, library: Map<string, LibraryEntry>): Spot {
-  const frame = layoutFrame(doc, library);
-  const turn = frame ? pitchQuarter(frame.args.angle) : 0;
-  const spot = declaredOrigin(doc, library) ?? { x: 0, y: 0 };
-  if (turn !== 90 || (!spot.x && !spot.y)) return spot;
-  const base = frame ? resolveElement(library, frame.id)?.doc : undefined;
-  const size = base && base !== doc ? sizeOf(base, library, 0) : sizeOf(doc, library, 0);
-  if (!size) return spot;
-  return { x: spot.y, y: size.width - spot.x };
+  return declaredOrigin(doc, library) ?? { x: 0, y: 0 };
 }
 
 /** Les items d’un document partent de son origine. */
@@ -686,7 +779,6 @@ export function frameSize(doc: SchemaDoc, library: Map<string, LibraryEntry>): {
     width = width || 20;
     length = length || 20;
   }
-  if (pitchQuarter(args.angle) === 90) return { width: length, length: width, margin, boundary };
   return { width, length, margin, boundary };
 }
 
@@ -1054,7 +1146,9 @@ function bandCount(bag: PlaceBag): number | undefined {
 function stripeSlice(doc: SchemaDoc | undefined, library: Map<string, LibraryEntry>, pitchLength: number): { start: number; length: number } {
   const length = pitchLength > 0 ? pitchLength : FULL_LENGTH;
   const facing = facingOf(doc, library);
-  const attack = facing.mirror !== facing.rotate;
+  const origin = doc ? declaredOrigin(doc, library) : null;
+  const size = doc ? sizeOf(doc, library, 0) : null;
+  const attack = facing.rotate || Boolean(origin && size && origin.y > size.length * 0.75);
   const start = attack ? Math.max(0, FULL_LENGTH - length) : 0;
   return { start, length };
 }
@@ -1135,8 +1229,8 @@ function emitDrawing(entry: LibraryEntry | undefined, params: Record<string, str
   const pitch = entry?.type === 'pitch' || Boolean(entry?.id?.startsWith('pitch'));
   const host = bag.fieldElement || entry?.id || '';
   const shown = bag.fieldParams || params;
-  const named = pitch && ref
-    ? ` data-pick="${escAttr(ref)}"${paramAttrs({ element: host, params: shown })}`
+  const named = pitch
+    ? `${ref ? ` data-pick="${escAttr(ref)}"` : ''}${paramAttrs({ element: host, params: shown })}`
     : '';
   // Le dessin reste dans le repère de l’écran, comme avant le retournement du groupe.
   // Le placer dans le groupe déjà retourné projetait le terrain de l’autre côté de sa ligne de but.
@@ -1203,7 +1297,7 @@ function posedAsset(asset: SvgAsset | undefined, args: CallArgs, bag: PlaceBag, 
   const ownH = read('display-h');
   const entry = resolveElement(bag.library, id);
   const category = instanceDisplayCategory(entry, bag.library, paramsOf(bag, entry, callType, args));
-  const factor = category ? (displayFactor(bag.host, category.id) ?? 1) : 1;
+  const factor = (schemaFactor(bag.host) ?? 1) * (category ? (displayFactor(bag.host, category.id) ?? 1) : 1);
   const scaled = (own: unknown, component: number | undefined) => {
     if (own !== undefined) return own;
     if (factor === 1 || component === undefined) return undefined;
@@ -1235,11 +1329,14 @@ function posedAsset(asset: SvgAsset | undefined, args: CallArgs, bag: PlaceBag, 
   if (held === true || held === 'true') fixed = true;
   else if (held === false || held === 'false') fixed = undefined;
   if (bag.thumb && size) {
+    const scale = previewScale(bag.host, bag.library);
+    const previewW = size.previewW ?? size.realW;
+    const previewH = size.previewH ?? size.realH;
     size = {
-      realW: size.previewW ?? size.realW,
-      realH: size.previewH ?? size.realH,
-      previewW: size.previewW,
-      previewH: size.previewH
+      realW: previewW !== undefined ? previewW * scale : undefined,
+      realH: previewH !== undefined ? previewH * scale : undefined,
+      previewW: previewW !== undefined ? previewW * scale : size.previewW,
+      previewH: previewH !== undefined ? previewH * scale : size.previewH
     };
   }
   return { ...asset, size, stretch, upright, fixed };
@@ -2154,11 +2251,9 @@ function placeCall(
   inline?: SchemaDoc
 ) {
   if (depth > 8 || !id) return;
-  const hidden = readFlag(args.hidden) === true;
-  if ((hidden || bag.ghost) && !bag.picks) return;
-  if ((hidden || bag.ghost) && ref) bag.hiddenRefs.add(ref);
+  if (bag.ghost && !bag.picks) return;
+  if (bag.ghost && ref) bag.hiddenRefs.add(ref);
   const outerGhost = bag.ghost;
-  if (hidden) bag.ghost = true;
   const local = args.unit || unit;
   const def = inline
     ? { id: 'group', name: 'group', type: 'group', file: '', dir: '', doc: inline, svgs: [] }
@@ -2288,7 +2383,6 @@ function placeCall(
           w: border[2],
           h: border[3],
           unit: 'meters',
-          mirror: folded.mirror,
           rotate: folded.rotate ? 180 : 0
         }, border, 'meters', IDENTITY, 'full', bag, depth + 1, ref, false, false);
       }
@@ -2448,12 +2542,10 @@ function placeLists(
     if (!call || call.type === 'svg') return;
     const type = paramCall(call.type, params, bag);
     const args = call.args;
-    const hidden = readFlag(args.hidden) === true;
-    if ((hidden || bag.ghost) && !bag.picks) return;
+    if (bag.ghost && !bag.picks) return;
     const ownRef = editable && basePath !== undefined ? ref : anchor;
-    if ((hidden || bag.ghost) && ownRef) bag.hiddenRefs.add(ownRef);
+    if (bag.ghost && ownRef) bag.hiddenRefs.add(ownRef);
     const outerGhost = bag.ghost;
-    if (hidden) bag.ghost = true;
     const goalCall = type === 'goal' || type === 'goal-u11' || type.endsWith('.goal') || type.endsWith('.goal-u11');
     const hideGoals = params.buts === 'false' || (params.buts !== 'true' && bag.parents.some(frame => frame.buts === 'false'));
     if (goalCall && hideGoals) {
@@ -2579,6 +2671,62 @@ function readMode(doc: SchemaDoc | undefined): PaintMode | undefined {
   return doc?.mode === 'light' || doc?.mode === 'dark' ? doc.mode : undefined;
 }
 
+/** `$render.theme` du document, sinon de sa base. */
+function modeOf(doc: SchemaDoc | undefined, library: Map<string, LibraryEntry>): PaintMode | undefined {
+  const direct = readMode(doc);
+  if (direct) return direct;
+  if (!doc) return undefined;
+  const entry = doc.id ? namedEntry(library, doc.id) : undefined;
+  if (entry) {
+    const inherited = inheritedValue(entry, library, 'mode');
+    if (inherited === 'light' || inherited === 'dark') return inherited;
+  }
+  let current = library.get(baseId(doc))?.doc;
+  for (let depth = 0; current && depth < 8; depth += 1) {
+    const mode = readMode(current);
+    if (mode) return mode;
+    current = library.get(baseId(current))?.doc;
+  }
+  return undefined;
+}
+
+/**
+ * Thème d’une vignette : schéma ouvert, puis document, puis terrain cadre ou guide,
+ * puis `pitch.full`. Le thème de l’application n’entre pas.
+ */
+export function previewTheme(doc: SchemaDoc | undefined, library: Map<string, LibraryEntry>, host?: SchemaDoc | null): PaintMode {
+  const fromHost = modeOf(host || undefined, library);
+  if (fromHost) return fromHost;
+  const fromDoc = modeOf(doc, library);
+  if (fromDoc) return fromDoc;
+  const frame = doc ? layoutFrame(doc, library) : null;
+  if (frame) {
+    const pitch = modeOf(resolveElement(library, frame.id)?.doc, library);
+    if (pitch) return pitch;
+  }
+  return modeOf(resolveElement(library, 'pitch.full')?.doc, library) || 'dark';
+}
+
+function inkLight(color: string): boolean {
+  const hex = /^#([0-9a-f]{3,8})$/i.exec(color.trim());
+  if (!hex) return color.trim().toLowerCase() === 'white';
+  let body = hex[1];
+  if (body.length === 3 || body.length === 4) body = [...body.slice(0, 3)].map(channel => channel + channel).join('');
+  if (body.length < 6) return false;
+  const r = parseInt(body.slice(0, 2), 16);
+  const g = parseInt(body.slice(2, 4), 16);
+  const b = parseInt(body.slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 >= 0.6;
+}
+
+/** Fond et trait d’une vignette de dessin, selon le terrain et le thème résolu. */
+export function previewDraw(session: ParamSession, theme: PaintMode): { fill: string; ink: string } {
+  const look = pitchLook(session);
+  const light = inkLight(look.ink);
+  const ink = theme === 'dark' ? (light ? look.ink : '#ffffff') : (light ? '#111827' : look.ink);
+  return { fill: look.fill, ink };
+}
+
 /** Herbe peinte du terrain, quand il n’est pas rayé. */
 function grassFill(doc: SchemaDoc | undefined, params: Record<string, string>, bag: PlaceBag): string {
   if (!doc) return '';
@@ -2651,7 +2799,7 @@ function claimField(bag: PlaceBag, doc: SchemaDoc | undefined, border: Box, para
   if (count >= 2 || solid) {
     const pitchLength = sizeOf(doc || {}, bag.library, 0)?.length || border[3];
     const slice = stripeSlice(doc, bag.library, pitchLength);
-    const flip = xform.mirror !== xform.rotate;
+    const flip = xform.rotate || slice.start > 0;
     paintStripes(bag, border, count >= 2 ? count : 1, params.stripe || STRIPE, params.shade || SHADE, ref, z, guard, slice, flip);
     bag.striped = true;
   }
@@ -2682,10 +2830,11 @@ function placeDocument(doc: SchemaDoc, box: Box, xform: Xform, mode: 'full' | 'c
       if (owns) release = claimField(bag, doc, box, params, '', 0, false, self?.id || doc.id || '', xform);
       emitDrawing(self, params, box, xform, bag);
       const frame = frameCall(doc, bag.library);
-      const guide = !frame && depth === 0 && !bag.thumb ? guideCall(doc, bag.library) : null;
+      const guide = !frame && depth === 0 ? guideCall(doc, bag.library) : null;
       const shown = frame || guide;
       if (shown) {
-        const { margin: _margin, width: _width, length: _length, w: _w, h: _h, x: _x, y: _y, ...rest } = shown.args;
+        // Le quart de tour du terrain cadre s’applique à toute la scène, au rendu.
+        const { angle: _angle, margin: _margin, width: _width, length: _length, w: _w, h: _h, x: _x, y: _y, ...rest } = shown.args;
         const ref = frame && own ? frame.ref : undefined;
         placeCall(shown.id, shown.type, { ...rest, x: 0, y: 0, w: box[2], h: box[3], unit: 'meters' }, box, 'meters', xform, 'full', bag, depth + 1, ref, false, false);
       }
@@ -2780,11 +2929,78 @@ function previewCanvas(doc: SchemaDoc, library: Map<string, LibraryEntry>): { wi
   let current: SchemaDoc | undefined = doc;
   for (let depth = 0; current && depth < 8; depth += 1) {
     const width = num(current['preview-w'], 0);
-    const length = num(current['preview-l'], 0) || num(current['preview-h'], 0);
-    if (width > 0 && length > 0) return { width, length };
+    const height = num(current['preview-h'], 0);
+    if (width > 0 && height > 0) return { width, length: height };
     current = library.get(baseId(current))?.doc;
   }
   return null;
+}
+
+/** Rectangle de pose des compositions relatives. Il ne cadre plus la vignette. */
+function layoutCanvas(doc: SchemaDoc, library: Map<string, LibraryEntry>): { width: number; length: number } {
+  const written = previewCanvas(doc, library);
+  if (written) return written;
+  let current: SchemaDoc | undefined = doc;
+  for (let depth = 0; current && depth < 8; depth += 1) {
+    const unit = inheritedUnit(current);
+    if (unit === 'relative' || unit === 'fill') {
+      const id = current.id || '';
+      const base = baseId(current);
+      if (id === 'formation' || id.startsWith('formation.') || base === 'formation' || base.startsWith('formation.')) {
+        return { width: 12, length: 16 };
+      }
+      return { width: 8, length: 6 };
+    }
+    current = library.get(baseId(current))?.doc;
+  }
+  const path = previewPath(doc, library);
+  if (path) {
+    return {
+      width: Math.max(1, Math.max(path.p.x, path.to.x) + 1),
+      length: Math.max(1, Math.max(path.p.y, path.to.y) + 1)
+    };
+  }
+  return { width: 1, length: 1 };
+}
+
+function meterPoint(value: unknown): { x: number; y: number } | null {
+  if (!value || typeof value !== 'object') return null;
+  const point = value as { x?: unknown; y?: unknown };
+  if (typeof point.x !== 'number' || !Number.isFinite(point.x) || typeof point.y !== 'number' || !Number.isFinite(point.y)) return null;
+  return { x: point.x, y: point.y };
+}
+
+/** `$preview.scale` du document, sinon de sa base. Absent ou 1 : taille `$preview` de l’objet. */
+function previewScale(doc: SchemaDoc | undefined, library: Map<string, LibraryEntry>): number {
+  let current = doc;
+  for (let depth = 0; current && depth < 8; depth += 1) {
+    const value = current['preview-scale'];
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+    current = library.get(baseId(current))?.doc;
+  }
+  return 1;
+}
+
+function previewPath(doc: SchemaDoc, library: Map<string, LibraryEntry>): { p: { x: number; y: number }; to: { x: number; y: number } } | null {
+  let start: { x: number; y: number } | null = null;
+  let end: { x: number; y: number } | null = null;
+  let current: SchemaDoc | undefined = doc;
+  for (let depth = 0; current && depth < 8; depth += 1) {
+    if (!start) start = meterPoint(current['preview-p']);
+    if (!end) end = meterPoint(current['preview-to']);
+    if (start && end) return { p: start, to: end };
+    current = library.get(baseId(current))?.doc;
+  }
+  return null;
+}
+
+function pitchLook(session: ParamSession): { fill: string; around: string; ink: string } {
+  const pitch = session.pitch || {};
+  return {
+    fill: pitch.stripe || '#72a653',
+    around: pitch.around || '#6d7e50',
+    ink: pitch.ink || '#ffffff'
+  };
 }
 
 function paramCall(type: string, params: Record<string, string>, bag: PlaceBag): string {
@@ -2840,15 +3056,11 @@ function bindHost(args: CallArgs, bag: PlaceBag, box: Box, unit: Unit, xform: Xf
   return args;
 }
 
-function pathReach(def: LibraryEntry | undefined, library: Map<string, LibraryEntry>, box: Box): number {
-  let current = def;
-  for (let depth = 0; current && depth < 8; depth += 1) {
-    const part = parseShare(current.doc['insert-length']);
-    if (part !== undefined && part > 0) {
-      const span = Math.max(box[2], box[3], 1);
-      return Math.max(part * span, 0.2);
-    }
-    current = library.get(baseId(current.doc));
+function pathReach(def: LibraryEntry | undefined, library: Map<string, LibraryEntry>, _box: Box): number {
+  const path = def ? previewPath(def.doc, library) : null;
+  if (path) {
+    const reach = Math.hypot(path.to.x - path.p.x, path.to.y - path.p.y);
+    if (reach > 0) return reach;
   }
   return 3;
 }
@@ -3251,6 +3463,7 @@ export function buildScene(
   const clock = typeof time === 'number' && Number.isFinite(time) ? Math.max(0, time) : 0;
   const params: ParamSession = session && typeof session === 'object' ? session : {};
   const frame = frameSize(doc, library);
+  const turn = pitchQuarter(layoutFrame(doc, library)?.args.angle);
   const scale = hostScale(doc, library, frame.width, frame.length, display);
   const bag = emptyBag(library, frame.length, params);
   bag.mode = mode;
@@ -3267,6 +3480,7 @@ export function buildScene(
   const span = Math.max(frame.width, frame.length);
   const played = settlePlay(bag, doc, library, clock, span, paceOf(paceOf(ACTION_SPEED, speed), doc.speed));
   return {
+    ...(turn === 90 ? { turn } : {}),
     width: frame.width,
     length: frame.length,
     margin: frame.margin,
@@ -3576,6 +3790,7 @@ function markExtent(svg: string): { minX: number; minY: number; maxX: number; ma
 
 function frameOf(scene: Scene): { left: number; right: number; top: number; bottom: number } {
   const room = scene.margin || 0;
+  if (scene.tight) return { left: room, right: room, top: room, bottom: room };
   const gap = room > 0 ? room : 1;
   let left = room;
   let right = room;
@@ -3631,45 +3846,139 @@ function frameOf(scene: Scene): { left: number; right: number; top: number; bott
   return { left, right, top, bottom };
 }
 
+const PREVIEW_PAD = 0.08;
+
+function wrapShift(markup: string, dx: number, dy: number): string {
+  return markup ? `<g transform="translate(${dx} ${dy})">${markup}</g>` : markup;
+}
+
+function shiftPlayed(arrows: ArrowMark[], balls: PlacedBall[], dx: number, dy: number) {
+  for (const arrow of arrows) {
+    arrow.x1 += dx;
+    arrow.y1 += dy;
+    arrow.x2 += dx;
+    arrow.y2 += dy;
+    for (const spot of arrow.via || []) {
+      if (typeof spot.x === 'number') spot.x += dx;
+      if (typeof spot.y === 'number') spot.y += dy;
+    }
+  }
+  for (const ball of balls) {
+    ball.x += dx;
+    ball.y += dy;
+  }
+}
+
+function shiftBag(bag: PlaceBag, dx: number, dy: number) {
+  if (!dx && !dy) return;
+  bag.drawings = bag.drawings.map(markup => wrapShift(markup, dx, dy));
+  bag.ink = bag.ink.map(markup => wrapShift(markup, dx, dy));
+  bag.layers = bag.layers.map(layer => ({ ...layer, markup: wrapShift(layer.markup, dx, dy) }));
+  for (const mark of bag.marks) {
+    mark.x += dx;
+    mark.y += dy;
+  }
+  for (const player of bag.players) {
+    player.x += dx;
+    player.y += dy;
+  }
+  for (const ball of bag.freeBalls) {
+    ball.x += dx;
+    ball.y += dy;
+  }
+  for (const arrow of bag.arrows) {
+    arrow.x1 += dx;
+    arrow.y1 += dy;
+    arrow.x2 += dx;
+    arrow.y2 += dy;
+    for (const spot of arrow.via || []) {
+      if (typeof spot.x === 'number') spot.x += dx;
+      if (typeof spot.y === 'number') spot.y += dy;
+    }
+  }
+  for (const zone of bag.zones) {
+    zone.x += dx;
+    zone.y += dy;
+  }
+  for (const box of bag.inkBounds) {
+    box.minX += dx;
+    box.maxX += dx;
+    box.minY += dy;
+    box.maxY += dy;
+  }
+  for (const note of bag.titleNotes) {
+    if (note.follow.kind === 'fixed' || note.follow.kind === 'arrow') {
+      note.follow.x += dx;
+      note.follow.y += dy;
+    }
+  }
+}
+
+function bagBounds(bag: PlaceBag, arrows: ArrowMark[], balls: PlacedBall[]): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const cover = (x: number, y: number, pad = 0) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    minX = Math.min(minX, x - pad);
+    minY = Math.min(minY, y - pad);
+    maxX = Math.max(maxX, x + pad);
+    maxY = Math.max(maxY, y + pad);
+  };
+  for (const mark of bag.marks) {
+    const box = markSceneBox(mark);
+    if (box) {
+      cover(box.minX, box.minY);
+      cover(box.maxX, box.maxY);
+    } else cover(mark.x, mark.y);
+  }
+  for (const player of bag.players) cover(player.x, player.y, player.radius || playerTokenRadius);
+  for (const zone of bag.zones) {
+    cover(zone.x, zone.y);
+    cover(zone.x + zone.w, zone.y + zone.h);
+  }
+  for (const arrow of arrows) {
+    cover(arrow.x1, arrow.y1);
+    cover(arrow.x2, arrow.y2);
+    for (const spot of arrow.via || []) {
+      if (typeof spot.x === 'number' && typeof spot.y === 'number') cover(spot.x, spot.y);
+    }
+  }
+  for (const ball of balls) cover(ball.x, ball.y, ball.radius || ballRadius);
+  for (const box of bag.inkBounds) {
+    cover(box.minX, box.minY);
+    cover(box.maxX, box.maxY);
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { minX, minY, maxX, maxY };
+}
+
 /** Forme sans terrain : objets dans le repère du fichier, sans rectangle. */
 function piecesScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, session: ParamSession = {}, speed?: Partial<ActionSpeed>, mode: PaintMode = 'dark', thumb = false, display?: DisplaySize, picks = false): Scene {
   const frame = frameSize(doc, library);
   const scale = hostScale(doc, library, frame.width, frame.length, display);
-  const canvas = thumb ? previewCanvas(doc, library) : null;
-  if (canvas) {
-    const bag = composePieces(doc, library, canvas.width, canvas.length, session, mode, thumb, scale.ppm, picks);
-    const played = settlePlay(bag, doc, library, 0, Math.max(canvas.width, canvas.length), paceOf(paceOf(ACTION_SPEED, speed), doc.speed));
-    return {
-      width: canvas.width,
-      length: canvas.length,
-      margin: 0,
-      drawing: bag.drawings.join(''),
-      layers: bag.layers,
-      library,
-      ink: bag.ink.join(''),
-      inkBounds: bag.inkBounds,
-      zones: bag.zones,
-      players: bag.players,
-      marks: bag.marks,
-      arrows: played.arrows,
-      balls: played.balls,
-      duration: played.duration,
-      ground: bag.ground,
-      titles: finishTitles(bag, played.arrows, doc, canvas.width, canvas.length),
-      display: scale,
-      hiddenRefs: bag.hiddenRefs
-    };
-  }
-  const sample = composePieces(doc, library, 1, 1, session, mode, thumb, scale.ppm, picks);
+  const canvas = layoutCanvas(doc, library);
+  const sample = composePieces(doc, library, canvas.width, canvas.length, session, mode, thumb, scale.ppm, picks);
+  const relative = canvas.width !== 1 || canvas.length !== 1 || Boolean(previewCanvas(doc, library) || previewPath(doc, library));
   const span = spanOf(sample);
   const reach = reachOf(sample);
-  const side = span > 0.001 ? Math.max(1, reach * 3 / span) : Math.max(1, reach * 2);
-  const bag = side === 1 ? sample : composePieces(doc, library, side, side, session, mode, thumb, scale.ppm, picks);
-  const played = settlePlay(bag, doc, library, 0, Math.max(side, 1), paceOf(paceOf(ACTION_SPEED, speed), doc.speed));
+  const side = !relative && span > 0.001 ? Math.max(1, reach * 3 / span) : canvas.width === 1 && canvas.length === 1 ? Math.max(1, reach * 2) : 0;
+  const bag = side > 1 ? composePieces(doc, library, side, side, session, mode, thumb, scale.ppm, picks) : sample;
+  const played = settlePlay(bag, doc, library, 0, Math.max(canvas.width, canvas.length, side, 1), paceOf(paceOf(ACTION_SPEED, speed), doc.speed));
+  const bounds = bagBounds(bag, played.arrows, played.balls);
+  const rawW = bounds ? Math.max(bounds.maxX - bounds.minX, 0.05) : Math.max(canvas.width, side, 1);
+  const rawH = bounds ? Math.max(bounds.maxY - bounds.minY, 0.05) : Math.max(canvas.length, side, 1);
+  if (bounds) {
+    shiftBag(bag, -bounds.minX, -bounds.minY);
+    shiftPlayed(played.arrows, played.balls, -bounds.minX, -bounds.minY);
+  }
+  const look = pitchLook(session);
+  const margin = Math.max(rawW, rawH) * PREVIEW_PAD;
   return {
-    width: side,
-    length: side,
-    margin: 0,
+    width: rawW,
+    length: rawH,
+    margin,
     drawing: bag.drawings.join(''),
     layers: bag.layers,
     library,
@@ -3681,8 +3990,10 @@ function piecesScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, session
     arrows: played.arrows,
     balls: played.balls,
     duration: played.duration,
-    ground: bag.ground,
-    titles: finishTitles(bag, played.arrows, doc, side, side),
+    ground: look.fill,
+    plate: { fill: look.fill },
+    tight: true,
+    titles: finishTitles(bag, played.arrows, doc, rawW, rawH),
     display: scale,
     hiddenRefs: bag.hiddenRefs
   };
@@ -3692,7 +4003,7 @@ function composePieces(doc: SchemaDoc, library: Map<string, LibraryEntry>, width
   const listed = withItems(doc, library);
   const self = entryOf(library, listed);
   const bag = emptyBag(library, length, session);
-  bag.mode = readMode(listed) || mode;
+  bag.mode = thumb ? mode : (readMode(listed) || mode);
   bag.thumb = thumb;
   bag.picks = picks;
   bag.ppm = ppm;
@@ -3702,7 +4013,8 @@ function composePieces(doc: SchemaDoc, library: Map<string, LibraryEntry>, width
   const box: Box = [0, 0, width, length];
   const behavior = behaviorOf(listed, library);
   if (behavior.insert === 'path' && !behavior.trace) {
-    placePathHost(listed.id || '', leafOf(listed.id), {}, box, inheritedUnit(listed), IDENTITY, bag, 0, undefined, false);
+    const path = previewPath(listed, library);
+    placePathHost(listed.id || '', leafOf(listed.id), path ? { p: path.p, to: path.to } : {}, box, inheritedUnit(listed), IDENTITY, bag, 0, undefined, false);
   } else {
     placeLists(listed, box, inheritedUnit(listed), IDENTITY, bag, 0, '', undefined, params);
   }
@@ -3834,27 +4146,25 @@ function arrowDemo(doc: SchemaDoc, library: Map<string, LibraryEntry>, mode: Pai
 }
 
 /** Aperçu d’un élément, selon son identifiant. Le fichier reste la seule copie sur disque. */
-export function elementScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, time = 0, _progress = 0, picks = false, session: ParamSession = {}, speed?: Partial<ActionSpeed>, mode: PaintMode = 'dark', thumb = false, display?: DisplaySize): string {
-  return elementPicture(doc, library, time, picks, session, speed, mode, thumb, display).svg;
+export function elementScene(doc: SchemaDoc, library: Map<string, LibraryEntry>, time = 0, _progress = 0, picks = false, session: ParamSession = {}, speed?: Partial<ActionSpeed>, mode: PaintMode = 'dark', thumb = false, display?: DisplaySize, host?: SchemaDoc | null): string {
+  return elementPicture(doc, library, time, picks, session, speed, mode, thumb, display, host).svg;
 }
 
 /** Dessin d’un élément et ses textes, issus de la même scène. */
-export function elementPicture(doc: SchemaDoc, library: Map<string, LibraryEntry>, time = 0, picks = false, session: ParamSession = {}, speed?: Partial<ActionSpeed>, mode: PaintMode = 'dark', thumb = false, display?: DisplaySize): { svg: string; titles: PlacedTitle[] } {
+export function elementPicture(doc: SchemaDoc, library: Map<string, LibraryEntry>, time = 0, picks = false, session: ParamSession = {}, speed?: Partial<ActionSpeed>, mode: PaintMode = 'dark', thumb = false, display?: DisplaySize, host?: SchemaDoc | null): { svg: string; titles: PlacedTitle[] } {
   const behavior = behaviorOf(doc, library);
   const field = frameCall(doc, library);
   const clock = typeof time === 'number' && Number.isFinite(time) ? time : 0;
-  if (thumb && !field && guideCall(doc, library) && !behavior.frame && !behavior.wash) {
-    const scene = piecesScene(doc, library, session, speed, mode, thumb, display, picks);
-    return { svg: stripXml(renderSvg(scene, picks, false)), titles: scene.titles || [] };
-  }
-  if (behavior.trace) return { svg: stripXml(renderSvg(arrowDemo(doc, library, mode, display), picks, false)), titles: [] };
+  const paint = thumb ? previewTheme(doc, library, host) : mode;
+  const hold = thumb;
+  if (behavior.trace) return { svg: stripXml(renderSvg(arrowDemo(doc, library, paint, display), picks, false)), titles: [] };
   if (behavior.frame || behavior.wash || behavior.inheritOrigin || field) {
-    const scene = buildScene(doc, library, clock, session, speed, mode, thumb, display, false, picks);
+    const scene = buildScene(doc, library, clock, session, speed, paint, thumb, display, hold, picks);
     return { svg: stripXml(renderSvg(scene, picks)), titles: scene.titles || [] };
   }
   if (behavior.insert === 'group' || behavior.insert === 'path' || behavior.fill || hasPlaceable(doc, library)) {
-    const scene = field ? buildScene(doc, library, clock, session, speed, mode, thumb, display, false, picks) : piecesScene(doc, library, session, speed, mode, thumb, display, picks);
-    return { svg: stripXml(renderSvg(scene, picks, Boolean(field))), titles: scene.titles || [] };
+    const scene = field ? buildScene(doc, library, clock, session, speed, paint, thumb, display, hold, picks) : piecesScene(doc, library, session, speed, paint, thumb, display, picks);
+    return { svg: stripXml(renderSvg(scene, picks, Boolean(field) || Boolean(scene.plate))), titles: scene.titles || [] };
   }
   if (doc.type === 'sample') {
     return { svg: stripXml(renderSvg({
@@ -3903,7 +4213,7 @@ export function elementPicture(doc: SchemaDoc, library: Map<string, LibraryEntry
   const bg = [x, y, w, h].every(Number.isFinite)
     ? `<rect class="fc-ground" x="${x}" y="${y}" width="${w}" height="${h}"/>`
     : '';
-  const values = paintFor(self, asset, {}, params, library, mode, heldParams({ entry: self, library, callType: leafOf(doc.id), docs: [callDefaults(doc)], session }));
+  const values = paintFor(self, asset, {}, params, library, paint, heldParams({ entry: self, library, callType: leafOf(doc.id), docs: [callDefaults(doc)], session }));
   for (const [key, value] of Object.entries(doc.params || {})) {
     if (value !== undefined) values[key] = String(value);
   }
@@ -3964,9 +4274,13 @@ function framePreview(svg: string): string {
   }
 }
 
-/** Vignette : le fond disparaît, le dessin est cadré. */
+/** Vignette : le fond disparaît, le dessin est cadré. Un cadre déjà fitté garde son viewBox. */
 export function thumbSvg(svg: string): string {
-  return framePreview(svg.replace(/<rect\b[^>]*\bfc-ground\b[^>]*\/?>/g, ''));
+  const stripped = svg
+    .replace(/<rect\b[^>]*\bfc-ground\b[^>]*\/?>/g, '')
+    .replace(/<rect\b[^>]*\bfc-preview-edge\b[^>]*\/?>/g, '');
+  if (/\bdata-preview="1"/.test(svg)) return stripped;
+  return framePreview(stripped);
 }
 
 /** Couleur de fond écrite sur un schéma qui contient un terrain. */
@@ -4012,7 +4326,7 @@ export function previewBox(svg: string): { width: number; height: number } {
 /** Un schéma composé, ou une zone, se vignette tel quel. Posé en point, son trait devient un bloc. */
 function previewDocument(entry: LibraryEntry, library: Map<string, LibraryEntry>): boolean {
   const behavior = behaviorOf(entry.doc, library);
-  return behavior.trace || behavior.frame || behavior.wash || behavior.inheritOrigin || behavior.insert === 'field' || Boolean(frameCall(entry.doc, library));
+  return behavior.trace || behavior.frame || behavior.wash || behavior.inheritOrigin || behavior.insert === 'field' || behavior.insert === 'group' || behavior.insert === 'path' || Boolean(frameCall(entry.doc, library)) || Boolean(previewCanvas(entry.doc, library)) || Boolean(previewPath(entry.doc, library)) || hasPlaceable(entry.doc, library);
 }
 
 /** La courbe choisie dans le dialogue se voit sur la flèche de démonstration. */
@@ -4055,8 +4369,8 @@ function previewSession(callType: string, args: Record<string, unknown>): ParamS
   return session;
 }
 
-/** Vignette d’un appel, cadrée sur le dessin. `mode` est celui de l’interface quand rien d’autre ne décide. */
-export function callPreview(callType: string, args: Record<string, unknown>, library: Map<string, LibraryEntry>, mode: PaintMode = 'dark', display?: DisplaySize, thumb = true): string {
+/** Vignette d’un appel, cadrée sur le dessin. En vignette, le thème vient du schéma ou du terrain. */
+export function callPreview(callType: string, args: Record<string, unknown>, library: Map<string, LibraryEntry>, mode: PaintMode = 'dark', display?: DisplaySize, thumb = true, session: ParamSession = {}, host?: SchemaDoc | null): string {
   try {
     const entry = resolveElement(library, callType);
     const behavior = entry ? behaviorOf(entry.doc, library) : undefined;
@@ -4064,9 +4378,9 @@ export function callPreview(callType: string, args: Record<string, unknown>, lib
       ? { ...args, p: { x: 0, y: 0 }, to: { x: 3, y: 0 } }
       : args;
     const doc = entry && previewDocument(entry, library)
-      ? previewDoc(entry.doc, placed)
+      ? previewDoc({ ...entry.doc, id: entry.id, type: entry.doc.type || entry.type }, placed)
       : { version: SCHEMA_VERSION, items: [{ [callType]: placed } as ItemSpec] };
-    const drawn = elementScene(doc, library, 0, 0, false, previewSession(callType, args), undefined, mode, thumb, display);
+    const drawn = elementScene(doc, library, 0, 0, false, { ...session, ...previewSession(callType, args) }, undefined, mode, thumb, display, host);
     return drawn.includes('<svg') ? thumbSvg(drawn) : '';
   } catch {
     return '';
@@ -4074,7 +4388,7 @@ export function callPreview(callType: string, args: Record<string, unknown>, lib
 }
 
 /** Vignette d’un objet posé, avec une seule valeur de paramètre changée. */
-export function paramChoicePreview(source: string, library: Map<string, LibraryEntry>, ref: string, key: string, value: string): string {
+export function paramChoicePreview(source: string, library: Map<string, LibraryEntry>, ref: string, key: string, value: string, session: ParamSession = {}, host?: SchemaDoc | null): string {
   let doc: SchemaDoc;
   try { doc = readSchema(source); } catch { return ''; }
   const hit = genreHits(doc).find(item => item.ref === ref);
@@ -4088,7 +4402,7 @@ export function paramChoicePreview(source: string, library: Map<string, LibraryE
   if (key === 'curve' && typeof args.d === 'string' && (value === 'line' || value === 'smooth' || value === 'free')) {
     args.d = setPathKind(args.d, value);
   }
-  return callPreview(call.type, args, library);
+  return callPreview(call.type, args, library, 'dark', undefined, true, session, host);
 }
 
 function knotSpot(role: string, index: number, x: number, y: number, radius: number, stroke: number, fixed: boolean, bound = false): string {
@@ -4401,6 +4715,7 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
   const frame = frameOf(scene);
   const width = scene.width + frame.left + frame.right;
   const height = scene.length + frame.top + frame.bottom;
+  const turn = scene.turn === 90;
   const span = Math.max(scene.width, scene.length);
   const u = Math.max(span, 1) / 100;
   const playerNodes = scene.players.map(player => {
@@ -4411,7 +4726,7 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     const face = picks ? paramAttrs(player) : '';
     const held = player.fixed ? ' data-fixed="1"' : '';
     const px = player.pixels ? ' data-px="1"' : '';
-    const drawn = wrapUpright(player.svg, player.upright, angle, ux, -uy);
+    const drawn = wrapUpright(player.svg, player.upright, angle - (turn ? 90 : 0), ux, -uy);
     const ringShown = picks && !player.fixed
       ? ring(player, 'player', Math.max(chrome.ring * u, shown + chrome.ringPad * u), u)
       : '';
@@ -4439,7 +4754,7 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     const rules = mark.box
       ? ` data-vx="${mark.box.x}" data-vy="${mark.box.y}" data-vw="${mark.box.w}" data-vh="${mark.box.h}" data-stretch-x="${escAttr(mark.stretch?.x || '')}" data-stretch-y="${escAttr(mark.stretch?.y || '')}" data-mw="${mark.w ?? ''}" data-mh="${mark.h ?? ''}"${mark.relative ? ` data-rel="1" data-sx="${mark.sx ?? 0}" data-sy="${mark.sy ?? 0}"` : ''}`
       : '';
-    const inkOf = (markup: string) => wrapUpright(markup, mark.upright, angle, ux, -uy);
+    const inkOf = (markup: string) => wrapUpright(markup, mark.upright, angle - (turn ? 90 : 0), ux, -uy);
     const drawn = mark.poses?.length
       ? mark.poses.map(pose => {
         const hidden = pose.angle === mark.pose ? '' : ' display="none"';
@@ -4476,13 +4791,20 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
       : '';
     return { z: ball.z ?? 0, ref: ball.ref || '', markup: `${body}${halo}` };
   });
-  const meta = ` data-left="${frame.left}" data-top="${frame.top}" data-width="${scene.width}" data-length="${scene.length}"${scene.display ? ` data-ppm="${scene.display.ppm}"` : ''}`;
+  const meta = ` data-left="${turn ? frame.bottom : frame.left}" data-top="${turn ? frame.left : frame.top}" data-width="${turn ? scene.length : scene.width}" data-length="${turn ? scene.width : scene.length}"${turn ? ' data-field-turn="90"' : ''}${scene.display ? ` data-ppm="${scene.display.ppm}"` : ''}`;
   const named = scene.ground ? ` data-ground="${escAttr(scene.ground)}"` : '';
+  const framed = scene.plate ? ' data-preview="1"' : '';
   const bare = ground ? '' : ' class="fc-bare"';
   const spread = Math.max(width, height, 1) * 40;
   const paint = scene.ground ? ` fill="${escAttr(scene.ground)}"` : '';
   const groundRect = ground
     ? `<rect class="fc-ground"${paint} x="${-spread}" y="${-spread}" width="${width + spread * 2}" height="${height + spread * 2}"/>`
+    : '';
+  const plate = scene.plate
+    ? `<rect class="fc-preview" x="${frame.left}" y="${frame.top}" width="${scene.width}" height="${scene.length}" fill="${escAttr(scene.plate.fill)}"/>`
+    : '';
+  const plateEdge = scene.plate?.ink
+    ? `<rect class="fc-preview-edge" x="${frame.left}" y="${frame.top}" width="${scene.width}" height="${scene.length}" fill="none" stroke="${escAttr(scene.plate.ink)}" stroke-width="${Math.max(scene.width, scene.length) * 0.02}"/>`
     : '';
   let body: string;
   if (scene.layers) {
@@ -4520,9 +4842,12 @@ export function renderSvg(scene: Scene, picks = false, ground = true): string {
     ${knotNodes.map(node => fade(node.ref, node.markup)).join('')}
   </g>`;
   }
-  return unifyBorders(`<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" height="100%"${bare}${meta}${named}>
+  const content = `
   ${groundRect}
+  ${plate}
   ${body}
+  ${plateEdge}`;
+  return unifyBorders(`<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${turn ? height : width} ${turn ? width : height}" width="100%" height="100%"${bare}${meta}${named}${framed}>${turn ? `<g transform="matrix(0 1 -1 0 ${height} 0)">${content}</g>` : content}
 </svg>`);
 }

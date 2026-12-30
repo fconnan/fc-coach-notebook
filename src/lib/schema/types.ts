@@ -86,12 +86,16 @@ export interface SchemaDoc {
   'display-w'?: number;
   /** Hauteur du display, en pixels. */
   'display-h'?: number;
-  /** Largeur de vignette, en mètres. Sur un objet, sa taille. Sur une composition, le fond. */
+  /** Largeur de vignette, en mètres. Sur un objet, sa taille. Sur une composition relative, le rectangle de pose. */
   'preview-w'?: number;
-  /** Hauteur de vignette d’un objet, en mètres. */
+  /** Hauteur de vignette, en mètres. Sur un objet, sa taille. Sur une composition relative, le second côté de pose. */
   'preview-h'?: number;
-  /** Longueur du fond de vignette, en mètres. */
-  'preview-l'?: number;
+  /** Départ d’un chemin de démonstration, en mètres. */
+  'preview-p'?: { x: number; y: number };
+  /** Arrivée d’un chemin de démonstration, en mètres. */
+  'preview-to'?: { x: number; y: number };
+  /** Facteur des objets sur la vignette. Absent ou 1 : taille `$preview` de l’objet. */
+  'preview-scale'?: number;
   /** Paramètres déclarés et leur valeur. Une entrée, une clé. Une liste de nombres est admise. */
   parameters?: Array<Record<string, string | number | boolean | Array<string | number>>>;
   /** Valeurs conditionnelles `p=v`. Les groupes nommés des paramètres règlent les appels. */
@@ -100,6 +104,8 @@ export interface SchemaDoc {
   mode?: 'dark' | 'light';
   /** Longueur d’une flèche ou d’un objet extensible à l’insertion, en part du grand côté. */
   'insert-length'?: number | string;
+  /** Copie les joueurs de la formation au lieu d’écrire un appel. */
+  'insert-by-value'?: boolean;
   /** Largeur réelle du viewBox, en mètres. */
   'real-w'?: number;
   /** Hauteur réelle du viewBox, en mètres. */
@@ -247,8 +253,6 @@ export interface CallArgs {
   margin?: BoxInset;
   padding?: BoxInset;
   boundary?: string;
-  /** Réflexion par rapport à la ligne médiane : les deux extrémités s’échangent. */
-  mirror?: boolean;
   /** Demi-tour autour du centre. 180 échange les extrémités et les côtés. */
   rotate?: number;
   /** Arrivée d'une flèche posée. */
@@ -653,6 +657,8 @@ export interface PaintLayer {
 }
 
 export interface Scene {
+  /** Orientation à l’affichage ; les objets restent dans le repère du terrain. */
+  turn?: 90;
   width: number;
   length: number;
   margin: number;
@@ -677,6 +683,10 @@ export interface Scene {
   duration: number;
   /** Couleur du fond quand le schéma contient un terrain. */
   ground?: string;
+  /** Cadre de vignette : le viewBox ne s’élargit pas autour des objets. */
+  tight?: boolean;
+  /** Rectangle de composition sans terrain : fond uni, sans couleur autour ni contour. */
+  plate?: { fill: string; ink?: string };
   /** Display résolu : rectangle en pixels, et pixels par mètre du terrain. */
   display?: { width: number; height: number; ppm: number };
   /** Textes peints hors du dessin, pour qu’ils ne tournent pas avec la vue. */

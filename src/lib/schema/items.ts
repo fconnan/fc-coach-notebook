@@ -36,7 +36,7 @@ export function callOf(item: unknown): { type: string; args: CallArgs } | null {
 const PLACEMENT = new Set(['x', 'y', 'z-index', 'name', 'id']);
 const SVG_TEST = /^([\w-]+)=([\w.-]+)$/;
 
-/** Fichiers `.svg` cités par `items`, résolus à côté du YAML. Un `..` est ignoré. */
+/** Fichiers `.svg` cités par `items`, résolus à côté du YAML. Un `..` reste dans `components/`. */
 export function svgFiles(items: readonly unknown[] | undefined, yamlFile: string): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
@@ -75,7 +75,11 @@ function svgBeside(yamlFile: string, rel: string): string | null {
   const parts = yamlFile.replaceAll('\\', '/').split('/').slice(0, -1);
   for (const part of raw.split('/')) {
     if (!part || part === '.') continue;
-    if (part === '..') return null;
+    if (part === '..') {
+      if (parts.length <= 1) return null;
+      parts.pop();
+      continue;
+    }
     parts.push(part);
   }
   const file = parts.join('/');

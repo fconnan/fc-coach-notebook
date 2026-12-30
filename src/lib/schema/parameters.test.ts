@@ -273,7 +273,7 @@ items:
   - formation.3-5-2: { x: 10, y: 10 }
 `), loaded);
 assert.ok(traced.arrows.length >= 1);
-assert.equal(thumb.includes('id="lines"'), false);
+assert.match(thumb, /id="lines"/);
 assert.match(thumb, />1</);
 
 const carriedBall = elementScene({

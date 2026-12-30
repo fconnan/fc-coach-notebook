@@ -25,7 +25,8 @@
             "properties": {
               "kind": { "enum": ["field", "group", "number", "path", "point"], "description": "Forme écrite." },
               "length": { "description": "Longueur à l'insertion, en part du grand côté. 12%." },
-              "unique": { "type": "boolean", "description": "Un seul exemplaire. Un nouvel ajout remplace le précédent." }
+              "unique": { "type": "boolean", "description": "Un seul exemplaire. Un nouvel ajout remplace le précédent." },
+              "by-value": { "type": "boolean", "description": "Copie les joueurs de la formation dans le schéma à l’insertion." }
             }
           },
           "$size": {

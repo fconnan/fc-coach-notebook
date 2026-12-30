@@ -2,7 +2,7 @@
   import { mount, unmount, untrack, type Snippet } from 'svelte';
   import ItemContextMenu from './ItemContextMenu.svelte';
   import SelectionActions from './SelectionActions.svelte';
-  import { coverScale, fileFrame, perspectiveDepth, schemaFrame, spanCamera, unprojectView, worldOnPlane, type Camera, type Frame } from '$lib/editor/board';
+  import { canonicalPoint, coverScale, fieldLength, fileFrame, perspectiveDepth, schemaAxes, schemaFrame, spanCamera, unprojectView, worldOnPlane, worldPoint, type Camera, type Frame } from '$lib/editor/board';
   import { insertAnchor, nearestSegment, pathAnchors, pathHint, pathKind, removeAnchor, setPathKind, stampPath } from '$lib/editor/pathEdit';
   import { nearerStroke } from '$lib/editor/hit';
   import { SNAP_PX, boxPoints, snapOctant, snapShift, type SnapGuide, type SnapPoint } from '$lib/editor/snap';
@@ -43,6 +43,7 @@
     exerciseId = '',
     element = false,
     elementId = '',
+    pitchDoc = null as SchemaDoc | null,
     compact = false,
     fitted = false,
     source = undefined as string | undefined,
@@ -95,6 +96,8 @@
     exerciseId?: string;
     element?: boolean;
     elementId?: string;
+    /** Schéma hôte, pour le style de pitch pendant l’édition d’un composant. */
+    pitchDoc?: SchemaDoc | null;
     compact?: boolean;
     /** Cadre le dessin comme sur la page, sans le rendre modifiable. */
     fitted?: boolean;
@@ -299,7 +302,7 @@
     try { return readSchema(text); } catch { return null; }
   });
   let cameraPpm = $state(0);
-  const session = $derived(styledSession($settings, pageDoc));
+  const session = $derived(styledSession($settings, pitchDoc || pageDoc));
   const clock = $derived(active ? active.measure(session, pace) : null);
   const picture = $derived(active ? active.picture(time, editable, arrowOn && track && trackBase ? overlayOf(track, trackBase) : undefined, session, pace, $settings.display) : null);
   const titlePx = $derived(displayPpm > 0 && cameraPpm > 0 ? 13 * cameraPpm / displayPpm : 13);
@@ -425,7 +428,8 @@
     if (!(box.width > 0) || !(box.height > 0) || !(rect.width > 0) || !(rect.height > 0)) return null;
     const pose = { tilt: pageTilt, depth: perspectiveDepth(rect.width, rect.height) };
     const pre = unprojectView(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height, pose);
-    return worldOnPlane(frame, { x: box.x, y: box.y, width: box.width, height: box.height }, rect.width, rect.height, pre.x, pre.y, coverScale(rect.width, rect.height, pose));
+    const shown = worldOnPlane(frame, { x: box.x, y: box.y, width: box.width, height: box.height }, rect.width, rect.height, pre.x, pre.y, coverScale(rect.width, rect.height, pose));
+    return canonicalPoint(schemaAxes(svgNode), shown);
   }
 
   function viewFrame(root: SVGSVGElement): Frame | null {
@@ -606,7 +610,8 @@
     const root = sheet?.querySelector('svg');
     const zone = sheet?.querySelector(`[data-kind="zone"][data-pick="${CSS.escape(ref)}"]`);
     if (!sheet || !(zone instanceof SVGGraphicsElement) || !(root instanceof SVGSVGElement)) return;
-    const length = Number(root.dataset.length || 0);
+    const axes = schemaAxes(root);
+    const length = axes ? fieldLength(axes) : 0;
     const prev = boxAttrs(zone);
     zone.setAttribute('x', String(x));
     zone.setAttribute('y', String(y));
@@ -1702,15 +1707,16 @@
     const root = sheetEl?.querySelector('svg');
     if (!(root instanceof SVGSVGElement)) return null;
     const box = rootBounds(node, root);
-    if (!box) return null;
-    const left = Number(root.dataset.left || 0);
-    const top = Number(root.dataset.top || 0);
-    const length = Number(root.dataset.length || 0);
+    const frame = viewFrame(root);
+    if (!box || !frame) return null;
+    const axes = schemaAxes(root);
+    const a = canonicalPoint(axes, worldPoint(frame, box.minX, box.minY));
+    const b = canonicalPoint(axes, worldPoint(frame, box.maxX, box.maxY));
     return {
-      minX: box.minX - left,
-      maxX: box.maxX - left,
-      minY: top + length - box.maxY,
-      maxY: top + length - box.minY
+      minX: Math.min(a.x, b.x),
+      maxX: Math.max(a.x, b.x),
+      minY: Math.min(a.y, b.y),
+      maxY: Math.max(a.y, b.y)
     };
   }
 
@@ -2066,13 +2072,14 @@
         if (point) moving.push(point);
       }
     }
-    const corner = edge === 'ne' || edge === 'nw' || edge === 'se' || edge === 'sw';
+    const root = sheetEl?.querySelector('svg');
+    const turned = root instanceof SVGSVGElement && schemaAxes(root)?.turn === 90;
+    const across = !edge || edge.includes('e') || edge.includes('w');
+    const along = !edge || edge.includes('n') || edge.includes('s');
     current.snap = {
       moving,
       targets: snapTargets(new Set(refs)),
-      axes: !edge || corner
-        ? { x: true, y: true }
-        : { x: edge.includes('e') || edge.includes('w'), y: edge.includes('n') || edge.includes('s') },
+      axes: turned ? { x: along, y: across } : { x: across, y: along },
       track: edge ? 'pointer' : 'delta'
     };
   }
@@ -3953,11 +3960,13 @@
       placedTitles = [];
       return;
     }
+    const root = sheetEl?.querySelector('svg');
+    const turned = root instanceof SVGSVGElement && schemaAxes(root)?.turn === 90;
     const next: typeof placedTitles = [];
     for (const title of titles) {
       const at = surface.project(title.x, title.y);
       if (!at) continue;
-      const shift = titleOffset(title.seat, title.dx, title.dy, at.ppm, title);
+      const shift = titleOffset(title.seat, title.dx, title.dy, at.ppm, turned ? { ...title, h: title.w } : title);
       next.push({
         ref: title.ref,
         text: title.text,
@@ -4380,6 +4389,7 @@
         {grabbing}
         resetKey={token}
         frameOf={viewFrame}
+        axesOf={schemaAxes}
         preset={samplePreset}
         onlook={(point) => { if (point.ppm && point.ppm > 0) cameraPpm = point.ppm; onlook?.(point); }}
         onview={() => { viewEpoch += 1; refreshInk(); }}

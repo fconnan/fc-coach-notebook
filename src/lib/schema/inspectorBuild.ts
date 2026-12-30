@@ -54,6 +54,8 @@ export interface InspectorInput {
   defaults: DefaultSlot[];
   /** Facteurs d’affichage des catégories posées. Absent : 1. */
   sizes?: Array<DisplayCategory & { factor?: number }>;
+  /** Facteur global du schéma. Absent : 1. */
+  schemaFactor?: number;
   /** Réglages de l'application, hérités par le fond d'un schéma. */
   appSpeed: ActionSpeed;
   appParams: ParamSession;
@@ -77,8 +79,6 @@ export interface InspectorInput {
   canDelete: boolean;
   /** Onglets du fond. Absent : la disposition par défaut. */
   properties?: PropertyTab[];
-  /** Compte administrateur : Modifier… est proposé. */
-  admin?: boolean;
 }
 
 const COLOR_KEYS = new Set(['color', 'ink', 'line', 'fill', 'stripe', 'shade', 'around', 'post', 'net', 'hole', 'trace']);
@@ -181,22 +181,19 @@ function layoutGroup(input: InspectorInput): InspectorGroup {
       fields.push({ id: `place:${key}`, label: key, kind: 'number', value: args[key] === undefined ? '' : String(args[key]), step: 0.1 });
     }
     fields.push({ id: 'place:angle', label: 'Angle', kind: 'number', value: args.rotate === undefined ? '0' : String(args.rotate), min: -180, max: 180, step: 1, live: true });
-    fields.push({ id: 'place:mirror', label: 'Retournement', kind: 'bool', value: args.mirror === true || args.mirror === 'true' ? 'true' : 'false', clear: false });
   }
   if (!input.page) {
-    fields.push({ id: 'place:hidden', label: 'Masquer', kind: 'bool', value: input.args?.hidden === true || input.args?.hidden === 'true' ? 'true' : 'false', clear: false });
     fields.push({ id: 'place:lock', label: 'Verrou', kind: 'bool', value: input.locked ? 'true' : 'false', clear: false });
     fields.push({ id: 'place:title', label: 'Titre', kind: 'text', value: input.title });
-    fields.push({ id: 'place:dx', label: 'Décalage x', kind: 'number', value: String(input.dx), step: 0.1 });
-    fields.push({ id: 'place:dy', label: 'Décalage y', kind: 'number', value: String(input.dy), step: 0.1 });
+    fields.push({ id: 'place:dx', label: 'Titre · décalage x', kind: 'number', value: String(input.dx), step: 0.1 });
+    fields.push({ id: 'place:dy', label: 'Titre · décalage y', kind: 'number', value: String(input.dy), step: 0.1 });
   }
   const actions = [
-    ...(input.admin ? [{ id: 'edit', label: 'Modifier…', disabled: input.page || !input.editable }] : []),
     { id: 'group', label: 'Grouper', disabled: !input.canGroup },
     { id: 'ungroup', label: 'Dégrouper', disabled: !input.canUngroup, title: input.ungroupTitle },
     { id: 'add-point', label: 'Ajouter un point', disabled: !input.canAdd },
     { id: 'remove-point', label: 'Retirer un point', disabled: !input.canRemove }
-  ].filter(item => item.id === 'edit' || item.id === 'group' || item.id === 'ungroup' || !item.disabled);
+  ].filter(item => item.id === 'group' || item.id === 'ungroup' || !item.disabled);
   return { id: 'layout', title: input.placeHint || 'Disposition', fields, actions };
 }
 
@@ -317,7 +314,7 @@ function pageGroups(input: InspectorInput): InspectorGroup[] {
     pitch: input.pitch
   });
   groups.push(...shared.params, ...shared.speed, layoutGroup(input));
-  const factors = factorGroup(input.sizes || []);
+  const factors = factorGroup(input.sizes || [], input.schemaFactor);
   if (factors) groups.push(factors);
   return groups;
 }
@@ -334,9 +331,12 @@ export function factorControl(category: string, current: number | undefined): In
   };
 }
 
-function factorGroup(sizes: Array<DisplayCategory & { factor?: number }>): InspectorGroup | null {
-  const fields = sizes.map(category => factorControl(category.id, category.factor));
-  return fields.length ? { id: 'factors', title: 'Facteurs', fields } : null;
+function factorGroup(sizes: Array<DisplayCategory & { factor?: number }>, schema?: number): InspectorGroup | null {
+  const fields = [
+    { ...factorControl('schema', schema), label: 'Facteur' },
+    ...sizes.map(category => factorControl(category.id, category.factor))
+  ];
+  return { id: 'factors', title: 'Facteurs', fields };
 }
 
 const PITCH_HIDDEN = new Set(['penalty.y', 'centre.y', 'cercle.y', 'cercle.radius']);
@@ -396,7 +396,9 @@ export function buildInspector(input: InspectorInput): { title: string; tabs: In
       if (fields.length) paramGroups.push({ id: 'object-params', title: 'Paramètres', fields });
       paramGroups.push({ id: 'pitch-look', title: '', fields: [], pane: 'pitch', pitchLook: input.pitchLook });
     } else if (pitch) {
-      if (fields.length) paramGroups.push({ id: 'object-params', title: 'Paramètres', fields });
+      const main = pitch.find(group => group.id === 'object-params');
+      if (main) main.fields = [...fields, ...main.fields];
+      else if (fields.length) paramGroups.push({ id: 'object-params', title: 'Paramètres', fields });
       paramGroups.push(...pitch);
     } else {
       fields.push(...input.params.map(paramField));

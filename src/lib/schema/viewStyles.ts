@@ -563,7 +563,7 @@ export function readSettings(value: unknown): AppSettings | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
   if (raw.version !== undefined && raw.version !== SETTINGS_VERSION) return null;
-  if (Object.keys(raw).some(key => key !== 'version' && key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'display' && key !== 'pitch' && key !== 'pitches' && key !== 'properties' && key !== 'shortcuts' && key !== 'logo' && key !== 'columns' && key !== 'colors' && key !== 'hiddenColors')) return null;
+  if (Object.keys(raw).some(key => key !== 'version' && key !== 'params' && key !== 'toolbar' && key !== 'styles' && key !== 'hidden' && key !== 'speed' && key !== 'display' && key !== 'previewFactor' && key !== 'pitch' && key !== 'pitches' && key !== 'properties' && key !== 'shortcuts' && key !== 'logo' && key !== 'columns' && key !== 'colors' && key !== 'hiddenColors')) return null;
   const logo = readLogo(raw.logo);
   if (logo === null) return null;
   const columns = readColumns(raw.columns);

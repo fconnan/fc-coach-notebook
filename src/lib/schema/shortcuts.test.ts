@@ -54,7 +54,11 @@ assert.deepEqual(pitchLayout?.groups[0]?.fields.map(field => field.id), ['place:
 assert.deepEqual(pitchLayout?.groups[0]?.actions || [], []);
 const actorLayout = buildInspector(input({ label: 'Joueur', args: { x: 1, y: 2 } })).tabs.find(tab => tab.label === 'Disposition');
 assert.equal(actorLayout?.groups[0]?.actions?.some(action => action.id === 'remove'), false);
+assert.equal(actorLayout?.groups[0]?.actions?.some(action => action.id === 'edit'), false);
 assert.equal(actorLayout?.groups[0]?.fields.some(field => field.id === 'place:x'), true);
+assert.equal(actorLayout?.groups[0]?.fields.some(field => field.id === 'place:mirror'), false);
+assert.equal(actorLayout?.groups[0]?.fields.some(field => field.id === 'place:hidden'), false);
+assert.deepEqual(actorLayout?.groups[0]?.fields.filter(field => field.id === 'place:title' || field.id === 'place:dx' || field.id === 'place:dy').map(field => field.label), ['Titre', 'Titre · décalage x', 'Titre · décalage y']);
 assert.deepEqual(ids('actor', {
   label: 'Joueur',
   params: [{ key: 'team', names: ['blue', 'red'], current: 'blue' }]

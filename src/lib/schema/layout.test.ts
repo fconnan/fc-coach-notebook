@@ -36,7 +36,10 @@ assert.equal(barePitch.frame, false);
 assert.equal(flat['real-w'], 0.8);
 assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $display.width: 18\n')['display-w'], 18);
 assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $preview.width: 0.42\n')['preview-w'], 0.42);
-assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $preview: { width: 12, length: 16 }\n')['preview-l'], 16);
+assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $preview: { width: 12, height: 16 }\n')['preview-h'], 16);
+assert.deepEqual(readSchema('version: fccn-schema:1\nparams:\n  - $preview: { width: 6, height: 3, p: { x: 1, y: 1.5 }, to: { x: 5, y: 1.5 } }\n')['preview-p'], { x: 1, y: 1.5 });
+assert.equal(readSchema('version: fccn-schema:1\nparams:\n  - $preview: { scale: 2.5 }\n')['preview-scale'], 2.5);
+assert.throws(() => readSchema('version: fccn-schema:1\nparams:\n  - $preview: { width: 12, length: 16 }\n'), SchemaLayoutError);
 assert.equal(
   (readSchema('version: fccn-schema:1\nitems:\n  - equipement:\n      - plot: { $at: p, fixed: true }\n').items?.[0] as { 'equipement.plot': { $at: string } })['equipement.plot'].$at,
   'p'
@@ -150,7 +153,22 @@ const library = new Map<string, LibraryEntry>([
     ],
     items: [{ 'object.goal': { x: 0, y: 0 } }]
   }, [{ when: {}, markup: '<rect/>', viewBox: '-36 -54.5 72 56.5' }]),
-  entry('pitch.half-attack', { base: 'pitch.half-defense', items: [{ 'pitch.half-defense': { mirror: true } }] }),
+  entry('pitch.half-attack', {
+    frame: true,
+    box: 'full',
+    'inherit-origin': true,
+    insert: 'field',
+    width: 68,
+    length: 52.5,
+    origin: { x: 34, y: 52.5 },
+    parameters: [
+      { 'surface.x': -20.16 },
+      { 'surface.y': -16.5 },
+      { 'surface.w': 40.32 },
+      { 'surface.h': 16.5 }
+    ],
+    items: [{ 'object.goal': { x: 0, y: 0, angle: 180 } }]
+  }, [{ when: {}, markup: '<rect/>', viewBox: '-36 -54.5 72 56.5' }]),
   entry('pitch.full', {
     frame: true,
     box: 'full',
@@ -179,7 +197,7 @@ const attack = buildScene({
   items: ['pitch.half-attack', { 'zone.box': { r: 'pitch.half-attack.surface' } }]
 } as SchemaDoc, library, 0, 0);
 const surface = attack.zones[0];
-assert.ok(surface, 'surface reprise du terrain miroir');
+assert.ok(surface, 'surface reprise du terrain d’attaque');
 assert.ok(Math.abs(surface.w - 40.32) < 1e-6, `largeur ${surface?.w}`);
 assert.ok(Math.abs(surface.h - 16.5) < 1e-6, `hauteur ${surface?.h}`);
 
@@ -224,7 +242,7 @@ assert.throws(() => readSchema('version: fccn-schema:1\nparams:\n  - $action.spe
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'fccn-when-'));
 try {
-  const dir = path.join(root, 'elements', 'marks');
+  const dir = path.join(root, 'components', 'marks');
   await mkdir(dir, { recursive: true });
   const svg = '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><circle cx="5" cy="5" r="4"/></svg>';
   await writeFile(path.join(dir, 'token.svg'), svg);

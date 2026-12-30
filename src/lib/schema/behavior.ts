@@ -98,7 +98,7 @@ export function behaviorOf(
   };
 }
 
-/** Terrain cité par `$field.guide`. Il cadre l’édition, il n’est pas un item. */
+/** Terrain cité par `$field.guide`. Il cadre l’édition et la vignette, il n’est pas un item. */
 export function guideCall(
   doc: { guide?: string } | undefined,
   library: Map<string, LibraryEntry>

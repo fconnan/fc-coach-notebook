@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Button } from 'flowbite-svelte';
   import { PlusOutline } from 'flowbite-svelte-icons';
+  import { crisp } from '$lib/schema/crisp';
   import type { PitchStyle } from '$lib/schema/viewStyles';
   import ActionMenu from './ActionMenu.svelte';
 
@@ -40,7 +41,7 @@
               <button type="button" role="menuitem" data-danger onclick={() => onremove?.(style.name)}>Supprimer</button>
             </ActionMenu>
           </div>
-          <button type="button" class="preview" aria-label={`Aperçu ${style.name}`} style:background={style.around} onclick={() => onselect?.(style.name)}>
+          <button type="button" class="preview" use:crisp aria-label={`Aperçu ${style.name}`} style:background={style.around} onclick={() => onselect?.(style.name)}>
             {#if previews[style.name]}
               {@html previews[style.name]}
             {/if}

@@ -4,6 +4,7 @@
   import { parse } from 'yaml';
   import { declaredParams, paramChoices } from '$lib/schema/parameters';
   import type { LibraryEntry } from '$lib/schema/types';
+  import { crisp } from '$lib/schema/crisp';
   import { callPreview, libraryFor } from '$lib/schema/scene';
   import { settingsGroups } from '$lib/schema/settingsInspector';
   import type { ShapeStyle } from '$lib/schema/shapeStyle';
@@ -17,18 +18,17 @@
     publishSettings,
     readSettings,
     replaceSettings,
+    styledSession,
     type AppSettings,
     type PitchStyle
   } from '$lib/schema/viewStyles';
   import { attachViewChrome, detachViewChrome, setViewFill, uiDark } from '$lib/schema/chrome';
   import EditorFrame from './EditorFrame.svelte';
-  import ElementGallery from './ElementGallery.svelte';
 import { registerEditorGate, confirmLeaveEditors, confirmRefreshLoss, editorsDirty, permitUnload, type EditorGate } from '$lib/workspace/editorLeave';
-import { elementRel, familyLabel, type LibraryItem } from '$lib/workspace/catalog';
-import { hideSettings, jpegBytes, libraryItems, openDoor, openNavItem, refreshWorkspace } from '$lib/workspace/state';
+import { hideSettings, jpegBytes, refreshWorkspace } from '$lib/workspace/state';
 import { accountAdmin, avatarInk, canEdit, coachInitial, createCoach, DEFAULT_AVATAR_COLOR, deleteCoach, directory, updateCoach, type CoachCard } from '$lib/workspace/profiles';
 import { Alert, Button, Helper, Input, Label, Modal, P, Table, TableBody, TableBodyCell, TableBodyRow, TableHead, TableHeadCell, TabItem, Tabs } from 'flowbite-svelte';
-import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, LayersOutline, PlusOutline, TrashBinOutline, UsersGroupOutline } from 'flowbite-svelte-icons';
+import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, PlusOutline, TrashBinOutline, UsersGroupOutline } from 'flowbite-svelte-icons';
   import ColorPick from './ColorPick.svelte';
   import PitchForm from './PitchForm.svelte';
   import SchemaInspector from './SchemaInspector.svelte';
@@ -54,7 +54,6 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, LayersOutline
   }
 
   let view = $state<SettingsView>(storedView());
-  let family = $state('');
   let filled = $state(false);
   let host = $state<HTMLDivElement | null>(null);
   type SettingsModel = {
@@ -193,30 +192,6 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, LayersOutline
     }
   }
 
-  function componentItems(): LibraryItem[] {
-    const prefix = family ? `components/${family}` : 'components';
-    return $libraryItems.filter(item => {
-      const rel = elementRel(item.path);
-      const parent = rel.split('/').slice(0, -1).join('/');
-      return parent === prefix;
-    });
-  }
-
-  async function openComponent(item: LibraryItem) {
-    const folder = item.path.split('/').filter(Boolean).pop() || item.name;
-    if (item.kind === 'folder' && !family) {
-      family = folder;
-      return;
-    }
-    if (item.kind === 'folder') {
-      family = folder;
-      return;
-    }
-    hideSettings(false);
-    await openDoor('elements');
-    await openNavItem(elementRel(item.path));
-  }
-
   function showPane(next: SettingsView) {
     view = next;
     try { sessionStorage.setItem(VIEW_KEY, view); } catch { /* quota */ }
@@ -277,8 +252,8 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, LayersOutline
   const slots = $derived.by(() => {
     if (!model) return [];
     const map = libraryFor('', $elementCatalog);
-    const mode = $uiDark ? 'dark' : 'light';
     const display = model.display;
+    const session = styledSession(model);
     return $paramCatalog.filter(choice => choice.key !== 'team').map(choice => {
       const entry = $elementCatalog.find(item => item.id === choice.element);
       const declared = entry ? (declaredParams(entry, $elementCatalog).find(item => item.key === choice.key)?.value || '') : '';
@@ -291,7 +266,7 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, LayersOutline
         options: choice.names.map(name => ({
           value: name,
           label: name,
-          preview: callPreview(choice.element, { x: 0, y: 0, [choice.key]: name }, map, mode, display)
+          preview: callPreview(choice.element, { x: 0, y: 0, [choice.key]: name }, map, 'dark', display, true, session)
         }))
       };
     });
@@ -301,17 +276,17 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, LayersOutline
     if (!pitchOpen || !model) return '';
     const map = libraryFor('', $elementCatalog);
     const mode = $uiDark ? 'dark' : 'light';
-    return callPreview('pitch.full', pitchArgs({ ...pitchDraft, lines: pitchBands ? pitchDraft.lines : 0 }), map, mode, model.display, false);
+    return callPreview('pitch.full', pitchArgs({ ...pitchDraft, lines: pitchBands ? pitchDraft.lines : 0 }), map, mode, model.display, false, styledSession(model));
   });
 
   const pitchPane = $derived.by(() => {
     if (!model) return [];
     const map = libraryFor('', $elementCatalog);
-    const mode = $uiDark ? 'dark' : 'light';
     const view = model.display;
+    const session = styledSession(model);
     const pitchPreviews: Record<string, string> = {};
     for (const style of model.pitches) {
-      pitchPreviews[style.name] = callPreview('pitch.full', pitchArgs(style), map, mode, view);
+      pitchPreviews[style.name] = callPreview('pitch.full', pitchArgs(style), map, 'dark', view, true, session);
     }
     return [{
       id: 'pitches',
@@ -587,6 +562,7 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, LayersOutline
       if (!Number.isFinite(number) || number < 1) return;
       const key = id === 'display:width' ? 'width' : 'height';
       patch({ ...model, display: { ...model.display, [key]: number } });
+      return;
     }
   }
 
@@ -809,22 +785,6 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, LayersOutline
   </div>
     </TabItem>
     {#if $accountAdmin}
-    <TabItem>
-      {#snippet titleSlot()}
-        <span class="inline-flex items-center gap-2"><LayersOutline class="h-4 w-4" />Composants</span>
-      {/snippet}
-      <div class="mb-4 flex items-center gap-2">
-        {#if family}
-          <Button color="alternative" size="sm" onclick={() => { family = ''; }}>Composants</Button>
-          <span class="text-sm">{familyLabel(family)}</span>
-        {:else}
-          <span class="text-sm">Familles</span>
-        {/if}
-      </div>
-      <ElementGallery items={(family ? componentItems() : $libraryItems.filter(item => item.kind === 'folder' && item.path.split('/').length === 2)).map(item => ({ ...item, name: family ? item.name : familyLabel(item.name) }))} onopen={openComponent} />
-    </TabItem>
-    {/if}
-    {#if $accountAdmin}
       <TabItem>
         {#snippet titleSlot()}
           <span class="inline-flex items-center gap-2"><UsersGroupOutline class="h-4 w-4" />Coachs</span>
@@ -890,7 +850,7 @@ import { AdjustmentsHorizontalOutline, CheckOutline, CloseOutline, LayersOutline
       onpointerup={endPreviewDrag}
       onpointercancel={endPreviewDrag}
     >
-      <div class="pitch-stage" style:transform={`translate(${previewX}px, ${previewY}px) scale(${previewZoom})`}>
+      <div class="pitch-stage" use:crisp style:transform={`translate(${previewX}px, ${previewY}px) scale(${previewZoom})`}>
         {#if pitchPreview}{@html pitchPreview}{/if}
       </div>
       <button

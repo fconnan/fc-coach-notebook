@@ -7,7 +7,7 @@ import { blockRank, inheritedValue } from './family';
 import { genreHits, genreOf, plainItems } from './items';
 import { readSchema } from './layout';
 import { parseShare } from './size';
-import { callOf } from './scene';
+import { callOf, formationPlayers, type FormationSide } from './scene';
 import { isSvgTag } from './svgShape';
 import { formatSchema } from './format';
 import type { LibraryEntry, SchemaDoc } from './types';
@@ -111,12 +111,19 @@ function hostSpan(source: string, library: LibraryEntry[]): number {
   return Math.max(Number(known?.width) || Number(frame?.args.width) || 0, Number(known?.length) || Number(frame?.args.length) || 0);
 }
 
-/** Longueur à l’insertion : `insert-length` du grand côté, sinon 3 m. */
-function insertReach(entry: LibraryEntry, source: string, library: LibraryEntry[]): number {
-  const part = parseShare(inheritedValue(entry, libraryMap(library), 'insert-length'));
-  const span = hostSpan(source, library);
-  if (part === undefined || !(span > 0)) return 3;
-  return Math.round(part * span * 100) / 100;
+/** Distance `$preview.p` → `$preview.to`, héritée de la base. */
+function previewSpan(entry: LibraryEntry, library: LibraryEntry[]): number | undefined {
+  const map = libraryMap(library);
+  const start = inheritedValue(entry, map, 'preview-p');
+  const end = inheritedValue(entry, map, 'preview-to');
+  if (!start || !end) return undefined;
+  const reach = Math.hypot(end.x - start.x, end.y - start.y);
+  return reach > 0 ? Math.round(reach * 100) / 100 : undefined;
+}
+
+/** Longueur à l’insertion d’un chemin : distance de preview, sinon 3 m. */
+function insertReach(entry: LibraryEntry, _source: string, library: LibraryEntry[]): number {
+  return previewSpan(entry, library) ?? 3;
 }
 
 function dropAt(source: string, library: LibraryEntry[], view?: { x: number; y: number } | null): { x: number; y: number } {
@@ -273,6 +280,74 @@ function givenArgs(args?: Record<string, string | number>): Record<string, strin
   return out;
 }
 
+export function isFormationCopy(entry: LibraryEntry, library: Map<string, LibraryEntry>): boolean {
+  return genreOf(entry.id, library) === 'formation' && inheritedValue(entry, library, 'insert-by-value') === true;
+}
+
+function playerFallback(library: Map<string, LibraryEntry>): string {
+  const player = library.get('player');
+  return player ? declaredTeam(player) : 'blue';
+}
+
+function resolvedTeam(team: unknown, fallback: string): string {
+  return typeof team === 'string' && team ? team : fallback;
+}
+
+/** Deux camps déjà colorés : l’insertion garde les équipes écrites. */
+export function formationAsksTeam(entry: LibraryEntry, library: LibraryEntry[] | Map<string, LibraryEntry>): boolean {
+  const names = library instanceof Map ? library : libraryMap([entry, ...library]);
+  if (!isFormationCopy(entry, names)) return false;
+  const fallback = playerFallback(names);
+  const teams = new Set<string>();
+  const walk = (items: unknown) => {
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      const call = callOf(item);
+      if (!call) continue;
+      if (genreOf(call.type, names) === 'player') teams.add(resolvedTeam(call.args.team, fallback));
+      walk(call.args.items);
+    }
+  };
+  walk(entry.doc.items);
+  const field = [...teams].filter(team => team !== 'white');
+  return field.length <= 1;
+}
+
+function paintFormationTeam<T extends { args: { team?: unknown } }>(
+  players: T[],
+  team: string,
+  fallback: string
+): T[] {
+  if (!team) return players;
+  const teams = new Set(players.map(player => resolvedTeam(player.args.team, fallback)));
+  if ([...teams].filter(item => item !== 'white').length > 1) return players;
+  return players.map(player => ({ ...player, args: { ...player.args, team } }));
+}
+
+/** Une écriture, avec les références des joueurs réellement ajoutés. */
+export function insertFormation(source: string, entry: LibraryEntry, library: LibraryEntry[], side?: FormationSide, args?: Record<string, string | number>): { source: string; refs: string[] } {
+  const names = libraryMap([entry, ...library]);
+  if (entry.doc.hidden === true || !isFormationCopy(entry, names)) return { source, refs: [] };
+  const host = readSchema(source);
+  const given = givenArgs(args);
+  const team = typeof given.team === 'string' ? given.team : '';
+  const { team: _team, ...place } = given;
+  const players = paintFormationTeam(formationPlayers(host, entry, names, side, place), team, playerFallback(names));
+  if (!players.length) return { source, refs: [] };
+  const refs = (doc: SchemaDoc) => genreHits(doc)
+    .filter(hit => genreOf(callOf(hit.item)?.type || '', names) === 'player').map(hit => hit.ref);
+  const count = refs(host).length;
+  const next = rewrite(source, doc => {
+    const block = ensureBlock(doc, 'player', key => blockRank(key, names));
+    if (!block) return;
+    for (const player of players) {
+      const { name, bare } = callParts(player.id);
+      addEntry(block.seq, name, bare, { ...player.args });
+    }
+  });
+  return { source: next, refs: refs(readSchema(next)).slice(count) };
+}
+
 /** Insère l’élément choisi. Un objet se pose au centre de la zone affichée. */
 export function insertElement(
   source: string,
@@ -283,6 +358,7 @@ export function insertElement(
 ): string {
   if (entry.doc.hidden === true) return source;
   const names = libraryMap([entry, ...library]);
+  if (isFormationCopy(entry, names)) return insertFormation(source, entry, library, undefined, args).source;
   const behavior = behaviorOf(entry.doc, names);
   if (inheritedValue(entry, names, 'unique') === true) {
     return rewrite(source, doc => writeCall(doc, entry.id, library, null, true));

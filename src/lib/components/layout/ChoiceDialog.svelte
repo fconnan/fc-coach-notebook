@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { crisp } from '$lib/schema/crisp';
   import { hexForInput, isColorValue } from '$lib/schema/params';
   import { joinColor, splitColor } from '$lib/schema/color';
+  import { groundColor, libraryFor, previewDraw, previewTheme } from '$lib/schema/scene';
+  import { settings, styledSession } from '$lib/schema/viewStyles';
 
   export type ChoiceTile = {
     id: string;
@@ -93,6 +96,8 @@
   function paintColor() {
     oncolor?.(joinColor(hsvToHex(hue, sat, val), color ? splitColor(color).alpha : 1));
   }
+
+  const thumbFill = $derived(previewDraw(styledSession($settings), previewTheme(undefined, libraryFor('', []), null)).fill);
 
   function clamp01(n: number): number {
     return Math.min(1, Math.max(0, n));
@@ -200,7 +205,7 @@
         {#if oncolor}
           <div class="color">
             {#if preview}
-              <div class="copy">{@html preview}</div>
+              <div class="copy" use:crisp style:background={groundColor(preview) || thumbFill}>{@html preview}</div>
             {/if}
             <div class="picker">
               <div class="field" style:--hue={hue} role="group" aria-label={title} onpointerdown={(event) => dragColor(event, 'field')}>
@@ -216,11 +221,11 @@
           <div class="icons">
             {#each choices as choice (choice.id)}
               <button type="button" class="icon" class:current={choice.current} onclick={() => onchoose(choice.id)}>
-                <span class="glyph" class:folder={choice.folder}>
+                <span class="glyph" class:folder={choice.folder} style:background={choice.preview ? (groundColor(choice.preview) || thumbFill) : undefined}>
                   {#if choice.folder}
                     {choice.label.slice(0, 1).toUpperCase()}
                   {:else if choice.preview}
-                    {@html choice.preview}
+                    <span use:crisp>{@html choice.preview}</span>
                   {:else}
                     <span class="plain">{choice.label}</span>
                   {/if}
@@ -340,7 +345,7 @@
     align-items: center;
     justify-content: center;
     overflow: hidden;
-    background: #166534;
+    background: #72a653;
     color: #fff;
     font-size: 0.8rem;
   }
@@ -367,7 +372,7 @@
     align-items: center;
     justify-content: center;
     overflow: hidden;
-    background: #166534;
+    background: #72a653;
   }
   .copy :global(svg) { display: block; width: 100%; height: 100%; }
   .picker {

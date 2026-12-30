@@ -2,7 +2,7 @@ import type { ActionSpeed } from './play';
 import type { DisplaySize } from './size';
 import type { ParamSession } from './parameters';
 import { readSchema } from './layout';
-import { buildScene, elementKind, elementPicture, elementScene, libraryFor, renderSvg, type PaintMode } from './scene';
+import { buildScene, elementKind, elementPicture, elementScene, libraryFor, previewTheme, renderSvg, type PaintMode } from './scene';
 import type { PlacedTitle } from './title';
 import { readPracticeSchema } from '$lib/workspace/templates';
 import type { LibraryEntry, Scene, SchemaDoc, TrajectorySpec } from './types';
@@ -20,6 +20,16 @@ function withOverlay(doc: SchemaDoc, overlay?: TrajectoryOverlay): SchemaDoc {
     trajectory: { ...doc.trace, ...doc.trajectory, ...overlay.trajectory },
     params: { ...doc.params, ...overlay.params }
   };
+}
+
+/** Le YAML ouvert remplace la copie de bibliothèque, pour que l’aperçu suive la saisie. */
+function withLiveDoc(names: Map<string, LibraryEntry>, doc: SchemaDoc): Map<string, LibraryEntry> {
+  const id = doc.id || '';
+  const current = id ? names.get(id) : undefined;
+  if (!current || current.doc === doc) return names;
+  const next = new Map(names);
+  next.set(id, { ...current, doc });
+  return next;
 }
 
 function resolvePreviewId(library: LibraryEntry[], elementId: string): string {
@@ -82,7 +92,7 @@ async function catalog(given?: LibraryEntry[]): Promise<LibraryEntry[]> {
   return loadLibrary();
 }
 
-export async function liveElementPreview(source: string, elementId = '', mode: PaintMode = 'dark', thumb = false, library?: LibraryEntry[]): Promise<ExercisePreview> {
+export async function liveElementPreview(source: string, elementId = '', mode: PaintMode = 'dark', thumb = false, library?: LibraryEntry[], host?: SchemaDoc | null): Promise<ExercisePreview> {
   library = await catalog(library);
   const doc = readSchema(source);
   if (!doc || typeof doc !== 'object') throw new Error('YAML illisible');
@@ -91,14 +101,18 @@ export async function liveElementPreview(source: string, elementId = '', mode: P
     doc.id = resolved;
     doc.type = elementKind(resolved);
   }
-  const names = libraryFor('components', library);
+  const names = withLiveDoc(libraryFor('components', library), doc);
   const scene = buildScene(doc, names, 0);
+  const paintOf = (fallback: PaintMode) => thumb ? previewTheme(doc, names, host) : fallback;
   return {
     duration: scene.duration,
     measure: measureOf(doc, names),
-    picture: (time, picks, overlay, session, speed, display) => elementPicture(withOverlay(doc, overlay), names, time, Boolean(picks), session, speed, mode, thumb, display),
-    render: (time, picks, overlay, session, speed, display) => elementScene(withOverlay(doc, overlay), names, time, 0, Boolean(picks), session, speed, mode, thumb, display),
-    scene: (time = 0, session, speed, display, paint: PaintMode = mode) => buildScene(doc, names, time, session, speed, paint, thumb, display, paint === 'light')
+    picture: (time, picks, overlay, session, speed, display) => elementPicture(withOverlay(doc, overlay), names, time, Boolean(picks), session, speed, paintOf(mode), thumb, display, host),
+    render: (time, picks, overlay, session, speed, display) => elementScene(withOverlay(doc, overlay), names, time, 0, Boolean(picks), session, speed, paintOf(mode), thumb, display, host),
+    scene: (time = 0, session, speed, display, paint: PaintMode = mode) => {
+      const next = paintOf(paint);
+      return buildScene(doc, names, time, session, speed, next, thumb, display, thumb || next === 'light');
+    }
   };
 }
 

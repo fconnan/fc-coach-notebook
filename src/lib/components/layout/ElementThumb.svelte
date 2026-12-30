@@ -1,13 +1,13 @@
 <script lang="ts">
   import { boundsOf, paintArrow } from '$lib/schema/arrowPaint';
-  import { uiDark } from '$lib/schema/chrome';
   import { applyParams } from '$lib/schema/params';
   import { liveElementPreview } from '$lib/schema/preview';
   import type { ParamSession } from '$lib/schema/parameters';
   import type { DisplaySize } from '$lib/schema/size';
   import { settings, styledSession } from '$lib/schema/viewStyles';
-  import { groundColor, thumbSvg } from '$lib/schema/scene';
-  import { previewGround, readSvg } from '$lib/schema/svg';
+  import { crisp } from '$lib/schema/crisp';
+  import { groundColor, libraryFor, previewDraw, previewTheme, thumbSvg } from '$lib/schema/scene';
+  import { readSvg } from '$lib/schema/svg';
   import { generateTrajectory } from '$lib/trajectory';
 
   let { file, kind }: { file: string; kind: 'yaml' | 'svg' } = $props();
@@ -18,14 +18,13 @@
   $effect(() => {
     const target = file;
     const shape = kind;
-    const mode = $uiDark ? 'dark' : 'light';
     const display = $settings.display;
     const session = styledSession($settings);
     let alive = true;
-    void paint(target, shape, mode, display, session).then(svg => {
+    void paint(target, shape, display, session).then(svg => {
       if (!alive) return;
       markup = svg;
-      ground = previewGround(svg, groundColor(svg));
+      ground = groundColor(svg) || previewDraw(session, previewTheme(undefined, libraryFor('', []), null)).fill;
     });
     return () => { alive = false; };
   });
@@ -47,14 +46,14 @@
     return applyParams(source.replace(/<script\b[\s\S]*?<\/script>/gi, ''), {});
   }
 
-  async function paint(target: string, shape: 'yaml' | 'svg', mode: 'dark' | 'light', display: DisplaySize, session: ParamSession): Promise<string> {
+  async function paint(target: string, shape: 'yaml' | 'svg', display: DisplaySize, session: ParamSession): Promise<string> {
     try {
       const response = await fetch(`/api/elements?file=${encodeURIComponent(target)}`);
       const body = await response.json() as { source?: string };
       if (!response.ok) return '';
       const source = body.source || '';
       if (shape === 'svg') return thumbSvg(drawnSvg(source));
-      const preview = await liveElementPreview(source, target, mode, true);
+      const preview = await liveElementPreview(source, target, 'dark', true);
       return thumbSvg(preview.render(0, false, undefined, session, undefined, display));
     } catch {
       return '';
@@ -63,7 +62,7 @@
 </script>
 
 {#if markup}
-  <span class="draw" style:background={ground || undefined}>{@html markup}</span>
+  <span class="draw" use:crisp style:background={ground || undefined}>{@html markup}</span>
 {/if}
 
 <style>

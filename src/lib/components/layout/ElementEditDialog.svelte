@@ -5,6 +5,7 @@
   import { svgFiles } from '$lib/schema/items';
   import type { LibraryEntry } from '$lib/schema/types';
   import { accountAdmin } from '$lib/workspace/profiles';
+  import { registerEditorGate } from '$lib/workspace/editorLeave';
   import ActionMenu from './ActionMenu.svelte';
   import SchemaEditor, { type SchemaViewControl } from './SchemaEditor.svelte';
   import SvgEditor from './SvgEditor.svelte';
@@ -20,7 +21,9 @@
     onvariant,
     onembed,
     onapply,
-    onlibrary
+    onlibrary,
+    schemaActions = true,
+    pitchDoc = null
   }: {
     open?: boolean;
     id: string;
@@ -30,10 +33,14 @@
     draft?: string;
     library: LibraryEntry[];
     onoriginal: (text: string) => Promise<string | null>;
-    onvariant: (name: string, text: string) => Promise<string | null>;
-    onembed: (text: string) => void;
+    onvariant?: (name: string, text: string) => Promise<string | null>;
+    onembed?: (text: string) => void;
     onapply?: (text: string) => void;
     onlibrary?: () => void | Promise<void>;
+    /** Hors schéma : masquer variante, intégration et appliquer. */
+    schemaActions?: boolean;
+    /** Schéma hôte, pour le fond du pitch pendant l’édition. */
+    pitchDoc?: import('$lib/schema/types').SchemaDoc | null;
   } = $props();
 
   let clone = $state('');
@@ -125,6 +132,15 @@
     if (tab !== 'yaml' && !drawings.includes(tab)) tab = 'yaml';
   });
 
+  $effect(() => {
+    if (!open) return;
+    return registerEditorGate({
+      dirty: () => dirty,
+      save,
+      discard: () => { clone = disk; }
+    });
+  });
+
   async function releaseSvg(): Promise<boolean> {
     if (tab === 'yaml') return true;
     return (await svgEditor?.leave()) ?? true;
@@ -156,15 +172,28 @@
     return text.replace(/\r\n/g, '\n').replace(/\n+$/, '') + '\n';
   }
 
-  async function original() {
-    if (blocked) return;
+  async function original(): Promise<boolean> {
+    if (blocked) return false;
     busy = true;
     note = '';
     try {
       note = await onoriginal(stored(clone)) || '';
-      if (!note) disk = clone;
+      if (note) return false;
+      disk = clone;
+      return true;
+    } finally {
+      busy = false;
     }
-    finally { busy = false; }
+  }
+
+  async function save(): Promise<boolean> {
+    if (kind === 'group') {
+      if (blocked) return false;
+      apply();
+      return true;
+    }
+    if (!dirty) return true;
+    return original();
   }
 
   function askVariant() {
@@ -178,13 +207,13 @@
     if (blocked || !variantName.trim()) return;
     busy = true;
     note = '';
-    try { note = await onvariant(variantName.trim(), stored(clone)) || ''; }
+    try { note = await onvariant?.(variantName.trim(), stored(clone)) || ''; }
     finally { busy = false; }
   }
 
   function embed() {
     if (blocked) return;
-    onembed(stored(clone));
+    onembed?.(stored(clone));
   }
 
   function apply() {
@@ -209,7 +238,7 @@
         </div>
         <p class="edit-status">{yamlFault || note}</p>
         <div class="edit-actions">
-          <Button class="bar-icon" color="brand" disabled={!canWrite} aria-label="Sauver" title={kind === 'group' ? 'Appliquer au schéma' : `Sauver. Écrire le fichier d’origine change tous les schémas qui utilisent ${id}.`} onclick={() => { if (kind === 'group') apply(); else void original(); }}>
+          <Button class="bar-icon" color="brand" disabled={!canWrite} aria-label="Sauver" title={kind === 'group' ? 'Appliquer au schéma' : `Sauver. Écrire le fichier d’origine change tous les schémas qui utilisent ${id}.`} onclick={() => { void save(); }}>
             <FloppyDiskOutline class="h-4 w-4" />
           </Button>
           <ActionMenu>
@@ -236,13 +265,13 @@
                 {/if}
               </button>
             {/if}
-            {#if kind !== 'group' && $accountAdmin}
+            {#if schemaActions && kind !== 'group' && $accountAdmin}
               <button type="button" role="menuitem" disabled={blocked} onclick={askVariant}>
                 <FileCopyOutline class="h-4 w-4 shrink-0" />
                 Enregistrer une variante…
               </button>
             {/if}
-            {#if kind !== 'group'}
+            {#if schemaActions && kind !== 'group'}
               <button type="button" role="menuitem" disabled={blocked} onclick={embed}>Intégrer au schéma</button>
             {/if}
           </ActionMenu>
@@ -281,6 +310,7 @@
           element
           elementId={kind === 'group' ? '' : id}
           hosted
+          {pitchDoc}
           bar={false}
           bind:control={schemaView}
           pane={view}

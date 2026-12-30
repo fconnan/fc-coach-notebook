@@ -160,7 +160,7 @@ const gate: LibraryEntry = {
   type: 'setup',
   dir: 'elements/setups',
   file: 'gate.yaml',
-  doc: { insert: 'path', 'insert-length': '8%' },
+  doc: { insert: 'path', 'preview-p': { x: 1, y: 1.5 }, 'preview-to': { x: 5, y: 1.5 } },
   svgs: []
 };
 const placedGate = parse(insertElement(source, gate, [], { x: 4, y: 6, span: 10 })) as {
@@ -168,7 +168,7 @@ const placedGate = parse(insertElement(source, gate, [], { x: 4, y: 6, span: 10 
 };
 assert.equal(placedGate.items[0].setup[0].gate.p.x, 4);
 assert.equal(placedGate.items[0].setup[0].gate.p.y, 6);
-assert.equal(placedGate.items[0].setup[0].gate.to.x, 7);
+assert.equal(placedGate.items[0].setup[0].gate.to.x, 8);
 assert.equal(placedGate.items[0].setup[0].gate.to.y, 6);
 
 const loose: LibraryEntry = { ...gate, id: 'setup.note', doc: { insert: 'group' } };
@@ -199,14 +199,14 @@ const pass: LibraryEntry = {
   type: 'arrow',
   dir: 'elements/arrows',
   file: 'arrow.pass.yaml',
-  doc: { insert: 'path', 'insert-length': '12%' },
+  doc: { insert: 'path', 'preview-p': { x: 1, y: 1 }, 'preview-to': { x: 7, y: 1 } },
   svgs: []
 };
 const wide = 'version: fccn-schema:1\nparams:\n  - $size: { width: 105, length: 68 }\nitems: []\n';
 const shot = parse(insertElement(wide, pass, [])) as {
   items: Array<{ arrow: Array<{ pass: { p: { x: number }; to: { x: number } } }> }>;
 };
-assert.equal(Math.round((shot.items[0].arrow[0].pass.to.x - shot.items[0].arrow[0].pass.p.x) * 10) / 10, 12.6);
+assert.equal(Math.round((shot.items[0].arrow[0].pass.to.x - shot.items[0].arrow[0].pass.p.x) * 10) / 10, 6);
 
 const ladder: LibraryEntry = {
   id: 'equipement.ladder',

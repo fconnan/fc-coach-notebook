@@ -4,6 +4,9 @@
   import type { Component } from 'svelte';
   import type { ShortcutPick } from '$lib/schema/inspectorBuild';
   import type { ShapeStyle } from '$lib/schema/shapeStyle';
+  import { crisp } from '$lib/schema/crisp';
+  import { groundColor, libraryFor, previewDraw, previewTheme } from '$lib/schema/scene';
+  import { settings, styledSession } from '$lib/schema/viewStyles';
   import InspectorField from './InspectorField.svelte';
   import InspectorGroup from './InspectorGroup.svelte';
   import StyleList from './StyleList.svelte';
@@ -31,6 +34,7 @@
   let root = $state<HTMLDivElement | null>(null);
   let open = $state('');
   let mark = '';
+  const thumbFill = $derived(previewDraw(styledSession($settings), previewTheme(undefined, libraryFor('', []), null)).fill);
 
   $effect(() => {
     const next = `${kind}\0${picks.map(item => item.id).join('\0')}`;
@@ -164,7 +168,7 @@
               <span class="glyph" class:off={shown.off}><Icon /></span>
             {/if}
           {:else if shown.preview}
-            <span class="preview" class:token={pick.id === 'param:team'}>{@html shown.preview}</span>
+            <span class="preview" class:token={pick.id === 'param:team'} use:crisp style:background={groundColor(shown.preview) || thumbFill}>{@html shown.preview}</span>
           {:else}
             <span class="mark" class:off={shown.off}>{shown.text}</span>
           {/if}

@@ -116,7 +116,8 @@ assert.equal(params?.groups[0]?.fields[0]?.value, 'false');
 assert.equal(params?.groups[1]?.fields[0]?.id, 'engine:display.numbers');
 assert.equal(params?.groups[1]?.fields[0]?.value, 'true');
 assert.equal(params?.groups[1]?.title, 'Joueurs');
-assert.equal(page.tabs.some(tab => tab.label === 'Défauts'), false);
+assert.equal(page.tabs.some(tab => tab.label === 'Défauts'), true);
+assert.equal(page.tabs.find(tab => tab.label === 'Défauts')?.groups.some(group => group.id === 'factors'), true);
 assert.ok(page.tabs.some(tab => tab.label === 'Vitesses'));
 assert.equal(page.tabs.some(tab => tab.label === 'Moteur'), false);
 
@@ -135,8 +136,8 @@ const named = buildInspector({
   }
 });
 const defaults = named.tabs.find(tab => tab.label === 'Défauts');
-assert.deepEqual(defaults?.groups.map(group => group.title), ['Terrains', 'Joueur', 'Ballon']);
-assert.deepEqual(defaults?.groups.map(group => group.id), ['pitches', 'defaults-player', 'defaults-equipement.ball']);
+assert.deepEqual(defaults?.groups.map(group => group.title), ['Terrains', 'Joueur', 'Ballon', 'Facteurs']);
+assert.deepEqual(defaults?.groups.map(group => group.id), ['pitches', 'defaults-player', 'defaults-equipement.ball', 'factors']);
 
 const drawn = buildInspector({
   ...blank,
@@ -146,5 +147,18 @@ const drawn = buildInspector({
 });
 assert.equal(drawn.tabs[0]?.id, 'style');
 assert.equal(drawn.tabs.some(tab => tab.id === 'params'), false);
+
+const player = buildInspector({
+  ...blank,
+  page: false,
+  label: 'Joueur',
+  params: [
+    { key: 'lines', names: [], current: '2', number: true },
+    { key: 'team', names: ['blue'], current: 'blue' }
+  ]
+});
+const playerParams = player.tabs.find(tab => tab.id === 'params')?.groups;
+assert.deepEqual(playerParams?.map(group => group.id), ['object-params', 'bands']);
+assert.deepEqual(playerParams?.[0]?.fields.map(field => field.id), ['name', 'ball', 'param:team']);
 
 console.log('settings inspector ok');

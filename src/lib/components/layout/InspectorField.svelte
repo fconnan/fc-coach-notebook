@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { crisp } from '$lib/schema/crisp';
   import { DISPLAY_FACTORS } from '$lib/schema/parameters';
-  import { groundColor, previewBox } from '$lib/schema/scene';
-  import { previewGround } from '$lib/schema/svg';
+  import { groundColor, libraryFor, previewBox, previewDraw, previewTheme } from '$lib/schema/scene';
+  import { settings, styledSession } from '$lib/schema/viewStyles';
   import { listToken, parseNumbers } from '$lib/schema/parameters';
   import type { InspectorField } from './inspector';
   import ColorPick from './ColorPick.svelte';
@@ -33,6 +34,7 @@
   });
 
   let card = $state<{ label: string; html: string; left: number; top: number; width: number; height: number } | null>(null);
+  const thumbFill = $derived(previewDraw(styledSession($settings), previewTheme(undefined, libraryFor('', []), null)).fill);
 
   function showCard(event: MouseEvent, label: string, html: string) {
     const node = event.currentTarget;
@@ -192,7 +194,7 @@
             onmouseleave={hideCard}
             onclick={() => onfield(field.id, option.value, false)}
           >
-            {#if option.preview}<span class="mini">{@html option.preview}</span>{/if}
+            {#if option.preview}<span class="mini" use:crisp style:background={groundColor(option.preview) || thumbFill}>{@html option.preview}</span>{/if}
             <span class="caption">{option.label || 'Défaut'}</span>
           </button>
         {/each}
@@ -218,7 +220,7 @@
 {/if}
 {#if card}
   <div class="card" style:left="{card.left}px" style:top="{card.top}px" style:width="{card.width}px">
-    <div class="card-preview" style:height="{card.height}px" style:background={previewGround(card.html, groundColor(card.html)) || undefined}>{@html card.html}</div>
+    <div class="card-preview" use:crisp style:height="{card.height}px" style:background={groundColor(card.html) || thumbFill}>{@html card.html}</div>
     <div class="card-label">{card.label}</div>
   </div>
 {/if}

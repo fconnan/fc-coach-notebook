@@ -7,8 +7,10 @@
     closeEvaluation, openArea, openCoach, openDoor, openEvaluation, openNavChild, openNavItem, openSeasonDate, showCoachHome, showExercise, showHome, showPractice, showSeanceScreen
   } from '$lib/workspace/state';
   import { WORKSPACE_DOORS, elementRel, findCategory, type WorkspaceArea, type WorkspaceDoor } from '$lib/workspace/catalog';
+  import { categoryTitle } from '$lib/workspace/componentCatalog';
+  import { palette } from '$lib/schema/viewStyles';
   import { currentAddress, parseAddress } from '$lib/workspace/address';
-  import { directory } from '$lib/workspace/profiles';
+  import { accountAdmin, directory } from '$lib/workspace/profiles';
 import { longFrenchDate } from '$lib/workspace/calendar';
   import { addBookmark, bookmarks, removeBookmark } from '$lib/stores/bookmarks';
   import { Select } from 'flowbite-svelte';
@@ -74,7 +76,7 @@ import { longFrenchDate } from '$lib/workspace/calendar';
         key: 'door',
         label: 'Porte',
         value: address.door,
-        choices: WORKSPACE_DOORS.map(item => ({ value: item.id, label: item.label })),
+        choices: WORKSPACE_DOORS.filter(item => item.id !== 'elements' || $accountAdmin).map(item => ({ value: item.id, label: item.label })),
         change: (value) => { void openDoor(value as WorkspaceDoor); }
       });
       const labels = address.door === 'elements'
@@ -104,7 +106,7 @@ import { longFrenchDate } from '$lib/workspace/calendar';
       key: 'door',
       label: 'Porte',
       value: openedDoorId,
-      choices: WORKSPACE_DOORS.map(item => ({ value: item.id, label: item.label })),
+      choices: WORKSPACE_DOORS.filter(item => item.id !== 'elements' || $accountAdmin).map(item => ({ value: item.id, label: item.label })),
       change: (value) => { void openDoor(value as WorkspaceDoor); }
     }, $navCoach ? () => showCoachHome() : undefined, $navCoach ? `Revenir à ${coachLabel}` : undefined);
     if ($navArea && door.children.length > 1) {
@@ -200,7 +202,7 @@ import { longFrenchDate } from '$lib/workspace/calendar';
         const value = parts.slice(0, index + 1).join('/');
         const current = $libraryItems.find(item => elementRel(item.path) === value);
         const back = () => openNavItem(parent);
-        const backLabel = parent ? `Revenir à ${parts[index - 1]}` : 'Revenir à Éléments';
+        const backLabel = parent ? `Revenir à ${parts[index - 1]}` : 'Revenir à Composants';
         if (current && current.kind !== 'folder') {
           const choices = $libraryItems
             .filter(item => item.kind !== 'folder' && elementRel(item.path).split('/').slice(0, -1).join('/') === parent)
@@ -217,11 +219,11 @@ import { longFrenchDate } from '$lib/workspace/calendar';
         }
         const choices = $libraryItems
           .filter(item => item.kind === 'folder' && elementRel(item.path).split('/').slice(0, -1).join('/') === parent)
-          .map(item => ({ value: elementRel(item.path), label: item.name }))
+          .map(item => ({ value: elementRel(item.path), label: categoryTitle(item.name, $palette) }))
           .sort((a, b) => a.label.localeCompare(b.label, 'fr'));
         add({
           key: value,
-          label: 'Dossier',
+          label: 'Catégorie',
           value,
           choices,
           change: (next) => { void openNavItem(next); }

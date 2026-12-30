@@ -82,7 +82,7 @@ function doorPath(target: AddressTarget): string {
     return `/${parts.join('/')}`;
   }
   if (target.door === 'elements') {
-    return target.item ? `/settings/components/${target.item}` : '/settings/components';
+    return target.item ? `/components/${target.item}` : '/components';
   }
   const parts: string[] = [target.door];
   if (target.area) {

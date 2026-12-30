@@ -32,7 +32,9 @@ assert.equal(player?.exercise, '2026-10-01');
 assert.equal(addressPath(player!), '/seasons/2026-2027/u14g/players/ilan/2026-10-01');
 
 const kit = parseAddress('/elements/equipment/ball');
-assert.equal(addressPath(kit!), '/settings/components/equipment/ball');
+assert.equal(addressPath(kit!), '/components/equipment/ball');
+assert.equal(addressPath(parseAddress('/components')!), '/components');
+assert.equal(addressPath(parseAddress('/components/equipment')!), '/components/equipment');
 
 const settings = parseAddress('/settings');
 assert.equal(settings?.settings, true);
@@ -56,7 +58,8 @@ assert.equal(addressPath(coachLibrary!), '/home/pierre-connan/library/phase');
 const component = parseAddress('/settings/components/equipment/ball');
 assert.equal(component?.door, 'elements');
 assert.equal(component?.item, 'equipment/ball');
-assert.equal(addressPath(component!), '/settings/components/equipment/ball');
+assert.equal(addressPath(component!), '/components/equipment/ball');
+assert.equal(addressPath(parseAddress('/components/equipment/ball')!), '/components/equipment/ball');
 
 const phases = [{ id: 'phase-uuid', name: 'S’opposer à la progression' }];
 assert.equal(slugOf(phases, 'phase-uuid'), 's-opposer-a-la-progression');

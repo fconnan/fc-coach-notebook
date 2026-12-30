@@ -27,7 +27,17 @@ const library = new Map<string, LibraryEntry>([
     parameters: [{ 'surface.x': -20.16 }, { 'surface.w': 40.32 }, { 'surface.h': 16.5 }],
     items: [{ svg: { path: 'half-defense.svg' } }, { 'object.goal': { x: 0, y: 0 } }]
   }, [{ when: {}, markup: '<rect/>', viewBox: '-36 -54.5 72 56.5' }]),
-  entry('pitch.half-attack', { items: [{ 'pitch.half-defense': { mirror: true } }] }),
+  entry('pitch.half-attack', {
+    frame: true,
+    box: 'full',
+    'inherit-origin': true,
+    insert: 'field',
+    width: 68,
+    length: 52.5,
+    origin: { x: 34, y: 52.5 },
+    parameters: [{ 'surface.x': -20.16 }, { 'surface.y': -16.5 }, { 'surface.w': 40.32 }, { 'surface.h': 16.5 }],
+    items: [{ svg: { path: 'half-defense.svg' } }, { 'object.goal': { x: 0, y: 0, angle: 180 } }]
+  }, [{ when: {}, markup: '<rect/>', viewBox: '-36 -54.5 72 56.5' }]),
   entry('pitch.full', {
     frame: true,
     box: 'full',
@@ -63,7 +73,6 @@ const attack = buildScene(library.get('pitch.half-attack')!.doc, library, 0, 0);
 assert.deepEqual(attack.marks.map(mark => [mark.x, mark.y, mark.angle]), [[0, 0, 180]]);
 assert.equal(attack.pitchX, 34);
 assert.equal(attack.pitchY, 52.5);
-assert.match(attack.drawing, /viewBox="-34 -52\.5 68 52\.5"[^>]*><g transform="translate\(0 -52\.5\) scale\(1 -1\)">/);
 
 const full = goals(library.get('pitch.full')!.doc);
 assert.deepEqual(full, [{ x: 0, y: -52.5, angle: 0 }, { x: 0, y: 52.5, angle: 180 }]);

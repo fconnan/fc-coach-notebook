@@ -29,6 +29,7 @@ export const ENGINE_PATHS: EnginePath[] = [
   { category: 'insert', field: 'kind', internal: 'insert', overridable: false, legacy: 'insert' },
   { category: 'insert', field: 'length', internal: 'insert-length', overridable: false, legacy: 'insert-length' },
   { category: 'insert', field: 'unique', internal: 'unique', overridable: false, legacy: 'unique' },
+  { category: 'insert', field: 'by-value', internal: 'insert-by-value', overridable: false, legacy: '' },
   { category: 'size', field: 'width', internal: 'width', overridable: false, legacy: 'width' },
   { category: 'size', field: 'length', internal: 'length', overridable: false, legacy: 'length' },
   { category: 'size', field: 'fit', internal: 'fit', overridable: true, legacy: 'fit' },
@@ -64,7 +65,9 @@ export const ENGINE_PATHS: EnginePath[] = [
   { category: 'display', field: 'numbers', internal: 'numbers', overridable: false, legacy: '' },
   { category: 'preview', field: 'width', internal: 'preview-w', overridable: true, legacy: '' },
   { category: 'preview', field: 'height', internal: 'preview-h', overridable: true, legacy: '' },
-  { category: 'preview', field: 'length', internal: 'preview-l', overridable: true, legacy: '' },
+  { category: 'preview', field: 'p', internal: 'preview-p', overridable: true, legacy: '' },
+  { category: 'preview', field: 'to', internal: 'preview-to', overridable: true, legacy: '' },
+  { category: 'preview', field: 'scale', internal: 'preview-scale', overridable: true, legacy: '' },
   { category: 'block', field: 'order', internal: 'block-order', overridable: false, legacy: '' },
   { category: 'block', field: 'group', internal: 'block-group', overridable: false, legacy: '' },
   { category: 'block', field: 'draw', internal: 'block-draw', overridable: false, legacy: '' }
@@ -180,6 +183,16 @@ function readHead(raw: Record<string, unknown>): Partial<SchemaDoc> {
   return out as Partial<SchemaDoc>;
 }
 
+function readMeterPoint(value: unknown, written: string): { x: number; y: number } {
+  if (!isRecord(value)) throw new SchemaLayoutError(`${written} doit être un point { x, y }`);
+  const x = value.x;
+  const y = value.y;
+  if (typeof x !== 'number' || !Number.isFinite(x) || typeof y !== 'number' || !Number.isFinite(y)) {
+    throw new SchemaLayoutError(`${written} doit être un point { x, y }`);
+  }
+  return { x, y };
+}
+
 function readSpeed(value: unknown): NonNullable<SchemaDoc['speed']> {
   if (!isRecord(value)) throw new SchemaLayoutError('$action.speed doit être un groupe');
   const speed: NonNullable<SchemaDoc['speed']> = {};
@@ -222,6 +235,9 @@ function assignEngine(out: Record<string, unknown>, spec: EnginePath, value: unk
   if (spec.internal === 'mode' && value !== 'dark' && value !== 'light') {
     throw new SchemaLayoutError('$render.theme vaut dark ou light');
   }
+  if (spec.internal === 'insert-by-value' && typeof value !== 'boolean') {
+    throw new SchemaLayoutError('$insert.by-value vaut true ou false');
+  }
   if (spec.internal === 'speed') {
     out.speed = readSpeed(value);
     return;
@@ -235,8 +251,12 @@ function assignEngine(out: Record<string, unknown>, spec: EnginePath, value: unk
   if (spec.internal === 'pivot' && value !== 0 && value !== 270) {
     throw new SchemaLayoutError('$view.pivot vaut 0 ou 270');
   }
-  if ((spec.internal === 'display-w' || spec.internal === 'display-h' || spec.internal === 'preview-w' || spec.internal === 'preview-h' || spec.internal === 'preview-l') && (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)) {
+  if ((spec.internal === 'display-w' || spec.internal === 'display-h' || spec.internal === 'preview-w' || spec.internal === 'preview-h' || spec.internal === 'preview-scale') && (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)) {
     throw new SchemaLayoutError(`${written} doit être un nombre positif`);
+  }
+  if (spec.internal === 'preview-p' || spec.internal === 'preview-to') {
+    out[spec.internal] = readMeterPoint(value, written);
+    return;
   }
   if (spec.internal === 'band' && (typeof value !== 'number' || !Number.isInteger(value))) {
     throw new SchemaLayoutError('$layer.band est un entier');
@@ -364,6 +384,12 @@ function readParams(value: unknown): Partial<SchemaDoc> {
     }
     if (key === '$base' || key === '$hidden' || key === '$toolbar') {
       readFamily(out, key, item);
+      continue;
+    }
+    if (key === '$display' && isRecord(item) && 'factor' in item) {
+      addParams(parameters, seen, '$display.factor', item.factor);
+      const { factor: _factor, ...rest } = item;
+      if (Object.keys(rest).length) readCategory('display', rest, 'params', false, out);
       continue;
     }
     if (key.startsWith('$')) {

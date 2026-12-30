@@ -619,13 +619,31 @@ export function displayFactor(doc: SchemaDoc | null | undefined, category: strin
   return undefined;
 }
 
+/** Facteur global du schéma, écrit `$display.factor`. Absent ou 1 : aucun changement. */
+export function schemaFactor(doc: SchemaDoc | null | undefined): number | undefined {
+  for (const item of doc?.parameters || []) {
+    if (!item || typeof item !== 'object') continue;
+    const step = factorStep((item as Record<string, unknown>)['$display.factor']);
+    if (step !== undefined && step !== 1) return step;
+  }
+  return undefined;
+}
+
+/** Écrit ou retire `$display.factor`. 1 et une valeur vide retirent la clé. */
+export function writeSchemaFactor(source: string, value: string): string {
+  return writeFactorKey(source, '$display.factor', value);
+}
+
 /** Écrit ou retire `category.$display.factor`. 1 et une valeur vide retirent la clé. */
 export function writeDisplayFactor(source: string, category: string, value: string): string {
   if (!/^[\w.-]+$/.test(category)) return source;
+  return writeFactorKey(source, `${category}.$display.factor`, value);
+}
+
+function writeFactorKey(source: string, dotted: string, value: string): string {
   const trimmed = value.trim();
   const step = trimmed ? factorStep(trimmed) : 1;
   if (trimmed && step === undefined) return source;
-  const dotted = `${category}.$display.factor`;
   const doc = parseDocument(source);
   if (doc.errors.length || !isMap(doc.contents)) return source;
   let params = doc.contents.get('params', true);

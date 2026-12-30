@@ -129,7 +129,7 @@ import ElementThumb from './ElementThumb.svelte';
     overflow: hidden;
     border: 1px solid #e5e7eb;
     border-radius: var(--radius-base);
-    background: #f4f5f7;
+    background: #72a653;
   }
   .mark {
     position: absolute;
@@ -147,7 +147,6 @@ import ElementThumb from './ElementThumb.svelte';
   }
   :global(html.dark) .frame {
     border-color: #374151;
-    background: #1f2937;
   }
   .thumb:hover .frame,
   .thumb:focus-visible .frame { border-color: var(--color-brand); }

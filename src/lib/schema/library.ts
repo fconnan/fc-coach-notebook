@@ -27,8 +27,8 @@ interface RawElement {
 
 const SKIP_PARAM = new Set([
   'path', 'name', 'title', 'x', 'y', 'w', 'h', 'p', 's', 'r', 'c',
-  'unit', 'angle', 'player', 'width', 'length', 'margin', 'padding', 'mirror', 'rotate', 'fit', 'fixed',
-  'min', 'real-w', 'real-h', 'display-w', 'display-h', 'preview-w', 'preview-h', 'preview-l', 'stretch-x', 'stretch-y', 'upright', 'unique',
+  'unit', 'angle', 'player', 'width', 'length', 'margin', 'padding', 'rotate', 'fit', 'fixed',
+  'min', 'real-w', 'real-h', 'display-w', 'display-h', 'preview-w', 'preview-h', 'preview-p', 'preview-to', 'preview-scale', 'stretch-x', 'stretch-y', 'upright', 'unique',
   'frame', 'fill', 'box', 'inherit-origin', 'around', 'wash', 'actor', 'insert', 'trace', 'trajectory', 'id', 'head', 'curve', 'motif',
   'style', 'mode', 'insert-length',
   'items', 'shape', 'formation', 'zone', 'boundary', 'pitch'

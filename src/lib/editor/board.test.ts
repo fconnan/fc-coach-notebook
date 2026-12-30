@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { coverScale, fileFrame, fitCamera, fitExtent, fitView, formatMeter, limitPan, panByScreen, perspectiveDepth, planeOnLens, projectView, schemaFrame, showsSolid, svgPoint, unprojectView, viewOf, wheelPixels, worldOnPlane, worldPoint, zoomAbout } from './board';
+import { canonicalPoint, coverScale, displayPoint, fieldLength, fileFrame, fitCamera, fitExtent, fitView, formatMeter, limitPan, panByScreen, perspectiveDepth, planeOnLens, projectView, reframeCamera, schemaAxes, schemaFrame, showsSolid, svgPoint, unprojectView, viewOf, wheelPixels, worldOnPlane, worldPoint, zoomAbout } from './board';
 
-const schema = schemaFrame({
+const flatFrame = schemaFrame({
   hasAttribute: () => true,
   dataset: { left: '2', top: '3', length: '10' }
 } as unknown as SVGSVGElement);
-assert.ok(schema);
+assert.ok(flatFrame);
+const schema = flatFrame;
 assert.deepEqual(svgPoint(schema, 4, 6), { x: 6, y: 7 });
 assert.deepEqual(worldPoint(schema, 6, 7), { x: 4, y: 6 });
 
@@ -15,6 +16,30 @@ assert.equal(box.width, 10);
 assert.equal(box.height, 8);
 assert.equal(box.x, 1);
 assert.equal(box.y, 3);
+
+// Canonical field: 70×40 m with left/top/bottom margins 2/3/5.
+const rotatedRoot = {
+  hasAttribute: (name: string) => name === 'data-left',
+  dataset: { left: '5', top: '2', width: '40', length: '70', fieldTurn: '90' }
+} as unknown as SVGSVGElement;
+const rotated = schemaFrame(rotatedRoot);
+const axes = schemaAxes(rotatedRoot);
+assert.ok(rotated && axes);
+assert.equal(fieldLength(axes), 40);
+assert.deepEqual(svgPoint(rotated, 0, 0), { x: 5, y: 72 });
+assert.deepEqual(svgPoint(rotated, 40, 70), { x: 45, y: 2 });
+for (const at of [{ x: 0, y: 0 }, { x: 14, y: 31 }, { x: 70, y: 40 }, { x: -3, y: 42 }]) {
+  const display = displayPoint(axes, at);
+  const svg = svgPoint(rotated, display.x, display.y);
+  // The canonical SVG point is (2 + x, 43 - y); the outer turn is (48 - svgY, svgX).
+  assert.deepEqual(svg, { x: 5 + at.y, y: 2 + at.x });
+  assert.deepEqual(canonicalPoint(axes, worldPoint(rotated, svg.x, svg.y)), at);
+}
+const defaultAxes = { width: 70, length: 40, turn: 0 } as const;
+const rotatedCamera = reframeCamera({ worldX: 14, worldY: 31, ppm: 10 }, defaultAxes, axes);
+assert.deepEqual(rotatedCamera, { worldX: 31, worldY: 56, ppm: 10 });
+assert.deepEqual(reframeCamera(rotatedCamera, axes, defaultAxes), { worldX: 14, worldY: 31, ppm: 10 });
+assert.deepEqual(reframeCamera(rotatedCamera, axes, { ...axes, length: 80 }), { worldX: 31, worldY: 66, ppm: 10 });
 
 const file = fileFrame({
   getAttribute(name: string) {
@@ -68,6 +93,18 @@ const tiltedSpot = projectView(40, 70, 200, 100, tilted);
 const tiltedBack = unprojectView(tiltedSpot.x, tiltedSpot.y, 200, 100, tilted);
 assert.ok(Math.abs(tiltedBack.x - 40) < 1e-6);
 assert.ok(Math.abs(tiltedBack.y - 70) < 1e-6);
+
+// The same projection pipeline serves title anchors and pointer edits under perspective.
+const anchor = { x: 16, y: 27 };
+const display = displayPoint(axes, anchor);
+const cover = coverScale(200, 100, tilted);
+const rotatedBox = viewOf(rotated, rotatedCamera, 200 * cover, 100 * cover);
+const plane = planeOnLens(rotated, rotatedBox, 200, 100, display.x, display.y, cover);
+const pixel = projectView(plane.x, plane.y, 200, 100, tilted);
+const unprojected = unprojectView(pixel.x, pixel.y, 200, 100, tilted);
+const pointer = canonicalPoint(axes, worldOnPlane(rotated, rotatedBox, 200, 100, unprojected.x, unprojected.y, cover));
+assert.ok(Math.abs(pointer.x - anchor.x) < 1e-6);
+assert.ok(Math.abs(pointer.y - anchor.y) < 1e-6);
 
 const turned = fitView(schema, { minX: 0, minY: 0, maxX: 10, maxY: 4 }, 200, 100, pose, 0);
 assert.ok(turned);

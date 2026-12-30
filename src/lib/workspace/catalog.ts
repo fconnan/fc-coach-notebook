@@ -29,11 +29,18 @@ export const WORKSPACE_DOORS: {
     children: [
       { id: 'seasons', label: 'Séances' }
     ]
+  },
+  {
+    id: 'elements',
+    label: 'Composants',
+    line: 'Objets du panneau Composants, partagés par tous les coachs.',
+    children: []
   }
 ];
 
 export function doorOf(area: WorkspaceArea | ''): WorkspaceDoor | '' {
   if (area === 'themes') return 'repertoire';
+  if (area === 'elements') return 'elements';
   return WORKSPACE_DOORS.find(door => door.children.some(child => child.id === area))?.id || '';
 }
 
@@ -204,9 +211,11 @@ export interface LibraryItem {
   kind: LibraryFileKind;
 }
 
-/** Chemin sous `elements/`, sans le préfixe. */
+/** Chemin sous `components/` ou `elements/`, sans le préfixe. */
 export function elementRel(path: string): string {
-  return path.startsWith('elements/') ? path.slice('elements/'.length) : path;
+  if (path.startsWith('elements/')) return path.slice('elements/'.length);
+  if (path.startsWith('components/')) return path.slice('components/'.length);
+  return path;
 }
 
 /** Famille d'un fichier : `sample` pour `sample.zones` ou `sample.zones.yaml`, `arrow` pour `arrow.svg`. */

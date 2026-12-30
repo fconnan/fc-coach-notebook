@@ -1,12 +1,12 @@
 <script lang="ts">
   import { Button, Label, Modal, Select } from 'flowbite-svelte';
   import { childFolders, folderEntries } from '$lib/schema/assist';
-  import { uiDark } from '$lib/schema/chrome';
   import { paramChoices } from '$lib/schema/parameters';
-  import { callPreview, libraryFor } from '$lib/schema/scene';
+  import { crisp } from '$lib/schema/crisp';
+  import { callPreview, libraryFor, previewDraw, previewTheme } from '$lib/schema/scene';
   import { toolbarTiles } from '$lib/schema/toolbar';
   import type { LibraryEntry } from '$lib/schema/types';
-  import { settings, type ToolbarCall, type ToolbarCategory } from '$lib/schema/viewStyles';
+  import { settings, styledSession, type ToolbarCall, type ToolbarCategory } from '$lib/schema/viewStyles';
   import { familyLabel } from '$lib/workspace/catalog';
 
   let {
@@ -27,6 +27,7 @@
 
   const browseFolders = $derived(browse ? childFolders(library, browseDir) : []);
   const browseEntries = $derived(browse ? folderEntries(library, browseDir) : []);
+  const thumbFill = $derived(previewDraw(styledSession($settings), previewTheme(undefined, libraryFor('', library))).fill);
   const pendingChoices = $derived(pending ? paramChoices(pending, library) : []);
 
   function varyNames(names: string[]): string[] {
@@ -102,7 +103,7 @@
 
   function tilesOf(category: ToolbarCategory) {
     if (!category.items.length) return [];
-    return toolbarTiles(category, library, $uiDark ? 'dark' : 'light', $settings.display);
+    return toolbarTiles(category, library, 'dark', $settings.display, styledSession($settings));
   }
 
   function writeItems(index: number, items: ToolbarCall[]) {
@@ -181,7 +182,7 @@
   }
 
   function glyphOf(entry: LibraryEntry): string {
-    return callPreview(entry.id, { x: 0, y: 0 }, libraryFor('', library), $uiDark ? 'dark' : 'light', $settings.display);
+    return callPreview(entry.id, { x: 0, y: 0 }, libraryFor('', library), 'dark', $settings.display, true, styledSession($settings));
   }
 
   function entryLabel(entry: LibraryEntry) {
@@ -209,7 +210,7 @@
       {/if}
       {#each tilesOf(category) as tile, item (`${tile.element}:${item}`)}
         <div class="item">
-          <span class="glyph">{#if tile.preview}{@html tile.preview}{/if}</span>
+          <span class="glyph" use:crisp style:background={thumbFill}>{#if tile.preview}{@html tile.preview}{/if}</span>
           <input aria-label="Libellé" placeholder={tile.fallback} value={tile.name} onchange={(event) => setItemName(index, item, event.currentTarget.value)} />
           <button type="button" aria-label="Monter" disabled={item === 0} onclick={() => moveItem(index, item, -1)}>↑</button>
           <button type="button" aria-label="Descendre" disabled={item === category.items.length - 1} onclick={() => moveItem(index, item, 1)}>↓</button>
@@ -260,7 +261,7 @@
       <div class="icons">
         {#each browseEntries as entry (entry.id)}
           <button type="button" class="icon" onclick={() => pickEntry(entry)}>
-            <span class="glyph big">{#if glyphOf(entry)}{@html glyphOf(entry)}{/if}</span>
+            <span class="glyph big" use:crisp style:background={thumbFill}>{#if glyphOf(entry)}{@html glyphOf(entry)}{/if}</span>
             <span>{entryLabel(entry)}</span>
           </button>
         {:else}
@@ -336,5 +337,5 @@
   .browse { display: flex; max-height: 70vh; flex-direction: column; gap: 0.4rem; overflow: auto; }
   .folders, .icons { display: flex; flex-wrap: wrap; gap: 0.3rem; }
   .icon { display: flex; width: 5.5rem; flex-direction: column; align-items: center; gap: 0.15rem; }
-  .glyph.big { width: 100%; height: 3.2rem; background: #166534; }
+  .glyph.big { width: 100%; height: 3.2rem; }
 </style>

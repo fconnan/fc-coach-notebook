@@ -1909,7 +1909,7 @@ function insertKeys(source: string, map: YAMLMap, lines: string[]): Edit | null 
   return { start: at, end: at, text: `\n${lines.map(line => `${indent}${line}`).join('\n')}` };
 }
 
-const PLACED_KEYS = ['x', 'y', 'w', 'h', 'unit', 'z-index', 'locked', 'rotate', 'mirror', 'fill', 'alpha', 'title'] as const;
+const PLACED_KEYS = ['x', 'y', 'w', 'h', 'unit', 'z-index', 'locked', 'rotate', 'fill', 'alpha', 'title'] as const;
 
 /** Change seulement la clé de l’appel. Les arguments restent. */
 export function renameCall(source: string, ref: string, nextId: string): string {

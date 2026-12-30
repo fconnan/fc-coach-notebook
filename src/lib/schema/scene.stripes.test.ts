@@ -48,10 +48,12 @@ const attack = pitch('pitch.attack', {
   frame: true,
   box: 'full',
   insert: 'field',
+  'inherit-origin': true,
   width: 68,
   length: 52.5,
-  items: [{ 'pitch.half': { mirror: true } }]
-});
+  origin: { x: 34, y: 52.5 },
+  parameters: [{ lines: 8 }, { stripe: '#111111' }, { shade: '#222222' }]
+}, grass);
 
 function draw(id: string, entry: LibraryEntry, extra: LibraryEntry[] = []): string {
   return elementScene(
@@ -89,8 +91,16 @@ const khaki = pitch('pitch.half', { ...half.doc, around: '#6d7e50' }, grass);
 const ring = draw('pitch.half', khaki);
 assert.match(ring, /data-ground="#6d7e50"/);
 assert.match(ring, /fill="#111111"/);
-const turned = pitch('pitch.attack', { items: [{ 'pitch.half': { mirror: true } }] });
-const mirrored = draw('pitch.attack', turned, [khaki]);
+const turned = pitch('pitch.attack', {
+  frame: true,
+  box: 'full',
+  insert: 'field',
+  width: 68,
+  length: 52.5,
+  around: '#6d7e50',
+  parameters: [{ lines: 8 }, { stripe: '#111111' }, { shade: '#222222' }]
+}, grass);
+const mirrored = elementScene(turned.doc, new Map([[turned.id, turned]]));
 assert.match(mirrored, /data-ground="#6d7e50"/);
 
 const once = draw('pitch.full', full, [half]);
@@ -126,12 +136,12 @@ const attack13 = pitch('pitch.attack', {
   ...attack.doc,
   parameters: [{ lines: 13 }, { stripe: '#111111' }, { shade: '#222222' }]
 });
-const attackPartial = stripes(draw('pitch.attack', attack13, [half13]));
+const attackPartial = stripes(elementScene(attack13.doc, new Map([[attack13.id, attack13]])));
 assert.equal(attackPartial.length, 7);
 assert.ok(Math.abs(attackPartial[0].h - 105 / 26) < 0.02, `demi-bande attaque ${attackPartial[0].h}`);
 assert.ok(Math.abs(attackPartial[6].h - 105 / 13) < 0.02, `bande pleine attaque ${attackPartial[6].h}`);
 assert.equal(attackPartial[6].fill, '#111111', 'le but attaque a la même couleur que le but défense avec 13');
-assert.ok(attackPartial[0].y > attackPartial[6].y, 'la demi-bande attaque est côté ligne médiane');
+assert.ok(attackPartial[0].y < attackPartial[6].y, 'la demi-bande attaque est côté ligne médiane');
 
 const half12 = pitch('pitch.half', {
   ...half.doc,
@@ -142,7 +152,7 @@ const attack12 = pitch('pitch.attack', {
   parameters: [{ lines: 12 }, { stripe: '#111111' }, { shade: '#222222' }]
 });
 const defense12 = stripes(draw('pitch.half', half12));
-const attackBands12 = stripes(draw('pitch.attack', attack12, [half12]));
+const attackBands12 = stripes(elementScene(attack12.doc, new Map([[attack12.id, attack12]])));
 assert.equal(defense12.length, 6);
 assert.equal(attackBands12.length, 6);
 assert.equal(defense12[0].fill, '#111111');

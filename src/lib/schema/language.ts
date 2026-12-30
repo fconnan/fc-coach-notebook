@@ -293,7 +293,6 @@ function callSchema(id: string, library: LibraryEntry[]): JSONSchema {
           } : {}),
           width: { type: 'number', description: 'Largeur.' },
           length: { type: 'number', description: 'Longueur.' },
-          mirror: { type: 'boolean', description: 'Miroir : les deux extrémités s’échangent.' },
           rotate: { type: 'number', enum: [180], description: 'Demi-tour autour du centre.' },
           fill: { type: 'string', description: 'Couleur du lavis.' },
           alpha: { type: 'number', description: 'Transparence du lavis, de 0 à 1.' }

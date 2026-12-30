@@ -88,7 +88,8 @@ assert.equal(namedEntry(library, 'formation.3-5-2')?.id, 'formation.3-5-2');
 const playerDoc = library.get('player')?.doc;
 assert.equal(playerDoc?.['display-w'], 32);
 assert.equal(playerDoc?.whenSettings?.find(item => item.value === 'arms')?.doc['display-w'], 64);
-assert.equal(parse(await readFile(path.join(home, 'pitches', 'half-attack.yaml'), 'utf8')).items.length, 1);
+assert.equal(parse(await readFile(path.join(home, 'pitches', 'half-attack.yaml'), 'utf8')).items.length, 2);
+assert.equal(JSON.stringify(parse(await readFile(path.join(home, 'pitches', 'half-attack.yaml'), 'utf8'))).includes('mirror'), false);
 
 const source = `version: fccn-schema:1
 items:

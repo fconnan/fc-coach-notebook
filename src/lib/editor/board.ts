@@ -10,6 +10,10 @@ export type Camera = { worldX: number; worldY: number; ppm: number };
 export type Frame = { originX: number; originY: number; scaleX: number; scaleY: number };
 
 export type Box = { x: number; y: number; width: number; height: number };
+type Point = { x: number; y: number };
+
+/** Dimensions sur les axes affichés, comme les métadonnées du SVG externe. */
+export type FieldAxes = { width: number; length: number; turn: 0 | 90 };
 
 export function parseBox(value: string): { x: number; y: number; w: number; h: number } | null {
   const [x, y, w, h] = value.trim().split(/[\s,]+/).map(Number);
@@ -17,13 +21,30 @@ export function parseBox(value: string): { x: number; y: number; w: number; h: n
   return { x, y, w, h };
 }
 
-/** Terrain du schéma : les mètres montent, l’origine est le coin bas-gauche du pitch. */
+export function fieldAxes(meta: { width?: string; length?: string; fieldTurn?: string }): FieldAxes {
+  return {
+    width: Number(meta.width || 0),
+    length: Number(meta.length || 0),
+    turn: meta.fieldTurn === '90' ? 90 : 0
+  };
+}
+
+export function schemaAxes(root: SVGSVGElement): FieldAxes | null {
+  return root.hasAttribute('data-left') ? fieldAxes(root.dataset) : null;
+}
+
+export function fieldLength(axes: FieldAxes): number {
+  return axes.turn === 90 ? axes.width : axes.length;
+}
+
+/** Terrain affiché : les mètres montent depuis le coin bas-gauche visible. */
+export function fieldFrame(left: number, top: number, length: number): Frame {
+  return { originX: left, originY: top + length, scaleX: 1, scaleY: -1 };
+}
+
 export function schemaFrame(root: SVGSVGElement): Frame | null {
   if (!root.hasAttribute('data-left')) return null;
-  const left = Number(root.dataset.left || 0);
-  const top = Number(root.dataset.top || 0);
-  const length = Number(root.dataset.length || 0);
-  return { originX: left, originY: top + length, scaleX: 1, scaleY: -1 };
+  return fieldFrame(Number(root.dataset.left || 0), Number(root.dataset.top || 0), Number(root.dataset.length || 0));
 }
 
 function attrNum(root: SVGSVGElement, name: string): number | undefined {
@@ -46,6 +67,21 @@ export function fileFrame(root: SVGSVGElement): Frame | null {
 
 function plain(value: number): number {
   return value === 0 ? 0 : value;
+}
+
+/** Mètres canoniques ↔ mètres affichés. L'origine affichée change avec le quart de tour. */
+export function displayPoint(axes: FieldAxes | null, point: Point): Point {
+  return axes?.turn === 90 ? { x: point.y, y: plain(axes.length - point.x) } : point;
+}
+
+export function canonicalPoint(axes: FieldAxes | null, point: Point): Point {
+  return axes?.turn === 90 ? { x: plain(axes.length - point.y), y: point.x } : point;
+}
+
+/** Garde le même centre canonique quand les axes de la caméra tournent. */
+export function reframeCamera(camera: Camera, from: FieldAxes | null, to: FieldAxes | null): Camera {
+  const center = displayPoint(to, canonicalPoint(from, { x: camera.worldX, y: camera.worldY }));
+  return { worldX: center.x, worldY: center.y, ppm: camera.ppm };
 }
 
 export function svgPoint(frame: Frame, worldX: number, worldY: number): { x: number; y: number } {
